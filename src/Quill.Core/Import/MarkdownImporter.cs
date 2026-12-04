@@ -75,7 +75,7 @@ public sealed partial class MarkdownImporter
                 var fence = line.TrimStart()[..3];
                 var code = new StringBuilder();
                 for (i++; i < lines.Length && !lines[i].TrimStart().StartsWith(fence); i++)
-                    code.AppendLine(lines[i]);
+                    code.Append(lines[i]).Append('\n');
                 Add(page, BlockType.Code, code.ToString().TrimEnd('\n'));
                 continue;
             }
@@ -128,7 +128,7 @@ public sealed partial class MarkdownImporter
                 for (; i < lines.Length && lines[i].TrimStart().StartsWith('>'); i++)
                 {
                     var q = lines[i].TrimStart()[1..];
-                    quote.AppendLine(q.StartsWith(' ') ? q[1..] : q);
+                    quote.Append(q.StartsWith(' ') ? q[1..] : q).Append('\n');
                 }
                 i--;
                 Add(page, BlockType.Quote, quote.ToString().TrimEnd());
@@ -136,7 +136,7 @@ public sealed partial class MarkdownImporter
             else
             {
                 // Markdown hard breaks ("  " at end) and soft wraps both become a newline inside the paragraph.
-                paragraph.AppendLine(line.TrimEnd());
+                paragraph.Append(line.TrimEnd()).Append('\n');
             }
         }
         FlushParagraph();
