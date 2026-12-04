@@ -1,0 +1,404 @@
+using PdfSharp.Drawing;
+using PdfSharp.Fonts;
+using PdfSharp.Pdf;
+using Quill.Core.Model;
+
+namespace Quill.Core.Export;
+
+/// <summary>
+/// Vector PDF export (US Letter). Text is real, selectable text; ink is drawn as vector strokes.
+/// A page, a whole section or a whole notebook goes into one PDF, each Quill page starting on a new PDF page.
+/// </summary>
+public sealed class PdfExporter
+{
+    private const double PageW = 612, PageH = 792, Margin = 54;
+    private const double ContentW = PageW - 2 * Margin;
+    private static readonly double InkScale = ContentW / PageLayout.ContentWidth;
+
+    private readonly Library _library;
+
+    static PdfExporter() => QuillFontResolver.EnsureRegistered();
+
+    public PdfExporter(Library library) => _library = library;
+
+    public void ExportPage(Page page, string file) => Export(new[] { (page, Breadcrumb(page)) }, file, page.DisplayTitle);
+
+    public void ExportSection(Section section, string file)
+    {
+        var nb = _library.Store.GetNotebooks().FirstOrDefault(n => n.Id == section.NotebookId);
+        var pages = _library.Store.GetPages(section.Id)
+            .Select(p => _library.Store.LoadPage(p.Id)).OfType<Page>()
+            .Select(p => (p, $"{nb?.Title} › {section.Title}"));
+        Export(pages, file, section.Title);
+    }
+
+    public void ExportNotebook(Notebook notebook, string file)
+    {
+        var pages = new List<(Page, string)>();
+        foreach (var s in _library.Store.GetSections(notebook.Id))
+            foreach (var h in _library.Store.GetPages(s.Id))
+                if (_library.Store.LoadPage(h.Id) is { } p) pages.Add((p, $"{notebook.Title} › {s.Title}"));
+        Export(pages, file, notebook.Title);
+    }
+
+    private string Breadcrumb(Page page)
+    {
+        var s = _library.Store.GetSection(page.SectionId);
+        if (s is null) return "";
+        var nb = _library.Store.GetNotebooks().FirstOrDefault(n => n.Id == s.NotebookId);
+        return $"{nb?.Title} › {s.Title}";
+    }
+
+    private void Export(IEnumerable<(Page Page, string Crumb)> pages, string file, string title)
+    {
+        using var doc = new PdfDocument();
+        doc.Info.Title = title;
+        doc.Info.Creator = "Quill";
+        var any = false;
+        foreach (var (page, crumb) in pages)
+        {
+            new Writer(doc, _library).WritePage(page, crumb);
+            any = true;
+        }
+        if (!any) new Writer(doc, _library).WritePage(new Page { Title = title }, "");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        doc.Save(file);
+    }
+
+    /// <summary>Lays out one Quill page across as many PDF pages as needed.</summary>
+    private sealed class Writer
+    {
+        private readonly PdfDocument _doc;
+        private readonly Library _library;
+        private XGraphics? _g;
+        private double _y;
+
+        private static readonly XFont Body = new(QuillFontResolver.Sans, 11);
+        private static readonly XFont BodyBold = new(QuillFontResolver.Sans, 11, XFontStyleEx.Bold);
+        private static readonly XFont Title = new(QuillFontResolver.Sans, 24, XFontStyleEx.Bold);
+        private static readonly XFont H1 = new(QuillFontResolver.Sans, 19, XFontStyleEx.Bold);
+        private static readonly XFont H2 = new(QuillFontResolver.Sans, 15, XFontStyleEx.Bold);
+        private static readonly XFont H3 = new(QuillFontResolver.Sans, 12.5, XFontStyleEx.Bold);
+        private static readonly XFont Small = new(QuillFontResolver.Sans, 8.5);
+        private static readonly XFont Mono = new(QuillFontResolver.Mono, 9.5);
+        private static readonly XFont Italic = new(QuillFontResolver.Sans, 11, XFontStyleEx.Italic);
+
+        public Writer(PdfDocument doc, Library library)
+        {
+            _doc = doc;
+            _library = library;
+        }
+
+        private XGraphics G => _g!;
+        private const double Bottom = PageH - Margin;
+
+        private void NewPage()
+        {
+            _g?.Dispose();
+            var p = _doc.AddPage();
+            p.Width = XUnit.FromPoint(PageW);
+            p.Height = XUnit.FromPoint(PageH);
+            _g = XGraphics.FromPdfPage(p);
+            _y = Margin;
+        }
+
+        private void Ensure(double height)
+        {
+            if (_y + height > Bottom && _y > Margin + 1) NewPage();
+        }
+
+        public void WritePage(Page page, string crumb)
+        {
+            NewPage();
+            if (!string.IsNullOrWhiteSpace(crumb))
+            {
+                G.DrawString(crumb, Small, XBrushes.Gray, new XRect(Margin, _y, ContentW, 12), XStringFormats.TopLeft);
+                _y += 16;
+            }
+            WriteWrapped(page.DisplayTitle, Title, XBrushes.Black, Margin, ContentW, 1.2);
+            G.DrawString(page.UpdatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy"), Small, XBrushes.Gray,
+                new XRect(Margin, _y, ContentW, 12), XStringFormats.TopLeft);
+            _y += 22;
+
+            int number = 0;
+            foreach (var b in page.Blocks)
+            {
+                number = b.Type == BlockType.Numbered ? number + 1 : 0;
+                WriteBlock(b, number);
+            }
+            _g?.Dispose();
+        }
+
+        private void WriteBlock(Block b, int number)
+        {
+            var indent = Math.Clamp(b.Indent, 0, 6) * 18.0;
+            switch (b.Type)
+            {
+                case BlockType.Heading1: _y += 8; WriteWrapped(b.Text, H1, XBrushes.Black, Margin, ContentW, 1.25); _y += 4; break;
+                case BlockType.Heading2: _y += 6; WriteWrapped(b.Text, H2, XBrushes.Black, Margin, ContentW, 1.25); _y += 3; break;
+                case BlockType.Heading3: _y += 4; WriteWrapped(b.Text, H3, XBrushes.Black, Margin, ContentW, 1.25); _y += 2; break;
+                case BlockType.Bullet:
+                    WriteListItem(b.Text, "•", indent, false);
+                    break;
+                case BlockType.Numbered:
+                    WriteListItem(b.Text, number + ".", indent, false);
+                    break;
+                case BlockType.Checklist:
+                    {
+                        Ensure(Body.Height * 1.4);
+                        var x = Margin + indent;
+                        var box = new XRect(x + 1, _y + 2.5, 9, 9);
+                        G.DrawRectangle(new XPen(XColors.DimGray, 0.8), box);
+                        if (b.Checked)
+                        {
+                            var pen = new XPen(XColor.FromArgb(255, 37, 99, 235), 1.4) { LineCap = XLineCap.Round, LineJoin = XLineJoin.Round };
+                            G.DrawLines(pen, new[] { new XPoint(box.X + 2, box.Y + 4.8), new XPoint(box.X + 4, box.Y + 7), new XPoint(box.X + 7.5, box.Y + 2) });
+                        }
+                        WriteWrapped(b.Text, Body, b.Checked ? XBrushes.Gray : XBrushes.Black, x + 16, ContentW - indent - 16, 1.4);
+                        break;
+                    }
+                case BlockType.Quote:
+                    {
+                        var start = _y;
+                        WriteWrapped(b.Text, Italic, XBrushes.DimGray, Margin + 14, ContentW - 14, 1.4);
+                        G.DrawLine(new XPen(XColors.LightGray, 2.5), Margin + 3, Math.Min(start, _y), Margin + 3, _y);
+                        _y += 4;
+                        break;
+                    }
+                case BlockType.Code:
+                    {
+                        var lines = b.Text.Replace("\r", "").Split('\n');
+                        var lh = Mono.Height * 1.3;
+                        _y += 2;
+                        foreach (var line in lines)
+                        {
+                            Ensure(lh);
+                            G.DrawRectangle(new XSolidBrush(XColor.FromArgb(255, 245, 245, 245)), Margin, _y, ContentW, lh);
+                            G.DrawString(line, Mono, XBrushes.Black, new XRect(Margin + 6, _y + 1, ContentW - 12, lh), XStringFormats.TopLeft);
+                            _y += lh;
+                        }
+                        _y += 6;
+                        break;
+                    }
+                case BlockType.Divider:
+                    Ensure(14);
+                    G.DrawLine(new XPen(XColors.LightGray, 0.8), Margin, _y + 7, Margin + ContentW, _y + 7);
+                    _y += 14;
+                    break;
+                case BlockType.Ink:
+                    WriteInk(b);
+                    break;
+                case BlockType.Image:
+                    WriteImage(b);
+                    break;
+                default:
+                    if (string.IsNullOrEmpty(b.Text)) { _y += Body.Height * 0.9; break; }
+                    WriteWrapped(b.Text, Body, XBrushes.Black, Margin, ContentW, 1.45);
+                    _y += 4;
+                    break;
+            }
+        }
+
+        private void WriteListItem(string text, string marker, double indent, bool _)
+        {
+            Ensure(Body.Height * 1.4);
+            var x = Margin + indent;
+            G.DrawString(marker, Body, XBrushes.Black, new XRect(x, _y, 16, Body.Height), XStringFormats.TopLeft);
+            WriteWrapped(text, Body, XBrushes.Black, x + 16, ContentW - indent - 16, 1.4);
+        }
+
+        private void WriteWrapped(string text, XFont font, XBrush brush, double x, double width, double lineFactor)
+        {
+            var lh = font.Height * lineFactor;
+            foreach (var line in Wrap(text, font, width))
+            {
+                Ensure(lh);
+                G.DrawString(line, font, brush, new XRect(x, _y, width, lh), XStringFormats.TopLeft);
+                _y += lh;
+            }
+        }
+
+        private IEnumerable<string> Wrap(string text, XFont font, double width)
+        {
+            var paragraphs = (text ?? "").Replace("\r", "").Split('\n');
+            foreach (var para in paragraphs)
+            {
+                if (para.Length == 0) { yield return ""; continue; }
+                var words = para.Split(' ');
+                var line = "";
+                foreach (var w in words)
+                {
+                    var candidate = line.Length == 0 ? w : line + " " + w;
+                    if (G.MeasureString(candidate, font).Width <= width) { line = candidate; continue; }
+                    if (line.Length > 0) yield return line;
+                    line = w;
+                    // Break very long words by characters.
+                    while (line.Length > 1 && G.MeasureString(line, font).Width > width)
+                    {
+                        int n = line.Length - 1;
+                        while (n > 1 && G.MeasureString(line[..n], font).Width > width) n--;
+                        yield return line[..n];
+                        line = line[n..];
+                    }
+                }
+                yield return line;
+            }
+        }
+
+        private void WriteInk(Block b)
+        {
+            var totalPt = PageLayout.InkHeight(b) * InkScale;
+            var blockH = PageLayout.InkHeight(b);
+            XImage? bg = null;
+            double bgH = 0;
+            if (b.ImagePath is not null && File.Exists(_library.ResolveAttachment(b.ImagePath)))
+            {
+                bg = XImage.FromFile(_library.ResolveAttachment(b.ImagePath));
+                bgH = PageLayout.ContentWidth * bg.PixelHeight / Math.Max(1, bg.PixelWidth);
+                totalPt = Math.Max(totalPt, bgH * InkScale);
+                blockH = Math.Max(blockH, bgH);
+            }
+
+            // Move to a fresh page if it fits there but not here.
+            if (_y + totalPt > Bottom && totalPt <= Bottom - Margin) NewPage();
+
+            double offsetPt = 0;
+            while (offsetPt < totalPt - 0.5)
+            {
+                if (_y >= Bottom - 20) NewPage();
+                var slice = Math.Min(totalPt - offsetPt, Bottom - _y);
+                var state = G.Save();
+                G.IntersectClip(new XRect(Margin, _y, ContentW, slice));
+                G.TranslateTransform(Margin, _y - offsetPt);
+                G.ScaleTransform(InkScale);
+                if (bg is not null) G.DrawImage(bg, 0, 0, PageLayout.ContentWidth, bgH);
+                foreach (var s in b.Strokes) DrawStroke(G, s);
+                G.Restore(state);
+                offsetPt += slice;
+                _y += slice;
+            }
+            bg?.Dispose();
+            _y += 6;
+        }
+
+        private void WriteImage(Block b)
+        {
+            if (b.ImagePath is null) return;
+            var path = _library.ResolveAttachment(b.ImagePath);
+            if (!File.Exists(path)) return;
+            using var img = XImage.FromFile(path);
+            var w = Math.Min(ContentW, b.ImageWidth > 0 ? b.ImageWidth * InkScale : img.PointWidth);
+            var h = w * img.PixelHeight / Math.Max(1, img.PixelWidth);
+            if (h > Bottom - Margin) { h = Bottom - Margin; w = h * img.PixelWidth / Math.Max(1, img.PixelHeight); }
+            Ensure(h);
+            G.DrawImage(img, Margin, _y, w, h);
+            _y += h + 8;
+        }
+
+        public static void DrawStroke(XGraphics g, Stroke s)
+        {
+            if (s.Points.Count == 0) return;
+            var (a, r, gr, bl) = InkColors.Split(s.Color);
+            var color = XColor.FromArgb((int)(a * s.Opacity), r, gr, bl);
+            if (s.Points.Count == 1)
+            {
+                var p = s.Points[0];
+                var d = s.WidthAt(p);
+                g.DrawEllipse(new XSolidBrush(color), p.X - d / 2, p.Y - d / 2, d, d);
+                return;
+            }
+            if (s.Uniform || s.Tool == StrokeTool.Highlighter)
+            {
+                var pen = new XPen(color, s.Width) { LineCap = XLineCap.Round, LineJoin = XLineJoin.Round };
+                g.DrawLines(pen, s.Points.Select(p => new XPoint(p.X, p.Y)).ToArray());
+                return;
+            }
+            for (int i = 1; i < s.Points.Count; i++)
+            {
+                var p0 = s.Points[i - 1];
+                var p1 = s.Points[i];
+                var pen = new XPen(color, s.WidthAt(p1)) { LineCap = XLineCap.Round };
+                g.DrawLine(pen, p0.X, p0.Y, p1.X, p1.Y);
+            }
+        }
+    }
+}
+
+/// <summary>Finds a sans and a mono font on the machine (Segoe UI / Consolas on Windows, DejaVu etc. elsewhere).</summary>
+public sealed class QuillFontResolver : IFontResolver
+{
+    public const string Sans = "Quill Sans";
+    public const string Mono = "Quill Mono";
+
+    private static readonly object Gate = new();
+    private static bool _registered;
+
+    public static void EnsureRegistered()
+    {
+        lock (Gate)
+        {
+            if (_registered) return;
+            if (GlobalFontSettings.FontResolver is null) GlobalFontSettings.FontResolver = new QuillFontResolver();
+            _registered = true;
+        }
+    }
+
+    private static readonly string[] Dirs =
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts"),
+        "/usr/share/fonts", "/usr/local/share/fonts", "/Library/Fonts", "/System/Library/Fonts",
+    };
+
+    private static readonly Dictionary<string, string[]> Candidates = new()
+    {
+        ["sans"] = new[] { "segoeui.ttf", "arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "FreeSans.ttf" },
+        ["sans-b"] = new[] { "segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "FreeSansBold.ttf" },
+        ["sans-i"] = new[] { "segoeuii.ttf", "ariali.ttf", "DejaVuSans-Oblique.ttf", "LiberationSans-Italic.ttf", "FreeSansOblique.ttf" },
+        ["sans-bi"] = new[] { "segoeuiz.ttf", "arialbi.ttf", "DejaVuSans-BoldOblique.ttf", "LiberationSans-BoldItalic.ttf", "FreeSansBoldOblique.ttf" },
+        ["mono"] = new[] { "consola.ttf", "cour.ttf", "DejaVuSansMono.ttf", "LiberationMono-Regular.ttf", "FreeMono.ttf" },
+    };
+
+    private readonly Dictionary<string, byte[]?> _cache = new();
+
+    public FontResolverInfo? ResolveTypeface(string familyName, bool bold, bool italic)
+    {
+        if (familyName.Equals(Mono, StringComparison.OrdinalIgnoreCase) || familyName.Contains("mono", StringComparison.OrdinalIgnoreCase))
+            return new FontResolverInfo("mono", bold, italic);
+        var key = (bold, italic) switch { (true, true) => "sans-bi", (true, false) => "sans-b", (false, true) => "sans-i", _ => "sans" };
+        // Fall back to simulated styles if the styled file is missing.
+        if (Find(key) is null) return new FontResolverInfo("sans", bold, italic);
+        return new FontResolverInfo(key);
+    }
+
+    public byte[]? GetFont(string faceName)
+    {
+        lock (_cache)
+        {
+            if (_cache.TryGetValue(faceName, out var cached)) return cached;
+            var path = Find(faceName) ?? Find("sans");
+            var data = path is null ? null : File.ReadAllBytes(path);
+            _cache[faceName] = data;
+            return data;
+        }
+    }
+
+    private static string? Find(string key)
+    {
+        foreach (var name in Candidates[key])
+            foreach (var dir in Dirs)
+            {
+                if (!Directory.Exists(dir)) continue;
+                var direct = Path.Combine(dir, name);
+                if (File.Exists(direct)) return direct;
+                try
+                {
+                    var hit = Directory.EnumerateFiles(dir, name, SearchOption.AllDirectories).FirstOrDefault();
+                    if (hit is not null) return hit;
+                }
+                catch (UnauthorizedAccessException) { }
+                catch (IOException) { }
+            }
+        return null;
+    }
+}
