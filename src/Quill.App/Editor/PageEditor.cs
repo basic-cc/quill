@@ -1,0 +1,1222 @@
+using System.Numerics;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Quill.App.Ink;
+using Quill.Core.Export;
+using Quill.Core.Ink;
+using Quill.Core.Model;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.System;
+
+namespace Quill.App.Editor;
+
+/// <summary>
+/// The page editor: title, ink toolbar and a vertical stream of blocks.
+///
+/// Input model:
+///  * Keyboard types into the focused text block.
+///  * Mouse and touch scroll and select (unless "Draw with mouse &amp; touch" is on).
+///  * The pen always inks. When the pen hovers over the page a transparent input layer switches on and takes
+///    the pen's input; pen down on a drawing area writes there, pen down on text opens a new drawing area right
+///    below that block (or, with "Write over text" on, writes on top of the text as an annotation).
+///  * The pen's eraser end erases, and holding the barrel button lassoes.
+/// </summary>
+public sealed class PageEditor : Grid, IBlockHost
+{
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Pan }
+
+    private readonly ScrollViewer _scroll;
+    private readonly Grid _column;
+    private readonly StackPanel _blocksPanel;
+    private readonly TextBox _title;
+    private readonly TextBlock _dateLine;
+    private readonly Border _bottomSpacer;
+    private readonly CanvasControl _overlay;
+    private readonly Grid _inputLayer;
+    private readonly Grid _emptyState;
+    private readonly DispatcherQueueTimer _saveTimer;
+    private readonly DispatcherQueueTimer _recognizeTimer;
+    private readonly HashSet<Block> _recognizeQueue = new();
+    private readonly List<IBlockView> _views = new();
+
+    private Page? _page;
+    private bool _dirty;
+    private bool _loading;
+    private IBlockView? _focused;
+
+    // Gesture state (column coordinates)
+    private Gesture _gesture;
+    private uint _pointerId;
+    private readonly List<StrokePoint> _live = new();
+    private Stroke? _liveStroke;
+    private StrokePoint _shapeStart;
+    private Point _lastPoint;
+    private float _moveDx, _moveDy;
+    private readonly List<(List<Stroke> Owner, Stroke Stroke, int Index, InkBlockView? View)> _erased = new();
+
+    // Lasso selection
+    private readonly List<(List<Stroke> Owner, Stroke Stroke, InkBlockView? View)> _selection = new();
+    private static List<Stroke>? _inkClipboard;
+
+    public InkToolState Tools { get; }
+    public UndoStack Undo { get; } = new();
+    public Page? Page => _page;
+
+    public event Action<Page>? TitleChanged;
+    public event Action<string, InfoBarSeverity>? Message;
+
+    public PageEditor(InkToolState tools)
+    {
+        Tools = tools;
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        // Transparent text boxes: the page itself is the "paper".
+        foreach (var key in new[]
+        {
+            "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused",
+            "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused",
+        })
+            Resources[key] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        var toolbar = new InkToolbar(Tools, Undo, BuildMoreMenu()) { Margin = new Thickness(12, 8, 12, 8) };
+        toolbar.PasteRequested += () => _ = PasteAsync();
+        Children.Add(toolbar);
+
+        var viewport = new Grid();
+        SetRow(viewport, 1);
+        Children.Add(viewport);
+
+        _title = new TextBox
+        {
+            PlaceholderText = "Untitled page",
+            FontSize = 34,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(32, 8, 4, 0),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        _title.TextChanged += (_, _) =>
+        {
+            if (_loading || _page is null) return;
+            _page.Title = _title.Text;
+            MarkDirty();
+            TitleChanged?.Invoke(_page);
+        };
+        _title.KeyDown += (_, e) =>
+        {
+            if (e.Key is VirtualKey.Enter or VirtualKey.Down)
+            {
+                FocusNeighbour(null, 1, false);
+                e.Handled = true;
+            }
+        };
+
+        _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Opacity = 0.6, FontSize = 12 };
+        _blocksPanel = new StackPanel { Spacing = 0 };
+        _bottomSpacer = new Border { Height = 420, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
+
+        _column = new Grid { Width = PageLayout.ContentWidth, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(0, 12, 0, 0) };
+        _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _column.Children.Add(_title);
+        _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
+        _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
+        _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
+        _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+
+        _scroll = new ScrollViewer
+        {
+            Content = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) },
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Auto,
+            ZoomMode = ZoomMode.Disabled,
+        };
+        _scroll.ViewChanged += (_, _) => _overlay?.Invalidate();
+        viewport.Children.Add(_scroll);
+
+        // Pen detection: watch every pointer event (even ones text boxes already handled).
+        _scroll.AddHandler(PointerMovedEvent, new PointerEventHandler(OnPagePointer), true);
+        _scroll.AddHandler(PointerEnteredEvent, new PointerEventHandler(OnPagePointer), true);
+        _scroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPagePointerPressed), true);
+
+        _overlay = new CanvasControl { IsHitTestVisible = false };
+        _overlay.Draw += OnOverlayDraw;
+        viewport.Children.Add(_overlay);
+
+        _inputLayer = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false };
+        _inputLayer.PointerPressed += (_, e) => BeginInput(e);
+        _inputLayer.PointerMoved += (_, e) => ContinueInput(e);
+        _inputLayer.PointerReleased += (_, e) => EndInput(e);
+        _inputLayer.PointerCanceled += (_, e) => EndInput(e);
+        _inputLayer.PointerCaptureLost += (_, e) => EndInput(e);
+        _inputLayer.PointerExited += (_, e) =>
+        {
+            if (_gesture == Gesture.None && e.Pointer.PointerDeviceType == PointerDeviceType.Pen) SetInputLayer(false);
+        };
+        _inputLayer.PointerWheelChanged += (_, e) =>
+        {
+            var delta = e.GetCurrentPoint(_inputLayer).Properties.MouseWheelDelta;
+            _scroll.ChangeView(null, _scroll.VerticalOffset - delta, null, true);
+        };
+        viewport.Children.Add(_inputLayer);
+
+        _emptyState = new Grid
+        {
+            Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "Pick a page on the left, or create one.",
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6, FontSize = 16,
+                },
+            },
+        };
+        SetRowSpan(_emptyState, 2);
+        Children.Add(_emptyState);
+
+        var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _saveTimer = dq.CreateTimer();
+        _saveTimer.Interval = TimeSpan.FromMilliseconds(700);
+        _saveTimer.IsRepeating = false;
+        _saveTimer.Tick += (_, _) => Save();
+
+        _recognizeTimer = dq.CreateTimer();
+        _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
+        _recognizeTimer.IsRepeating = false;
+        _recognizeTimer.Tick += async (_, _) => await RecognizeQueuedAsync();
+
+        Tools.Changed += () => SetInputLayer(Tools.DrawWithMouseAndTouch);
+
+        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => Undo.Undo());
+        AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => Undo.Redo());
+        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => Undo.Redo());
+        AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, DeleteSelection, onlyWithSelection: true);
+        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, ClearSelection, onlyWithSelection: true);
+        AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, CopySelection, onlyWithSelection: true);
+        AddAccelerator(VirtualKey.X, VirtualKeyModifiers.Control, () => { CopySelection(); DeleteSelection(); }, onlyWithSelection: true);
+        AddAccelerator(VirtualKey.V, VirtualKeyModifiers.Control, () => _ = PasteAsync());
+
+        Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
+    }
+
+    private void AddAccelerator(VirtualKey key, VirtualKeyModifiers mods, Action action, bool onlyWithSelection = false)
+    {
+        var acc = new KeyboardAccelerator { Key = key, Modifiers = mods };
+        acc.Invoked += (_, args) =>
+        {
+            // Let text boxes keep their own undo/copy/paste.
+            if (FocusManager.GetFocusedElement(XamlRoot) is TextBox) { args.Handled = false; return; }
+            if (onlyWithSelection && _selection.Count == 0) { args.Handled = false; return; }
+            action();
+            args.Handled = true;
+        };
+        KeyboardAccelerators.Add(acc);
+    }
+
+    // =====================================================================================  page loading / saving
+
+    public void LoadPage(Page? page)
+    {
+        Save();
+        ClearSelection();
+        Undo.Clear();
+        _page = page;
+        _loading = true;
+        _blocksPanel.Children.Clear();
+        _views.Clear();
+        _focused = null;
+        _emptyState.Visibility = page is null ? Visibility.Visible : Visibility.Collapsed;
+        if (page is not null)
+        {
+            _title.Text = page.Title;
+            _dateLine.Text = page.CreatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy  h:mm tt");
+            if (page.Blocks.Count == 0) page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Paragraph });
+            foreach (var b in page.Blocks)
+            {
+                var v = CreateView(b);
+                _views.Add(v);
+                _blocksPanel.Children.Add(v.Element);
+            }
+            Renumber();
+            _scroll.ChangeView(null, 0, null, true);
+        }
+        _loading = false;
+        _overlay.Invalidate();
+    }
+
+    public void FocusTitleIfEmpty()
+    {
+        if (_page is not null && string.IsNullOrEmpty(_page.Title)) _title.Focus(FocusState.Programmatic);
+    }
+
+    public void MarkDirty()
+    {
+        if (_loading || _page is null) return;
+        _dirty = true;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    /// <summary>Writes pending changes to the database now.</summary>
+    public void Save()
+    {
+        _saveTimer.Stop();
+        if (!_dirty || _page is null) return;
+        try
+        {
+            SyncBlockOrder();
+            App.Library.Store.SavePage(_page);
+            _dirty = false;
+        }
+        catch (Exception ex)
+        {
+            App.Log("Save failed: " + ex);
+            Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private void SyncBlockOrder()
+    {
+        if (_page is null) return;
+        _page.Blocks.Clear();
+        _page.Blocks.AddRange(_views.Select(v => v.Block));
+    }
+
+    private IBlockView CreateView(Block b) => b.Type switch
+    {
+        BlockType.Ink => new InkBlockView(b, this),
+        BlockType.Image => new ImageBlockView(b, this),
+        BlockType.Divider => new DividerBlockView(b, this),
+        _ => new TextBlockView(b, this),
+    };
+
+    private void Renumber()
+    {
+        var counters = new int[8];
+        foreach (var v in _views)
+        {
+            if (v is not TextBlockView t) { Array.Clear(counters); continue; }
+            var b = t.Block;
+            if (b.Type == BlockType.Numbered)
+            {
+                var lvl = Math.Clamp(b.Indent, 0, 7);
+                counters[lvl]++;
+                for (int i = lvl + 1; i < counters.Length; i++) counters[i] = 0;
+                t.ApplyStyle(counters[lvl]);
+            }
+            else
+            {
+                if (!b.IsList) Array.Clear(counters);
+                t.ApplyStyle();
+            }
+        }
+    }
+
+    // =====================================================================================  block structure
+
+    private int IndexOf(IBlockView v) => _views.IndexOf(v);
+    private IBlockView? ViewFor(Block b) => _views.FirstOrDefault(v => v.Block == b);
+
+    private IBlockView InsertBlockAt(int index, Block block)
+    {
+        index = Math.Clamp(index, 0, _views.Count);
+        block.PageId = _page?.Id ?? "";
+        var view = CreateView(block);
+        _views.Insert(index, view);
+        _blocksPanel.Children.Insert(index, view.Element);
+        Renumber();
+        MarkDirty();
+        return view;
+    }
+
+    private void RemoveBlock(IBlockView view)
+    {
+        var i = IndexOf(view);
+        if (i < 0) return;
+        _views.RemoveAt(i);
+        _blocksPanel.Children.RemoveAt(i);
+        if (_focused == view) _focused = null;
+        if (_views.Count == 0) InsertBlockAt(0, new Block { Type = BlockType.Paragraph });
+        Renumber();
+        MarkDirty();
+    }
+
+    public void BlockChanged(Block block) => MarkDirty();
+
+    public void BlockFocused(IBlockView view)
+    {
+        _focused = view;
+        if (_selection.Count > 0) ClearSelection();
+    }
+
+    public void SplitBlock(TextBlockView view, string before, string after)
+    {
+        view.SetText(before);
+        var t = view.Block.Type;
+        var next = new Block
+        {
+            Type = t is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist ? t : BlockType.Paragraph,
+            Indent = view.Block.IsList ? view.Block.Indent : 0,
+            Text = after,
+        };
+        var nv = (TextBlockView)InsertBlockAt(IndexOf(view) + 1, next);
+        nv.DispatcherQueue.TryEnqueue(() => nv.FocusText(false));
+        MarkDirty();
+    }
+
+    public void MergeWithPrevious(TextBlockView view)
+    {
+        var i = IndexOf(view);
+        if (i <= 0) return;
+        var prev = _views[i - 1];
+        if (prev is TextBlockView pt && pt.Block.Type != BlockType.Code)
+        {
+            var caret = pt.Block.Text.Length;
+            pt.SetText(pt.Block.Text + view.Block.Text);
+            RemoveBlock(view);
+            pt.FocusText(caret: caret);
+        }
+        else if (prev is DividerBlockView)
+        {
+            RemoveBlock(prev);
+        }
+        else if (view.Block.Text.Length == 0)
+        {
+            RemoveBlock(view);
+            FocusNeighbour(prev, -1, true);
+        }
+    }
+
+    public void FocusNeighbour(IBlockView? view, int direction, bool caretAtEnd)
+    {
+        var i = view is null ? (direction > 0 ? -1 : _views.Count) : IndexOf(view);
+        for (int j = i + direction; j >= 0 && j < _views.Count; j += direction)
+        {
+            if (_views[j] is TextBlockView t)
+            {
+                t.FocusText(caretAtEnd);
+                _scroll.DispatcherQueue.TryEnqueue(() => t.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }));
+                return;
+            }
+        }
+        if (direction < 0) _title.Focus(FocusState.Programmatic);
+    }
+
+    public void ChangeType(TextBlockView view, BlockType type)
+    {
+        if (type == BlockType.Divider)
+        {
+            var i = IndexOf(view);
+            var divider = new Block { Type = BlockType.Divider };
+            RemoveBlock(view);
+            InsertBlockAt(i, divider);
+            var p = (TextBlockView)InsertBlockAt(i + 1, new Block { Type = BlockType.Paragraph });
+            p.FocusText();
+            return;
+        }
+        view.Block.Type = type;
+        if (!view.Block.IsList) view.Block.Indent = 0;
+        Renumber();
+        MarkDirty();
+    }
+
+    public void DeleteBlock(IBlockView view)
+    {
+        var i = IndexOf(view);
+        RemoveBlock(view);
+        if (i > 0 && i - 1 < _views.Count) FocusNeighbour(_views[i - 1], 0, true);
+        if (i > 0 && i - 1 < _views.Count && _views[i - 1] is TextBlockView t) t.FocusText();
+    }
+
+    public void InsertBlockAfter(IBlockView view, Block block, bool focus)
+    {
+        var v = InsertBlockAt(IndexOf(view) + 1, block);
+        if (focus && v is TextBlockView t) t.DispatcherQueue.TryEnqueue(() => t.FocusText());
+    }
+
+    private void FocusEndOfPage()
+    {
+        if (_page is null) return;
+        if (_views.LastOrDefault() is TextBlockView { Block.Type: BlockType.Paragraph } last && last.Block.Text.Length == 0)
+        {
+            last.FocusText();
+            return;
+        }
+        var v = (TextBlockView)InsertBlockAt(_views.Count, new Block { Type = BlockType.Paragraph });
+        v.DispatcherQueue.TryEnqueue(() => v.FocusText());
+    }
+
+    /// <summary>Inserts a new block after the focused one (or replaces the focused block if it's an empty paragraph).</summary>
+    public void InsertBlock(BlockType type)
+    {
+        if (_page is null) return;
+        if (type == BlockType.Ink) { InsertInkBlock(); return; }
+        if (_focused is TextBlockView t && t.Block.Type == BlockType.Paragraph && t.Block.Text.Length == 0 && type != BlockType.Divider)
+        {
+            ChangeType(t, type);
+            t.FocusText();
+            return;
+        }
+        var at = _focused is null ? _views.Count : IndexOf(_focused) + 1;
+        var v = InsertBlockAt(at, new Block { Type = type });
+        if (type == BlockType.Divider) v = InsertBlockAt(at + 1, new Block { Type = BlockType.Paragraph });
+        if (v is TextBlockView tv) tv.DispatcherQueue.TryEnqueue(() => tv.FocusText());
+    }
+
+    public InkBlockView InsertInkBlock(double height = 260)
+    {
+        var at = _focused is null ? _views.Count : IndexOf(_focused) + 1;
+        var block = new Block { Type = BlockType.Ink, Height = height };
+        var view = (InkBlockView)InsertBlockAt(at, block);
+        Undo.Push(() => RemoveBlock(ViewFor(block)!), () => InsertBlockAt(at, block));
+        return view;
+    }
+
+    public async Task InsertImageFileAsync(string path)
+    {
+        if (_page is null) return;
+        var rel = App.Library.ImportAttachment(path);
+        var at = _focused is null ? _views.Count : IndexOf(_focused) + 1;
+        InsertBlockAt(at, new Block { Type = BlockType.Image, ImagePath = rel });
+        await Task.CompletedTask;
+    }
+
+    public void ShowBlockMenu(IBlockView view, FrameworkElement anchor)
+    {
+        var menu = new MenuFlyout();
+        void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action a)
+        {
+            var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            it.Click += (_, _) => a();
+            if (parent is not null) parent.Items.Add(it);
+            else menu.Items.Add(it);
+        }
+
+        if (view is TextBlockView t)
+        {
+            var turn = new MenuFlyoutSubItem { Text = "Turn into", Icon = new FontIcon { Glyph = "" } };
+            Item(turn, "Text", "", () => ChangeType(t, BlockType.Paragraph));
+            Item(turn, "Heading 1", "", () => ChangeType(t, BlockType.Heading1));
+            Item(turn, "Heading 2", "", () => ChangeType(t, BlockType.Heading2));
+            Item(turn, "Heading 3", "", () => ChangeType(t, BlockType.Heading3));
+            Item(turn, "Bulleted list", "", () => ChangeType(t, BlockType.Bullet));
+            Item(turn, "Numbered list", "", () => ChangeType(t, BlockType.Numbered));
+            Item(turn, "Checklist", "", () => ChangeType(t, BlockType.Checklist));
+            Item(turn, "Quote", "", () => ChangeType(t, BlockType.Quote));
+            Item(turn, "Code", "", () => ChangeType(t, BlockType.Code));
+            menu.Items.Add(turn);
+        }
+        if (view is InkBlockView ink)
+        {
+            Item(null, "Convert handwriting to text", "", () => _ = ConvertStrokesAsync(ink.Block.Strokes.Select(s => (ink.Block.Strokes, s, (InkBlockView?)ink)).ToList()));
+            Item(null, "Clear ink", "", () =>
+            {
+                var old = ink.Block.Strokes.ToList();
+                ink.Block.Strokes.Clear();
+                ink.Redraw();
+                MarkDirty();
+                Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
+                          () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
+            });
+        }
+        Item(null, "Add text below", "", () => InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true));
+        Item(null, "Add drawing area below", "", () =>
+        {
+            _focused = view;
+            InsertInkBlock();
+        });
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Item(null, "Move up", "", () => Move(view, -1));
+        Item(null, "Move down", "", () => Move(view, 1));
+        Item(null, "Delete block", "", () => DeleteBlock(view));
+        menu.ShowAt(anchor);
+    }
+
+    private void Move(IBlockView view, int dir)
+    {
+        var i = IndexOf(view);
+        var j = i + dir;
+        if (i < 0 || j < 0 || j >= _views.Count) return;
+        _views.RemoveAt(i);
+        _blocksPanel.Children.RemoveAt(i);
+        _views.Insert(j, view);
+        _blocksPanel.Children.Insert(j, view.Element);
+        Renumber();
+        MarkDirty();
+    }
+
+    // =====================================================================================  pen routing
+
+    private void SetInputLayer(bool on)
+    {
+        if (Tools.DrawWithMouseAndTouch) on = true;
+        if (_inputLayer.IsHitTestVisible != on) _inputLayer.IsHitTestVisible = on;
+    }
+
+    private void OnPagePointer(object sender, PointerRoutedEventArgs e)
+    {
+        if (_page is null) return;
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen) SetInputLayer(true);
+        else if (_gesture == Gesture.None) SetInputLayer(false);
+    }
+
+    private void OnPagePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_page is null || _gesture != Gesture.None) return;
+        // The pen came down without hovering first (or landed on a text box): take over now.
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen || Tools.DrawWithMouseAndTouch)
+        {
+            SetInputLayer(true);
+            BeginInput(e);
+        }
+    }
+
+    private bool AcceptsDevice(PointerRoutedEventArgs e) =>
+        e.Pointer.PointerDeviceType == PointerDeviceType.Pen || Tools.DrawWithMouseAndTouch;
+
+    private void BeginInput(PointerRoutedEventArgs e)
+    {
+        if (_page is null || _gesture != Gesture.None) return;
+        if (!AcceptsDevice(e))
+        {
+            SetInputLayer(false);
+            return;
+        }
+        var pp = e.GetCurrentPoint(_column);
+        var props = pp.Properties;
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !props.IsLeftButtonPressed) return;
+
+        _pointerId = e.Pointer.PointerId;
+        _inputLayer.CapturePointer(e.Pointer);
+        var p = ToPoint(pp);
+        _lastPoint = pp.Position;
+        _live.Clear();
+
+        var erase = props.IsEraser || props.IsInverted || Tools.Tool == InkTool.Eraser;
+        var lasso = props.IsBarrelButtonPressed || Tools.Tool == InkTool.Lasso;
+
+        if (Tools.Tool == InkTool.Pan && !erase)
+        {
+            _gesture = Gesture.Pan;
+        }
+        else if (erase)
+        {
+            _gesture = Gesture.Erase;
+            _erased.Clear();
+            EraseAt(p);
+        }
+        else if (_selection.Count > 0 && SelectionBounds().Inflate(10).Contains(p.X, p.Y))
+        {
+            _gesture = Gesture.MoveSelection;
+            _moveDx = _moveDy = 0;
+        }
+        else if (lasso)
+        {
+            ClearSelection();
+            _gesture = Gesture.Lasso;
+            _live.Add(p);
+        }
+        else
+        {
+            ClearSelection();
+            _liveStroke = Tools.NewStroke();
+            _gesture = Tools.Tool is InkTool.Line or InkTool.Shape ? Gesture.Shape : Gesture.Stroke;
+            _shapeStart = p;
+            _live.Add(p);
+        }
+        e.Handled = true;
+        _overlay.Invalidate();
+    }
+
+    private void ContinueInput(PointerRoutedEventArgs e)
+    {
+        if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
+        var points = e.GetIntermediatePoints(_column);
+        for (int i = points.Count - 1; i >= 0; i--) // oldest first
+        {
+            var pp = points[i];
+            var p = ToPoint(pp);
+            switch (_gesture)
+            {
+                case Gesture.Stroke:
+                    {
+                        var last = _live[^1];
+                        if ((p.X - last.X) * (p.X - last.X) + (p.Y - last.Y) * (p.Y - last.Y) >= 0.25f) _live.Add(p);
+                        break;
+                    }
+                case Gesture.Lasso:
+                    _live.Add(p);
+                    break;
+                case Gesture.Erase:
+                    EraseAt(p);
+                    break;
+            }
+        }
+        var cur = e.GetCurrentPoint(_column);
+        var cp = ToPoint(cur);
+        switch (_gesture)
+        {
+            case Gesture.Shape:
+                _live.Clear();
+                var kind = Tools.Tool == InkTool.Line ? ShapeKind.Line : Tools.Shape;
+                _live.AddRange(InkGeometry.Shape(kind, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
+                break;
+            case Gesture.MoveSelection:
+                {
+                    var dx = (float)(cur.Position.X - _lastPoint.X);
+                    var dy = (float)(cur.Position.Y - _lastPoint.Y);
+                    foreach (var (_, s, _) in _selection) InkGeometry.Translate(s, dx, dy);
+                    _moveDx += dx; _moveDy += dy;
+                    foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
+                    break;
+                }
+            case Gesture.Pan:
+                {
+                    // Column coordinates move with the scroll, so use the viewport to measure the drag.
+                    var vp = e.GetCurrentPoint(_inputLayer).Position;
+                    var prev = _column.TransformToVisual(_inputLayer).TransformPoint(_lastPoint);
+                    _scroll.ChangeView(null, _scroll.VerticalOffset - (vp.Y - prev.Y), null, true);
+                    _lastPoint = _inputLayer.TransformToVisual(_column).TransformPoint(vp);
+                    _overlay.Invalidate();
+                    e.Handled = true;
+                    return;
+                }
+        }
+        _lastPoint = cur.Position;
+        e.Handled = true;
+        _overlay.Invalidate();
+    }
+
+    private void EndInput(PointerRoutedEventArgs e)
+    {
+        if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
+        var gesture = _gesture;
+        _gesture = Gesture.None;
+        _inputLayer.ReleasePointerCapture(e.Pointer);
+
+        switch (gesture)
+        {
+            case Gesture.Stroke:
+            case Gesture.Shape:
+                if (_liveStroke is not null && _live.Count > 0)
+                {
+                    _liveStroke.Points = gesture == Gesture.Stroke ? InkGeometry.Simplify(_live, 0.5f) : new List<StrokePoint>(_live);
+                    CommitStroke(_liveStroke);
+                }
+                break;
+            case Gesture.Erase:
+                if (_erased.Count > 0)
+                {
+                    var erased = _erased.OrderBy(x => x.Index).ToList();
+                    Undo.Push(
+                        () => { foreach (var x in erased) x.Owner.Insert(Math.Min(x.Index, x.Owner.Count), x.Stroke); RedrawAll(erased.Select(x => x.View)); },
+                        () => { foreach (var x in erased) x.Owner.Remove(x.Stroke); RedrawAll(erased.Select(x => x.View)); });
+                    MarkDirty();
+                    _erased.Clear();
+                }
+                break;
+            case Gesture.Lasso:
+                SelectInLasso(_live.ToList());
+                if (_selection.Count > 0)
+                {
+                    var last = _live[^1];
+                    var pos = _column.TransformToVisual(_inputLayer).TransformPoint(new Point(last.X, last.Y));
+                    ShowSelectionMenu(pos);
+                }
+                break;
+            case Gesture.MoveSelection:
+                if (_moveDx != 0 || _moveDy != 0)
+                {
+                    var moved = _selection.ToList();
+                    float dx = _moveDx, dy = _moveDy;
+                    Undo.Push(
+                        () => { foreach (var x in moved) InkGeometry.Translate(x.Stroke, -dx, -dy); RedrawAll(moved.Select(m => m.View)); },
+                        () => { foreach (var x in moved) InkGeometry.Translate(x.Stroke, dx, dy); RedrawAll(moved.Select(m => m.View)); });
+                    foreach (var v in moved.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
+                    MarkDirty();
+                }
+                break;
+        }
+        _live.Clear();
+        _liveStroke = null;
+        _overlay.Invalidate();
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) SetInputLayer(false);
+    }
+
+    private static StrokePoint ToPoint(PointerPoint pp)
+    {
+        var pressure = pp.PointerDeviceType == PointerDeviceType.Pen ? pp.Properties.Pressure : 0.5f;
+        return new StrokePoint((float)pp.Position.X, (float)pp.Position.Y, pressure);
+    }
+
+    private Rect BoundsInColumn(FrameworkElement el) =>
+        el.TransformToVisual(_column).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+
+    /// <summary>Puts a finished stroke (column coordinates) into the right drawing area, creating one if needed.</summary>
+    private void CommitStroke(Stroke stroke)
+    {
+        if (_page is null) return;
+
+        if (Tools.WriteOverText)
+        {
+            var anns = _page.Annotations;
+            anns.Add(stroke);
+            Undo.Push(() => { anns.Remove(stroke); _overlay.Invalidate(); MarkDirty(); },
+                      () => { anns.Add(stroke); _overlay.Invalidate(); MarkDirty(); });
+            MarkDirty();
+            return;
+        }
+
+        var start = stroke.Points[0];
+        var bounds = InkGeometry.Bounds(stroke);
+        InkBlockView? target = null;
+        float originX = 0, originY = 0;
+
+        // 1) Started inside a drawing area, or just below one: use it.
+        for (int i = 0; i < _views.Count; i++)
+        {
+            if (_views[i] is not InkBlockView ink) continue;
+            var r = BoundsInColumn(ink);
+            var nextTop = i + 1 < _views.Count ? BoundsInColumn(_views[i + 1].Element).Top : double.MaxValue;
+            if (start.Y >= r.Top && (start.Y <= r.Bottom || (start.Y <= r.Bottom + 80 && start.Y < nextTop)))
+            {
+                target = ink;
+                originX = (float)r.Left;
+                originY = (float)r.Top;
+                break;
+            }
+        }
+
+        if (target is null)
+        {
+            // 2) Otherwise open a new drawing area after the block the pen touched.
+            int insertAt = 0;
+            double newTop = BoundsInColumn(_blocksPanel).Top;
+            for (int i = 0; i < _views.Count; i++)
+            {
+                var r = BoundsInColumn(_views[i].Element);
+                if (r.Top <= start.Y)
+                {
+                    insertAt = i + 1;
+                    newTop = r.Bottom + 4;
+                }
+            }
+            var block = new Block { Type = BlockType.Ink };
+            float shift = 0;
+            if (bounds.Y < newTop + 8) shift = (float)(newTop + 12 - bounds.Y); // started on text: nudge it into the new area
+            block.Height = Math.Max(220, bounds.Bottom + shift - newTop + 160);
+            target = (InkBlockView)InsertBlockAt(insertAt, block);
+            originX = 0;
+            originY = (float)newTop - shift;
+            var created = block;
+            InkGeometry.Translate(stroke, -originX, -originY);
+            created.Strokes.Add(stroke);
+            target.Redraw();
+            Undo.Push(() => { var v = ViewFor(created); if (v is not null) RemoveBlock(v); },
+                      () => InsertBlockAt(Math.Min(insertAt, _views.Count), created));
+            QueueRecognition(created);
+            MarkDirty();
+            return;
+        }
+
+        InkGeometry.Translate(stroke, -originX, -originY);
+        var owner = target.Block.Strokes;
+        var view = target;
+        owner.Add(stroke);
+        view.GrowToFit();
+        view.Redraw();
+        Undo.Push(() => { owner.Remove(stroke); view.Redraw(); MarkDirty(); },
+                  () => { owner.Add(stroke); view.Redraw(); MarkDirty(); });
+        QueueRecognition(target.Block);
+        MarkDirty();
+    }
+
+    private IEnumerable<(List<Stroke> Owner, InkBlockView? View, float Ox, float Oy)> InkOwners()
+    {
+        if (_page is null) yield break;
+        foreach (var v in _views.OfType<InkBlockView>())
+        {
+            var r = BoundsInColumn(v);
+            yield return (v.Block.Strokes, v, (float)r.Left, (float)r.Top);
+        }
+        yield return (_page.Annotations, null, 0, 0);
+    }
+
+    private void EraseAt(StrokePoint p)
+    {
+        const float radius = 7;
+        foreach (var (owner, view, ox, oy) in InkOwners())
+        {
+            for (int i = owner.Count - 1; i >= 0; i--)
+            {
+                if (!InkGeometry.HitTest(owner[i], p.X - ox, p.Y - oy, radius)) continue;
+                _erased.Add((owner, owner[i], i, view));
+                owner.RemoveAt(i);
+                if (view is not null) view.Redraw();
+                else _overlay.Invalidate();
+            }
+        }
+    }
+
+    private void RedrawAll(IEnumerable<InkBlockView?> views)
+    {
+        foreach (var v in views.Distinct()) v?.Redraw();
+        _overlay.Invalidate();
+        MarkDirty();
+    }
+
+    // =====================================================================================  selection
+
+    private void SelectInLasso(List<StrokePoint> lasso)
+    {
+        ClearSelection();
+        if (lasso.Count < 3) return;
+        foreach (var (owner, view, ox, oy) in InkOwners())
+        {
+            var local = lasso.Select(p => new StrokePoint(p.X - ox, p.Y - oy)).ToList();
+            foreach (var s in owner)
+            {
+                if (!InkGeometry.IsInLasso(s, local)) continue;
+                _selection.Add((owner, s, view));
+                view?.Selected.Add(s);
+            }
+        }
+        foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
+    }
+
+    public void SelectAllInk()
+    {
+        ClearSelection();
+        foreach (var (owner, view, _, _) in InkOwners())
+            foreach (var s in owner)
+            {
+                _selection.Add((owner, s, view));
+                view?.Selected.Add(s);
+            }
+        foreach (var v in _views.OfType<InkBlockView>()) v.Redraw();
+        _overlay.Invalidate();
+    }
+
+    public void ClearSelection()
+    {
+        if (_selection.Count == 0) return;
+        foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct())
+        {
+            v.Selected.Clear();
+            v.Redraw();
+        }
+        _selection.Clear();
+        _overlay.Invalidate();
+    }
+
+    private RectF SelectionBounds()
+    {
+        RectF r = default;
+        var offsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+        foreach (var (owner, s, _) in _selection)
+        {
+            var b = InkGeometry.Bounds(s);
+            var (ox, oy) = offsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            r = r.Union(new RectF(b.X + ox, b.Y + oy, b.Width, b.Height));
+        }
+        return r;
+    }
+
+    private void ShowSelectionMenu(Point at)
+    {
+        var menu = new MenuFlyout();
+        void Item(string text, string glyph, Action a)
+        {
+            var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            it.Click += (_, _) => a();
+            menu.Items.Add(it);
+        }
+        Item("Convert to text", "", () => _ = ConvertSelectionToTextAsync());
+        Item("Copy", "", CopySelection);
+        Item("Cut", "", () => { CopySelection(); DeleteSelection(); });
+        Item("Delete", "", DeleteSelection);
+        var colors = new MenuFlyoutSubItem { Text = "Colour", Icon = new FontIcon { Glyph = "" } };
+        foreach (var (name, c) in new[] { ("Black", 0xFF000000u), ("Blue", 0xFF1F5FE0u), ("Red", 0xFFE02020u), ("Green", 0xFF1E9E4Au) })
+        {
+            var it = new MenuFlyoutItem { Text = name };
+            it.Click += (_, _) => RecolorSelection(c);
+            colors.Items.Add(it);
+        }
+        menu.Items.Add(colors);
+        menu.ShowAt(_inputLayer, new FlyoutShowOptions { Position = at, ShowMode = FlyoutShowMode.Standard });
+    }
+
+    private void RecolorSelection(uint color)
+    {
+        var items = _selection.Select(x => (x.Stroke, Old: x.Stroke.Color, x.View)).ToList();
+        foreach (var x in items) x.Stroke.Color = x.Stroke.Tool == StrokeTool.Highlighter ? x.Old : color;
+        RedrawAll(items.Select(x => x.View));
+        Undo.Push(() => { foreach (var x in items) x.Stroke.Color = x.Old; RedrawAll(items.Select(i => i.View)); },
+                  () => { foreach (var x in items) x.Stroke.Color = x.Stroke.Tool == StrokeTool.Highlighter ? x.Old : color; RedrawAll(items.Select(i => i.View)); });
+    }
+
+    public void CopySelection()
+    {
+        if (_selection.Count == 0) return;
+        var offsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+        var copies = new List<Stroke>();
+        foreach (var (owner, s, _) in _selection)
+        {
+            var c = s.Clone();
+            var (ox, oy) = offsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            InkGeometry.Translate(c, ox, oy); // store in column coordinates
+            copies.Add(c);
+        }
+        var b = InkGeometry.Bounds(copies);
+        foreach (var c in copies) InkGeometry.Translate(c, -b.X, -b.Y); // normalise to top-left
+        _inkClipboard = copies;
+        var pkg = new DataPackage();
+        pkg.SetText(""); // clears other clipboard content so Paste knows ink is newest
+        Clipboard.SetContent(pkg);
+    }
+
+    public void DeleteSelection()
+    {
+        if (_selection.Count == 0) return;
+        var removed = _selection.Select(x => (x.Owner, x.Stroke, Index: x.Owner.IndexOf(x.Stroke), x.View)).OrderBy(x => x.Index).ToList();
+        ClearSelection();
+        foreach (var x in removed) x.Owner.Remove(x.Stroke);
+        RedrawAll(removed.Select(x => x.View));
+        Undo.Push(() => { foreach (var x in removed) x.Owner.Insert(Math.Min(x.Index, x.Owner.Count), x.Stroke); RedrawAll(removed.Select(r => r.View)); },
+                  () => { foreach (var x in removed) x.Owner.Remove(x.Stroke); RedrawAll(removed.Select(r => r.View)); });
+    }
+
+    public Task ConvertSelectionToTextAsync()
+    {
+        if (_selection.Count == 0)
+        {
+            Message?.Invoke("Lasso some handwriting first (lasso tool, or hold the pen button), then choose Convert to text.", InfoBarSeverity.Informational);
+            return Task.CompletedTask;
+        }
+        var items = _selection.ToList();
+        ClearSelection();
+        return ConvertStrokesAsync(items);
+    }
+
+    /// <summary>Recognises the strokes, removes them and inserts the text as a paragraph after their drawing area.</summary>
+    private async Task ConvertStrokesAsync(List<(List<Stroke> Owner, Stroke Stroke, InkBlockView? View)> items)
+    {
+        if (items.Count == 0 || _page is null) return;
+        var text = await Handwriting.RecognizeAsync(items.Select(i => i.Stroke).OrderBy(s => InkGeometry.Bounds(s).Y).ToList());
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            Message?.Invoke("Couldn't read that handwriting. Check that a handwriting language is installed in Windows Settings > Time & language > Language.", InfoBarSeverity.Warning);
+            return;
+        }
+
+        var ownerView = items.Select(i => i.View).FirstOrDefault(v => v is not null);
+        var removed = items.Select(x => (x.Owner, x.Stroke, Index: x.Owner.IndexOf(x.Stroke), x.View)).OrderBy(x => x.Index).ToList();
+        foreach (var x in removed) x.Owner.Remove(x.Stroke);
+        RedrawAll(removed.Select(x => x.View));
+
+        var paragraph = new Block { Type = BlockType.Paragraph, Text = text };
+        int at = ownerView is not null ? IndexOf(ownerView) + 1 : _views.Count;
+        InsertBlockAt(at, paragraph);
+
+        // Remove the drawing area if conversion emptied it.
+        Block? removedInk = null;
+        int inkIndex = -1;
+        if (ownerView is not null && ownerView.Block.Strokes.Count == 0 && ownerView.Block.ImagePath is null)
+        {
+            removedInk = ownerView.Block;
+            inkIndex = IndexOf(ownerView);
+            RemoveBlock(ownerView);
+        }
+
+        Undo.Push(
+            () =>
+            {
+                if (ViewFor(paragraph) is { } pv) RemoveBlock(pv);
+                if (removedInk is not null) InsertBlockAt(Math.Min(inkIndex, _views.Count), removedInk);
+                foreach (var x in removed) x.Owner.Insert(Math.Min(x.Index, x.Owner.Count), x.Stroke);
+                RedrawAll(_views.OfType<InkBlockView>());
+            },
+            () =>
+            {
+                foreach (var x in removed) x.Owner.Remove(x.Stroke);
+                var pos = removedInk is not null && ViewFor(removedInk) is { } iv ? IndexOf(iv) + 1 : Math.Min(at, _views.Count);
+                InsertBlockAt(pos, paragraph);
+                if (removedInk is not null && ViewFor(removedInk) is { } iv2) RemoveBlock(iv2);
+                RedrawAll(_views.OfType<InkBlockView>());
+            });
+        MarkDirty();
+    }
+
+    // =====================================================================================  paste
+
+    public async Task PasteAsync()
+    {
+        if (_page is null) return;
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (content.Contains(StandardDataFormats.Bitmap))
+            {
+                var reference = await content.GetBitmapAsync();
+                using var stream = await reference.OpenReadAsync();
+                var decoder = await BitmapDecoder.CreateAsync(stream);
+                using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+                using var output = new InMemoryRandomAccessStream();
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+                encoder.SetSoftwareBitmap(bitmap);
+                await encoder.FlushAsync();
+                var bytes = new byte[output.Size];
+                output.Seek(0);
+                using (var reader = new DataReader(output))
+                {
+                    await reader.LoadAsync((uint)output.Size);
+                    reader.ReadBytes(bytes);
+                }
+                var rel = App.Library.SaveAttachment(bytes, ".png");
+                var at = _focused is null ? _views.Count : IndexOf(_focused) + 1;
+                InsertBlockAt(at, new Block { Type = BlockType.Image, ImagePath = rel, ImageWidth = bitmap.PixelWidth, ImageHeight = bitmap.PixelHeight });
+                return;
+            }
+            if (_inkClipboard is { Count: > 0 } && (!content.Contains(StandardDataFormats.Text) || string.IsNullOrEmpty(await content.GetTextAsync())))
+            {
+                var target = _focused as InkBlockView ?? _views.OfType<InkBlockView>().LastOrDefault() ?? InsertInkBlock();
+                var copies = _inkClipboard.Select(s => s.Clone()).ToList();
+                var y = (float)Math.Max(10, InkGeometry.MaxY(target.Block.Strokes) + 16);
+                foreach (var c in copies) InkGeometry.Translate(c, 40, y);
+                var owner = target.Block.Strokes;
+                owner.AddRange(copies);
+                target.GrowToFit();
+                target.Redraw();
+                Undo.Push(() => { foreach (var c in copies) owner.Remove(c); target.Redraw(); MarkDirty(); },
+                          () => { owner.AddRange(copies); target.Redraw(); MarkDirty(); });
+                MarkDirty();
+                return;
+            }
+            if (content.Contains(StandardDataFormats.Text))
+            {
+                var text = await content.GetTextAsync();
+                if (string.IsNullOrEmpty(text)) return;
+                var at = _focused is null ? _views.Count : IndexOf(_focused) + 1;
+                foreach (var para in text.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
+                    InsertBlockAt(at++, new Block { Type = BlockType.Paragraph, Text = para.Trim('\n') });
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("Paste failed: " + ex);
+            Message?.Invoke("Couldn't paste that: " + ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    // =====================================================================================  handwriting search index
+
+    private void QueueRecognition(Block block)
+    {
+        _recognizeQueue.Add(block);
+        _recognizeTimer.Stop();
+        _recognizeTimer.Start();
+    }
+
+    private async Task RecognizeQueuedAsync()
+    {
+        var blocks = _recognizeQueue.ToList();
+        _recognizeQueue.Clear();
+        foreach (var b in blocks)
+        {
+            if (_page is null || !_page.Blocks.Contains(b) && ViewFor(b) is null) continue;
+            var text = await Handwriting.RecognizeAsync(b.Strokes.ToList());
+            if (text != b.Text)
+            {
+                b.Text = text; // ink blocks keep recognised text only for search
+                MarkDirty();
+            }
+        }
+    }
+
+    // =====================================================================================  overlay drawing
+
+    private void OnOverlayDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        if (_page is null) return;
+        var ds = args.DrawingSession;
+        Point o;
+        try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
+        catch { return; }
+        var offset = new Vector2((float)o.X, (float)o.Y);
+
+        foreach (var s in _page.Annotations)
+        {
+            if (_selection.Any(x => x.Stroke == s))
+            {
+                var halo = s.Clone();
+                halo.Color = 0x551F5FE0; halo.Width += 6; halo.Uniform = true; halo.Tool = StrokeTool.Pen;
+                InkRenderer.DrawStroke(ds, halo, offset);
+            }
+            InkRenderer.DrawStroke(ds, s, offset);
+        }
+
+        if (_live.Count > 0)
+        {
+            if (_gesture == Gesture.Lasso)
+            {
+                InkRenderer.DrawLasso(ds, _live, offset);
+            }
+            else if (_liveStroke is not null)
+            {
+                var tmp = _liveStroke.Clone();
+                tmp.Points = new List<StrokePoint>(_live);
+                InkRenderer.DrawStroke(ds, tmp, offset);
+            }
+        }
+
+        if (_selection.Count > 0)
+            InkRenderer.DrawSelection(ds, SelectionBounds(), offset);
+    }
+
+    // =====================================================================================  menus
+
+    private MenuFlyout BuildMoreMenu()
+    {
+        var menu = new MenuFlyout();
+        var writeOver = new ToggleMenuFlyoutItem { Text = "Write over text", IsChecked = Tools.WriteOverText };
+        writeOver.Click += (_, _) => Tools.SetWriteOverText(writeOver.IsChecked);
+        var mouse = new ToggleMenuFlyoutItem { Text = "Draw with mouse and touch", IsChecked = Tools.DrawWithMouseAndTouch };
+        mouse.Click += (_, _) => Tools.SetDrawWithMouseAndTouch(mouse.IsChecked);
+        menu.Opening += (_, _) =>
+        {
+            writeOver.IsChecked = Tools.WriteOverText;
+            mouse.IsChecked = Tools.DrawWithMouseAndTouch;
+        };
+        menu.Items.Add(writeOver);
+        menu.Items.Add(mouse);
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        void Item(string text, string glyph, Action a)
+        {
+            var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            it.Click += (_, _) => a();
+            menu.Items.Add(it);
+        }
+        Item("Convert selection to text", "", () => _ = ConvertSelectionToTextAsync());
+        Item("Select all ink", "", SelectAllInk);
+        Item("Delete selection", "", DeleteSelection);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Item("Insert drawing area", "", () => InsertInkBlock());
+        Item("Insert divider", "", () => InsertBlock(BlockType.Divider));
+        return menu;
+    }
+}

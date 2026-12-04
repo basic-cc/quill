@@ -1,0 +1,146 @@
+namespace Quill.Core.Model;
+
+/// <summary>Top level container, e.g. "School" or "Work".</summary>
+public sealed class Notebook
+{
+    public string Id { get; set; } = NewId();
+    public string Title { get; set; } = "Untitled notebook";
+    public uint Color { get; set; } = 0xFF3B6FD8;
+    public int SortOrder { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public static string NewId() => Guid.NewGuid().ToString("N");
+}
+
+public sealed class Section
+{
+    public string Id { get; set; } = Notebook.NewId();
+    public string NotebookId { get; set; } = "";
+    public string Title { get; set; } = "Untitled section";
+    public int SortOrder { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class Page
+{
+    public string Id { get; set; } = Notebook.NewId();
+    public string SectionId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public int SortOrder { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>Free ink written over typed text ("write over text" mode). Page coordinates, in DIPs.</summary>
+    public List<Stroke> Annotations { get; set; } = new();
+
+    public List<Block> Blocks { get; set; } = new();
+
+    public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? "Untitled page" : Title;
+}
+
+public enum BlockType
+{
+    Paragraph = 0,
+    Heading1 = 1,
+    Heading2 = 2,
+    Heading3 = 3,
+    Bullet = 4,
+    Numbered = 5,
+    Checklist = 6,
+    Quote = 7,
+    Code = 8,
+    Divider = 9,
+    Ink = 20,
+    Image = 21,
+}
+
+public sealed class Block
+{
+    public string Id { get; set; } = Notebook.NewId();
+    public string PageId { get; set; } = "";
+    public BlockType Type { get; set; }
+    public int SortOrder { get; set; }
+
+    /// <summary>Text content for text blocks. For ink blocks: text recognised from the handwriting (used by search).</summary>
+    public string Text { get; set; } = "";
+
+    public bool Checked { get; set; }
+
+    /// <summary>List indent level (0..6).</summary>
+    public int Indent { get; set; }
+
+    // Ink / image blocks
+    public double Height { get; set; } = 240;
+    public List<Stroke> Strokes { get; set; } = new();
+
+    /// <summary>Relative path (inside the attachments folder) of an image. For ink blocks this is a background (e.g. an imported PDF page).</summary>
+    public string? ImagePath { get; set; }
+    public double ImageWidth { get; set; }
+    public double ImageHeight { get; set; }
+
+    public bool IsText => Type < BlockType.Ink && Type != BlockType.Divider;
+    public bool IsList => Type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
+
+    public Block Clone(bool newId = true)
+    {
+        var b = (Block)MemberwiseClone();
+        if (newId) b.Id = Notebook.NewId();
+        b.Strokes = Strokes.Select(s => s.Clone()).ToList();
+        return b;
+    }
+}
+
+public enum StrokeTool
+{
+    Pen = 0,
+    Pencil = 1,
+    Fountain = 2,
+    Highlighter = 3,
+}
+
+public readonly record struct StrokePoint(float X, float Y, float Pressure = 0.5f);
+
+public sealed class Stroke
+{
+    public uint Color { get; set; } = 0xFF000000;
+    /// <summary>Nominal width in DIPs at pressure 0.5.</summary>
+    public float Width { get; set; } = 2.5f;
+    public StrokeTool Tool { get; set; } = StrokeTool.Pen;
+    /// <summary>When true the width ignores pressure (shapes, straight lines, highlighter).</summary>
+    public bool Uniform { get; set; }
+    public List<StrokePoint> Points { get; set; } = new();
+
+    public Stroke Clone() => new()
+    {
+        Color = Color,
+        Width = Width,
+        Tool = Tool,
+        Uniform = Uniform,
+        Points = new List<StrokePoint>(Points),
+    };
+
+    /// <summary>Width actually used to draw a segment ending at point <paramref name="p"/>.</summary>
+    public float WidthAt(StrokePoint p)
+    {
+        if (Uniform || Tool == StrokeTool.Highlighter) return Width;
+        var pressure = Math.Clamp(p.Pressure, 0.05f, 1f);
+        return Tool switch
+        {
+            StrokeTool.Fountain => Width * (0.25f + 1.75f * pressure),
+            StrokeTool.Pencil => Width * (0.5f + 0.7f * pressure),
+            _ => Width * (0.6f + 0.8f * pressure),
+        };
+    }
+
+    /// <summary>Opacity used when drawing the stroke.</summary>
+    public float Opacity => Tool switch
+    {
+        StrokeTool.Highlighter => 0.38f,
+        StrokeTool.Pencil => 0.8f,
+        _ => 1f,
+    };
+}
+
+public sealed record SearchResult(string PageId, string PageTitle, string SectionTitle, string NotebookTitle, string Snippet);

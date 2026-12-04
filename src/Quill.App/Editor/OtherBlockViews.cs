@@ -1,0 +1,228 @@
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Quill.App.Ink;
+using Quill.Core.Export;
+using Quill.Core.Model;
+
+namespace Quill.App.Editor;
+
+/// <summary>
+/// A drawing area between text blocks. Strokes are in block coordinates (x: 0..800 DIPs, y: 0..Height).
+/// Optionally shows a background image (an imported PDF page) under the ink. Grows automatically as you write.
+/// </summary>
+public sealed class InkBlockView : Grid, IBlockView
+{
+    private readonly IBlockHost _host;
+    private readonly CanvasControl _canvas;
+    private readonly Border _frame;
+    private readonly Border _resizeGrip;
+    private readonly Image? _background;
+    private bool _resizing;
+    private double _resizeStartY, _resizeStartHeight;
+
+    public Block Block { get; }
+    public FrameworkElement Element => this;
+
+    /// <summary>Strokes currently selected by the lasso (drawn highlighted).</summary>
+    public HashSet<Stroke> Selected { get; } = new();
+
+    public InkBlockView(Block block, IBlockHost host)
+    {
+        Block = block;
+        _host = host;
+        Width = PageLayout.ContentWidth;
+        HorizontalAlignment = HorizontalAlignment.Left;
+        Margin = new Thickness(0, 4, 0, 4);
+
+        _frame = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+            IsHitTestVisible = false,
+        };
+        Children.Add(_frame);
+
+        if (block.ImagePath is not null)
+        {
+            var path = App.Library.ResolveAttachment(block.ImagePath);
+            if (File.Exists(path))
+            {
+                _background = new Image
+                {
+                    Source = new BitmapImage(new Uri(path)),
+                    Stretch = Stretch.Uniform,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Width = PageLayout.ContentWidth,
+                    IsHitTestVisible = false,
+                };
+                Children.Add(_background);
+            }
+        }
+
+        _canvas = new CanvasControl { IsHitTestVisible = false };
+        _canvas.Draw += OnDraw;
+        Children.Add(_canvas);
+
+        _resizeGrip = new Border
+        {
+            Height = 10, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = new Border
+            {
+                Width = 44, Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Center,
+                Background = (Brush)Application.Current.Resources["ControlStrongStrokeColorDefaultBrush"], Opacity = 0.5,
+            },
+        };
+        ToolTipService.SetToolTip(_resizeGrip, "Drag to resize the drawing area");
+        _resizeGrip.PointerPressed += (s, e) =>
+        {
+            _resizing = true;
+            _resizeStartY = e.GetCurrentPoint(this).Position.Y;
+            _resizeStartHeight = Block.Height;
+            _resizeGrip.CapturePointer(e.Pointer);
+            e.Handled = true;
+        };
+        _resizeGrip.PointerMoved += (s, e) =>
+        {
+            if (!_resizing) return;
+            var dy = e.GetCurrentPoint(this).Position.Y - _resizeStartY;
+            SetHeight(Math.Max(MinContentHeight(), _resizeStartHeight + dy));
+            e.Handled = true;
+        };
+        _resizeGrip.PointerReleased += (s, e) =>
+        {
+            if (!_resizing) return;
+            _resizing = false;
+            _resizeGrip.ReleasePointerCapture(e.Pointer);
+            _host.BlockChanged(Block);
+            e.Handled = true;
+        };
+        _resizeGrip.PointerEntered += (_, _) => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
+        _resizeGrip.PointerExited += (_, _) => { if (!_resizing) ProtectedCursor = null; };
+        Children.Add(_resizeGrip);
+
+        ContextRequested += (_, e) =>
+        {
+            _host.ShowBlockMenu(this, this);
+            e.Handled = true;
+        };
+
+        Unloaded += (_, _) => _canvas.RemoveFromVisualTree();
+        ApplyHeight();
+    }
+
+    private double BackgroundHeight =>
+        Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;
+
+    private double MinContentHeight() => Math.Max(80, Math.Max(BackgroundHeight, Core.Ink.InkGeometry.MaxY(Block.Strokes) + 8));
+
+    public void SetHeight(double h)
+    {
+        Block.Height = Math.Max(80, h);
+        ApplyHeight();
+    }
+
+    private void ApplyHeight()
+    {
+        Height = Math.Max(Block.Height, BackgroundHeight);
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Makes room below the lowest stroke so you can keep writing.</summary>
+    public void GrowToFit(double padding = 140)
+    {
+        var needed = Core.Ink.InkGeometry.MaxY(Block.Strokes) + 40;
+        if (needed > Block.Height - 40)
+        {
+            SetHeight(needed + padding);
+        }
+    }
+
+    public void Redraw() => _canvas.Invalidate();
+
+    private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        var ds = args.DrawingSession;
+        foreach (var s in Block.Strokes)
+        {
+            if (Selected.Contains(s))
+            {
+                // Selected strokes get a soft accent halo underneath.
+                var halo = s.Clone();
+                halo.Color = 0x551F5FE0;
+                halo.Width = s.Width + 6;
+                halo.Uniform = true;
+                halo.Tool = StrokeTool.Pen;
+                InkRenderer.DrawStroke(ds, halo);
+            }
+            InkRenderer.DrawStroke(ds, s);
+        }
+    }
+}
+
+/// <summary>An image (pasted, inserted or imported from Markdown).</summary>
+public sealed class ImageBlockView : Grid, IBlockView
+{
+    public Block Block { get; }
+    public FrameworkElement Element => this;
+
+    public ImageBlockView(Block block, IBlockHost host)
+    {
+        Block = block;
+        Margin = new Thickness(28, 6, 0, 6);
+        HorizontalAlignment = HorizontalAlignment.Left;
+        if (block.ImagePath is not null && File.Exists(App.Library.ResolveAttachment(block.ImagePath)))
+        {
+            var bmp = new BitmapImage(new Uri(App.Library.ResolveAttachment(block.ImagePath)));
+            var img = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxWidth = PageLayout.ContentWidth - 28, HorizontalAlignment = HorizontalAlignment.Left };
+            bmp.ImageOpened += (_, _) =>
+            {
+                if (block.ImageWidth == 0)
+                {
+                    block.ImageWidth = bmp.PixelWidth;
+                    block.ImageHeight = bmp.PixelHeight;
+                    host.BlockChanged(block);
+                }
+            };
+            Children.Add(new Border { CornerRadius = new CornerRadius(6), Child = img });
+        }
+        else
+        {
+            Children.Add(new TextBlock { Text = "Image not found", Opacity = 0.6 });
+        }
+        ContextRequested += (_, e) =>
+        {
+            host.ShowBlockMenu(this, this);
+            e.Handled = true;
+        };
+    }
+}
+
+/// <summary>A horizontal rule.</summary>
+public sealed class DividerBlockView : Grid, IBlockView
+{
+    public Block Block { get; }
+    public FrameworkElement Element => this;
+
+    public DividerBlockView(Block block, IBlockHost host)
+    {
+        Block = block;
+        Height = 24;
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Children.Add(new Border
+        {
+            Height = 1, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+        });
+        ContextRequested += (_, e) =>
+        {
+            host.ShowBlockMenu(this, this);
+            e.Handled = true;
+        };
+    }
+}
