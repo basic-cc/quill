@@ -25,10 +25,34 @@ You need Windows 10 (1809) or later.
 dotnet run --project src/Quill.App -p:Platform=x64      # or -p:Platform=ARM64
 ```
 
-### Option C: download a build
+### Option C: install the latest build and keep it updated (recommended)
 
-Every push builds on GitHub Actions. Open the latest run under **Actions → Build**, download
-`Quill-x64` or `Quill-ARM64`, unzip it and run `Quill.exe`. It's self-contained, so nothing else needs installing.
+Every push to `main` is built by GitHub Actions. The updater downloads the newest successful build for your
+machine (ARM64 or x64), installs it to `%LOCALAPPDATA%\Programs\Quill`, adds a Start menu shortcut and launches it.
+Your notes (in `%LOCALAPPDATA%\Quill`) are never touched.
+
+One-time setup in PowerShell (the repo is private, so the GitHub CLI handles sign-in):
+
+```powershell
+winget install --id GitHub.cli
+gh auth login            # choose GitHub.com, HTTPS, sign in with a browser
+```
+
+First install, from any PowerShell window:
+
+```powershell
+gh api repos/basic-cc/quill/contents/scripts/update-quill.ps1 -H "Accept: application/vnd.github.raw" > "$env:TEMP\update-quill.ps1"
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\update-quill.ps1" -RegisterAtSignIn
+```
+
+(Or download `Quill-ARM64`/`Quill-x64` from the latest run under **Actions → Build**, unzip, and double-click **Update Quill.cmd**.)
+
+After that you never need to do anything:
+
+- `-RegisterAtSignIn` (above) checks for a new build every time you sign in to Windows. Remove it with `-UnregisterAtSignIn`.
+- Quill itself checks every few hours and shows **Update available → Update and restart**.
+- You can always double-click **Update Quill.cmd** in `%LOCALAPPDATA%\Programs\Quill` to update on demand
+  (`-Force` reinstalls, `-NoLaunch` doesn't start Quill afterwards).
 
 ## Using it
 
