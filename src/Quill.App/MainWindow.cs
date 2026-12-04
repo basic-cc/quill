@@ -43,6 +43,8 @@ public sealed class MainWindow : Window
     private readonly HashSet<string> _collapsed = new();
     private readonly AutoSuggestBox _search;
     private readonly InfoBar _info = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0) };
+    private readonly InfoBar _updateBar = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0), Severity = InfoBarSeverity.Informational, Title = "Update available" };
+    private DispatcherQueueTimer? _updateTimer;
     private readonly PageEditor _editor;
     private readonly Dialogs _dialogs;
     private readonly DispatcherQueueTimer _backupTimer;
@@ -127,7 +129,8 @@ public sealed class MainWindow : Window
         var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        content.Children.Add(_info);
+        var bars = new StackPanel { Children = { _updateBar, _info } };
+        content.Children.Add(bars);
         content.Children.Add(_editor); Grid.SetRow(_editor, 1);
 
         var root = new Grid();
@@ -149,6 +152,8 @@ public sealed class MainWindow : Window
         _backupTimer.Tick += (_, _) => _ = AutoBackupAsync();
         _backupTimer.Start();
         dq.TryEnqueue(DispatcherQueuePriority.Low, () => _ = AutoBackupAsync());
+
+        SetUpUpdateCheck(dq);
 
         Closed += (_, _) =>
         {
@@ -177,6 +182,43 @@ public sealed class MainWindow : Window
         var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
         it.Click += (_, _) => action();
         menu.Items.Add(it);
+    }
+
+    // =====================================================================================  updates
+
+    private void SetUpUpdateCheck(Microsoft.UI.Dispatching.DispatcherQueue dq)
+    {
+        if (UpdateChecker.InstalledVersion is null) return; // developer build (Visual Studio): nothing to update
+        var updateNow = new Button { Content = "Update and restart", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        updateNow.Click += (_, _) =>
+        {
+            try
+            {
+                _editor.Save();
+                UpdateChecker.StartUpdate();
+                Close();
+            }
+            catch (Exception ex)
+            {
+                ShowMessage("Couldn't start the updater: " + ex.Message, InfoBarSeverity.Error);
+            }
+        };
+        _updateBar.ActionButton = updateNow;
+
+        async void Check()
+        {
+            var latest = await UpdateChecker.CheckAsync();
+            if (latest is null) return;
+            _updateBar.Message = $"A newer build of Quill is ready: {latest.Title}";
+            _updateBar.IsOpen = true;
+        }
+
+        _updateTimer = dq.CreateTimer();
+        _updateTimer.Interval = TimeSpan.FromHours(4);
+        _updateTimer.IsRepeating = true;
+        _updateTimer.Tick += (_, _) => Check();
+        _updateTimer.Start();
+        dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Check);
     }
 
     // =====================================================================================  tree

@@ -26,9 +26,15 @@ jobs:
       - name: Build app (${{ matrix.platform }})
         run: dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=${{ matrix.platform }} -p:SelfContained=true -o artifacts/Quill-${{ matrix.platform }}
 
+      - name: Add updater and version stamp
+        shell: pwsh
+        run: |
+          Copy-Item scripts/update-quill.ps1, 'scripts/Update Quill.cmd' artifacts/Quill-${{ matrix.platform }}/
+          Set-Content artifacts/Quill-${{ matrix.platform }}/version.txt -Value '${{ github.sha }}' -NoNewline
+
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
           name: Quill-${{ matrix.platform }}
           path: artifacts/Quill-${{ matrix.platform }}
-          retention-days: 14
+          retention-days: 90
