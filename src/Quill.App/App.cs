@@ -33,7 +33,13 @@ public sealed class App : Application, IXamlMetadataProvider
     {
         Resources.MergedDictionaries.Add(new XamlControlsResources());
 
-        Library = new Library(Environment.GetEnvironmentVariable("QUILL_DATA") is { Length: > 0 } custom ? custom : Library.DefaultRoot);
+        // QUILL_DATA (for testing) puts everything in one folder. Otherwise notes go to Documents\Quill and settings and
+        // the search index stay in %LOCALAPPDATA%\Quill, where older versions kept the database (migrated on first run).
+        if (Environment.GetEnvironmentVariable("QUILL_DATA") is { Length: > 0 } custom)
+            Library = new Library(custom, Path.Combine(custom, Library.HiddenFolderName, "cache"), legacyPath: custom);
+        else
+            Library = new Library(Library.DefaultRoot, Library.DefaultDataPath, legacyPath: Library.DefaultDataPath);
+        Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
         Backups = new BackupService(Library);
 
         Window = new MainWindow();
@@ -44,7 +50,7 @@ public sealed class App : Application, IXamlMetadataProvider
     {
         try
         {
-            var path = Path.Combine(Library?.RootPath ?? Path.GetTempPath(), "quill.log");
+            var path = Path.Combine(Library?.DataPath ?? Path.GetTempPath(), "quill.log");
             File.AppendAllText(path, $"{DateTime.Now:O} {message}{Environment.NewLine}");
         }
         catch { /* logging must never throw */ }

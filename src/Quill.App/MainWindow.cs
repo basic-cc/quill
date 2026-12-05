@@ -51,6 +51,8 @@ public sealed class MainWindow : Window
     private readonly DispatcherQueueTimer _infoTimer;
     private string? _currentSectionId;
     private bool _backupRunning;
+    private FileSystemWatcher? _watcher;
+    private DispatcherQueueTimer? _rescanTimer;
 
     public MainWindow()
     {
@@ -157,6 +159,7 @@ public sealed class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            _watcher?.Dispose();
             _editor.Save();
             App.Library.Dispose();
         };
@@ -164,6 +167,92 @@ public sealed class MainWindow : Window
         SeedIfEmpty();
         BuildTree();
         OpenFirstPage();
+        WatchLibraryFolder(dq);
+
+        if (App.Library.Migration is { } m)
+            ShowMessage($"Your notes are now regular folders and files in {App.Library.RootPath}, so you can see them in File Explorer. " +
+                        $"Moved {m.Pages} page(s); the old database is kept at {m.OldDatabaseKeptAt}.", InfoBarSeverity.Informational);
+        if (App.Library.Store.UnreadableFiles.Count > 0)
+            ShowMessage($"Couldn't read {App.Library.Store.UnreadableFiles.Count} page file(s), e.g. {App.Library.Store.UnreadableFiles[0]}. They were left as they are.", InfoBarSeverity.Warning);
+    }
+
+    // =====================================================================================  library folder
+
+    /// <summary>Picks up notebooks, folders and pages that were added, renamed, moved or deleted in File Explorer.</summary>
+    private void WatchLibraryFolder(Microsoft.UI.Dispatching.DispatcherQueue dq)
+    {
+        _rescanTimer = dq.CreateTimer();
+        _rescanTimer.Interval = TimeSpan.FromMilliseconds(700);
+        _rescanTimer.IsRepeating = false;
+        _rescanTimer.Tick += (_, _) => RescanLibrary();
+        try
+        {
+            _watcher = new FileSystemWatcher(App.Library.RootPath)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
+            };
+            FileSystemEventHandler changed = (_, _) => dq.TryEnqueue(() => { _rescanTimer.Stop(); _rescanTimer.Start(); });
+            _watcher.Created += changed;
+            _watcher.Deleted += changed;
+            _watcher.Changed += changed;
+            _watcher.Renamed += (s, e) => changed(s, e);
+            _watcher.EnableRaisingEvents = true;
+        }
+        catch (Exception ex)
+        {
+            App.Log("Folder watcher unavailable: " + ex.Message);
+        }
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated) { _rescanTimer.Stop(); _rescanTimer.Start(); }
+        };
+    }
+
+    private void RescanLibrary()
+    {
+        bool changed;
+        try { changed = App.Library.Store.Rescan(); }
+        catch (Exception ex) { App.Log("Rescan failed: " + ex); return; }
+        if (!changed) return;
+
+        // The open page may have been renamed, moved or deleted outside Quill: follow it rather than undo it.
+        if (_editor.Page is { } open)
+        {
+            var header = App.Library.Store.GetPageHeader(open.Id);
+            if (header is null)
+            {
+                _editor.LoadPage(null);
+                BuildTree();
+                OpenFirstPage();
+                return;
+            }
+            if (header.Title != open.Title || header.SectionId != open.SectionId)
+            {
+                open.Title = header.Title;
+                open.SectionId = header.SectionId;
+                _currentSectionId = header.SectionId;
+                _editor.MarkDirty();
+                _editor.Save();
+                _editor.LoadPage(App.Library.Store.LoadPage(open.Id));
+            }
+        }
+        BuildTree();
+    }
+
+    private void OpenLocation(NavItem item)
+    {
+        _editor.Save();
+        var path = App.Library.Store.GetPath(item.Id);
+        try
+        {
+            if (path is null) throw new FileNotFoundException();
+            ShellFiles.OpenLocation(path);
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("Couldn't open the file location: " + ex.Message, InfoBarSeverity.Error);
+        }
     }
 
     // =====================================================================================  messages
@@ -343,6 +432,7 @@ public sealed class MainWindow : Window
             case NavKind.Notebook:
                 AddItem(menu, "New section", "", async () => await NewSectionAsync(item.Id));
                 AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "\uE8DA", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
                 AddItem(menu, "Export notebook as PDF…", "", async () => await ExportPdfAsync(item));
                 AddItem(menu, "Export notebook as Markdown…", "", async () => await ExportMarkdownAsync(item));
@@ -352,6 +442,7 @@ public sealed class MainWindow : Window
             case NavKind.Section:
                 AddItem(menu, "New page", "", async () => { _currentSectionId = item.Id; await NewPageAsync(); });
                 AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "\uE8DA", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
                 AddItem(menu, "Import Markdown here…", "", async () => { _currentSectionId = item.Id; await ImportMarkdownAsync(); });
                 AddItem(menu, "Import PDF here…", "", async () => { _currentSectionId = item.Id; await ImportPdfAsync(); });
@@ -362,6 +453,7 @@ public sealed class MainWindow : Window
                 break;
             default:
                 AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "\uE8DA", () => OpenLocation(item));
                 AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
                 AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
@@ -461,18 +553,25 @@ public sealed class MainWindow : Window
             NavKind.Section => "this section and all its pages",
             _ => "this page",
         };
-        if (!await _dialogs.ConfirmAsync($"Delete \"{item}\"?", $"This permanently deletes {what}. You can only get it back from a backup.", "Delete"))
+        if (!await _dialogs.ConfirmAsync($"Delete \"{item}\"?", $"This moves {what} to the Recycle Bin.", "Delete"))
             return;
         var store = App.Library.Store;
         var openPage = _editor.Page;
         bool affectsOpen = openPage is not null && (item.Id == openPage.Id || item.Id == openPage.SectionId ||
             (item.Kind == NavKind.Notebook && store.GetSection(openPage.SectionId)?.NotebookId == item.Id));
         if (affectsOpen) _editor.LoadPage(null);
-        switch (item.Kind)
+        try
         {
-            case NavKind.Notebook: store.DeleteNotebook(item.Id); break;
-            case NavKind.Section: store.DeleteSection(item.Id); break;
-            default: store.DeletePage(item.Id); break;
+            switch (item.Kind)
+            {
+                case NavKind.Notebook: store.DeleteNotebook(item.Id); break;
+                case NavKind.Section: store.DeleteSection(item.Id); break;
+                default: store.DeletePage(item.Id); break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("Couldn't delete it: " + ex.Message, InfoBarSeverity.Error);
         }
         if (_currentSectionId == item.Id) _currentSectionId = null;
         BuildTree();
@@ -516,7 +615,7 @@ public sealed class MainWindow : Window
         AddItem(menu, "Restore from backup…", "", async () => await RestoreAsync());
         AddItem(menu, "Backup settings…", "", async () => await BackupSettingsAsync());
         menu.Items.Add(new MenuFlyoutSeparator());
-        AddItem(menu, "Open data folder", "", () => Process.Start(new ProcessStartInfo { FileName = App.Library.RootPath, UseShellExecute = true }));
+        AddItem(menu, "Open notes folder", "", () => ShellFiles.OpenLocation(App.Library.RootPath));
         return menu;
     }
 
