@@ -86,9 +86,6 @@ public sealed class InkToolbar : UserControl
         Build(false);
     }
 
-    /// <summary>Width of the editor's pen scroll strip.</summary>
-    public const double ScrollStripWidth = 44;
-
     private bool IsHorizontal => _state.ToolbarDock is ToolbarDock.Top or ToolbarDock.Bottom;
     private FrameworkElement? Host => Parent as FrameworkElement;
     public bool IsCollapsed => _collapsed;
@@ -132,7 +129,6 @@ public sealed class InkToolbar : UserControl
             row.Children.Add(_colors);
             row.Children.Add(Separator(horizontal));
 
-            row.Children.Add(ToolButton(InkTool.Pan, IconPaths.Hand, "Move: the pen scrolls the page", null));
             row.Children.Add(PlainButton(IconPaths.More, "More", null, _moreMenu));
         }
 
@@ -215,7 +211,7 @@ public sealed class InkToolbar : UserControl
             if (_previewColor is not null)
             {
                 _previewColor.Background = Swatch(InkRenderer.DisplayColor(_state.Tool == InkTool.Shape ? _state.ShapeBorder : _state.ActiveColor, _state.Tool != InkTool.Highlighter));
-                _previewColor.Visibility = _state.Tool is InkTool.Eraser or InkTool.Lasso or InkTool.Pan ? Visibility.Collapsed : Visibility.Visible;
+                _previewColor.Visibility = _state.Tool is InkTool.Eraser or InkTool.Lasso ? Visibility.Collapsed : Visibility.Visible;
             }
             BuildColors();
         }
@@ -246,8 +242,7 @@ public sealed class InkToolbar : UserControl
                 break;
             case ToolbarDock.Right:
                 HorizontalAlignment = HorizontalAlignment.Right; VerticalAlignment = VerticalAlignment.Center;
-                // The pen scroll strip owns the far right edge; sit just left of it.
-                Margin = new Thickness(0, 12, _state.ScrollStrip ? 20 + ScrollStripWidth + 10 : 22, 12);
+                Margin = new Thickness(0, 12, 22, 12);
                 break;
         }
         if (Host is { } host && host.ActualWidth > 0)
@@ -432,7 +427,7 @@ public sealed class InkToolbar : UserControl
         var presets = _state.ActivePresets;
         var active = _state.ActiveColor;
         var adaptive = _state.Tool != InkTool.Highlighter;
-        var showSelection = _state.Tool is not (InkTool.Eraser or InkTool.Lasso or InkTool.Pan);
+        var showSelection = _state.Tool is not (InkTool.Eraser or InkTool.Lasso);
         var found = false;
         for (int i = 0; i < presets.Length; i++)
         {
@@ -627,8 +622,7 @@ public sealed class InkToolbar : UserControl
         b.Click += (_, _) =>
         {
             var wasActive = _state.Tool == tool;
-            if (tool == InkTool.Pan && wasActive) _state.SetTool(_state.PreviousTool);
-            else _state.SetTool(tool);
+            _state.SetTool(tool);
             if (wasActive && options is not null) options.ShowAt(b);
         };
         _tools[tool] = new ToolItem(b, pill, ic, bar);
@@ -763,7 +757,6 @@ public sealed class InkToolbar : UserControl
         InkTool.Line => IconPaths.Line,
         InkTool.Shape => ShapeIcon(_state.Shape),
         InkTool.Lasso => LassoIcon(_state.LassoMode),
-        InkTool.Pan => IconPaths.Hand,
         _ => IconPaths.Pen,
     };
 

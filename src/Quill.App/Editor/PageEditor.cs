@@ -32,7 +32,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, BlockResize, Pan }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, BlockResize }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -43,7 +43,11 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly CanvasControl _overlay;
     private readonly Grid _inputLayer;
     private readonly InkToolbar _toolbar;
-    private readonly Border _scrollStrip;
+    private readonly ContentControl _focusSink = new()
+    {
+        IsTabStop = true, Width = 0, Height = 0, UseSystemFocusVisuals = false,
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+    };
     private readonly Grid _scrollContent;
     private readonly Grid _emptyState;
     private readonly DispatcherQueueTimer _saveTimer;
@@ -235,19 +239,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _zoomPill.Click += (_, _) => ZoomTo(1);
         viewport.Children.Add(_zoomPill);
 
-        // Optional slim strip on the right where the pen scrolls instead of writing (a "virtual trackpad").
-        var stripLines = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        for (int i = 0; i < 3; i++)
-            stripLines.Children.Add(new Border { Width = 18, Height = 2, CornerRadius = new CornerRadius(1), Background = InkToolbar.Res("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.5 });
-        _scrollStrip = new Border
-        {
-            Width = ScrollStripWidth, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 20, 64),
-            CornerRadius = new CornerRadius(ScrollStripWidth / 2), IsHitTestVisible = false, Visibility = Visibility.Collapsed,
-            Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x30, 0x80, 0x80, 0x80)),
-            Child = stripLines,
-        };
-        viewport.Children.Add(_scrollStrip);
         viewport.Children.Add(_toolbar);
+        viewport.Children.Add(_focusSink);
 
         _emptyState = new Grid
         {
@@ -361,21 +354,15 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
-    /// <summary>Width of the pen scroll strip (also used by the toolbar to sit beside it).</summary>
-    public const double ScrollStripWidth = InkToolbar.ScrollStripWidth;
-
     private void OnToolsChanged()
     {
         SetInputLayer(Tools.DrawWithMouseAndTouch);
-        _scrollStrip.Visibility = Tools.ScrollStrip ? Visibility.Visible : Visibility.Collapsed;
-        // Rightmost edge; a right-docked toolbar moves left of it. Bottom margin keeps it clear of the zoom pill.
-        _scrollStrip.Margin = new Thickness(0, 16, 20, 64);
         // Leave room so the floating toolbar doesn't sit on top of the page's first lines.
         _scrollContent.Padding = Tools.ToolbarDock switch
         {
             ToolbarDock.Top => new Thickness(16, 64, 16, 0),
             ToolbarDock.Left => new Thickness(80, 0, 16, 0),
-            ToolbarDock.Right => new Thickness(16, 0, 80 + (Tools.ScrollStrip ? ScrollStripWidth + 12 : 0), 0),
+            ToolbarDock.Right => new Thickness(16, 0, 80, 0),
             _ => new Thickness(16, 0, 16, 0),
         };
     }
@@ -501,7 +488,14 @@ public sealed class PageEditor : Grid, IBlockHost
         RemoveBlock(ink);
         Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
                   () => { if (ViewFor(block) is { } v) RemoveBlock(v); });
+        FocusInk();
     }
+
+    /// <summary>
+    /// Moves keyboard focus off any text box after an ink action, so the next Ctrl+Z undoes that action
+    /// (with a text box focused, Ctrl+Z belongs to the text box's own undo).
+    /// </summary>
+    private void FocusInk() => _focusSink.Focus(FocusState.Programmatic);
 
     /// <summary>Two drawing areas in a row can't merge without a PDF page behind either of them.</summary>
     private static bool CanCombine(IBlockView above, IBlockView below) =>
@@ -547,6 +541,7 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         Apply();
         Undo.Push(Revert, Apply);
+        FocusInk();
     }
 
     /// <summary>Saves a drawing area as an image (ink in its real colours, cropped to the drawing).</summary>
@@ -607,6 +602,7 @@ public sealed class PageEditor : Grid, IBlockHost
         MarkDirty();
         Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
                   () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
+        FocusInk();
     }
 
     /// <summary>Shrinks a drawing area to the trim margin below its lowest stroke.</summary>
@@ -618,6 +614,7 @@ public sealed class PageEditor : Grid, IBlockHost
         ink.SetHeight(trimmed);
         MarkDirty();
         Undo.Push(() => { ink.SetHeight(old); MarkDirty(); }, () => { ink.SetHeight(trimmed); MarkDirty(); });
+        FocusInk();
     }
 
     private void Renumber()
@@ -803,8 +800,14 @@ public sealed class PageEditor : Grid, IBlockHost
 
     public void DeleteBlock(IBlockView view)
     {
+        if (view is InkBlockView ink) { DeleteInk(ink); return; }
         var i = IndexOf(view);
+        if (i < 0) return;
+        var block = view.Block;
         RemoveBlock(view);
+        if (block.Type is BlockType.Image or BlockType.Divider)
+            Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
+                      () => { if (ViewFor(block) is { } v) RemoveBlock(v); });
         if (i > 0 && i - 1 < _views.Count) FocusNeighbour(_views[i - 1], 0, true);
         if (i > 0 && i - 1 < _views.Count && _views[i - 1] is TextBlockView t) t.FocusText();
     }
@@ -1023,15 +1026,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var lasso = Tools.Tool == InkTool.Lasso || (barrel && Tools.PenButton == PenButtonAction.Lasso);
         var straight = barrel && Tools.PenButton == PenButtonAction.StraightLine;
 
-        if (isPen && IsInScrollStrip(e))
-        {
-            _gesture = Gesture.Pan;
-        }
-        else if (Tools.Tool == InkTool.Pan && !erase)
-        {
-            _gesture = Gesture.Pan;
-        }
-        else if (erase)
+        if (erase)
         {
             _gesture = Gesture.Erase;
             _erased.Clear();
@@ -1189,13 +1184,6 @@ public sealed class PageEditor : Grid, IBlockHost
         return false;
     }
 
-    private bool IsInScrollStrip(PointerRoutedEventArgs e)
-    {
-        if (!Tools.ScrollStrip || _scrollStrip.ActualWidth <= 0) return false;
-        var pos = e.GetCurrentPoint(_scrollStrip).Position;
-        return pos.X >= -6 && pos.X <= _scrollStrip.ActualWidth + 6 && pos.Y >= 0 && pos.Y <= _scrollStrip.ActualHeight;
-    }
-
     private Action? FooterActionAt(StrokePoint p)
     {
         foreach (var v in _views.OfType<InkBlockView>())
@@ -1291,17 +1279,6 @@ public sealed class PageEditor : Grid, IBlockHost
             case Gesture.BlockResize:
                 _resizingBlock?.ResizeTo(_blockResizeStartHeight + (cp.Y - _blockResizeStartY));
                 break;
-            case Gesture.Pan:
-                {
-                    // Column coordinates move with the scroll, so use the viewport to measure the drag.
-                    var vp = e.GetCurrentPoint(_inputLayer).Position;
-                    var prev = _column.TransformToVisual(_inputLayer).TransformPoint(_lastPoint);
-                    _scroll.ChangeView(_scroll.HorizontalOffset - (vp.X - prev.X), _scroll.VerticalOffset - (vp.Y - prev.Y), null, true);
-                    _lastPoint = _inputLayer.TransformToVisual(_column).TransformPoint(vp);
-                    _overlay.Invalidate();
-                    e.Handled = true;
-                    return;
-                }
         }
         _lastPoint = cur.Position;
         e.Handled = true;
@@ -2068,7 +2045,6 @@ public sealed class PageEditor : Grid, IBlockHost
         Header("Writing");
         Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
         Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
-        Toggle("Pen scroll strip on the right", () => Tools.ScrollStrip, Tools.SetScrollStrip);
 
         Header("Pen button");
         Choice("Hold while writing", new[] { "Straight line", "Lasso select" },

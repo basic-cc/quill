@@ -364,8 +364,6 @@ public sealed class MainWindow : Window
                 new[] { "Always stay open", "Shrink to the current tool while writing" },
                 () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
                 i => _editor.Tools.SetToolbarAutoCollapse(i == 1), "\uE70F"),
-            SettingsView.Toggle("Pen scroll strip", "A slim grey strip on the right of the page where the pen scrolls instead of writing.",
-                () => _editor.Tools.ScrollStrip, v => _editor.Tools.SetScrollStrip(v), "\uE8CB"),
             SettingsView.Choice("Trim margin", "Space kept below the last stroke when you tap Trim at the bottom of a drawing area.",
                 new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
                 () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
