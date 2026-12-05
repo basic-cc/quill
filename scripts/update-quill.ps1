@@ -123,16 +123,16 @@ else {
         Set-Content -Path $versionFile -Value $run.headSha -NoNewline
         if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
 
-        # Start menu shortcut (first install).
+        # Start menu shortcut: created on first install, re-pointed every update so it always carries the Quill icon.
         $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Quill.lnk'
-        if (-not (Test-Path $shortcut)) {
-            $shell = New-Object -ComObject WScript.Shell
-            $lnk = $shell.CreateShortcut($shortcut)
-            $lnk.TargetPath = $exe
-            $lnk.WorkingDirectory = $InstallDir
-            $lnk.Save()
-            Say 'Added Quill to the Start menu.'
-        }
+        $isNew = -not (Test-Path $shortcut)
+        $shell = New-Object -ComObject WScript.Shell
+        $lnk = $shell.CreateShortcut($shortcut)
+        $lnk.TargetPath = $exe
+        $lnk.WorkingDirectory = $InstallDir
+        $lnk.IconLocation = "$exe,0"
+        $lnk.Save()
+        if ($isNew) { Say 'Added Quill to the Start menu.' }
         Say "Installed to $InstallDir" Green
     }
     catch {
