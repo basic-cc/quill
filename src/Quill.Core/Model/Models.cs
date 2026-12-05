@@ -70,6 +70,9 @@ public sealed class Block
 
     public bool Checked { get; set; }
 
+    /// <summary>Code blocks: the language id used for Markdown fences (e.g. "python"), or null for plain text.</summary>
+    public string? Language { get; set; }
+
     /// <summary>List indent level (0..6).</summary>
     public int Indent { get; set; }
 
