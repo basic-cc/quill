@@ -1,0 +1,61 @@
+using Quill.Core.Ink;
+using Quill.Core.Model;
+
+namespace Quill.Core.Tests;
+
+public sealed class InkToolTests
+{
+    [Fact]
+    public void DarkModeFlipsDarkInkOnly()
+    {
+        // Black shows as near-white, alpha is kept.
+        var black = InkTheme.ForDarkBackground(0xFF000000);
+        Assert.Equal(0xFFu, black >> 24);
+        Assert.True(((black >> 16) & 0xFF) > 230);
+        Assert.Equal(0x80u, InkTheme.ForDarkBackground(0x80000000) >> 24);
+
+        // Bright colours are untouched.
+        Assert.Equal(0xFF1F5FE0u, InkTheme.ForDarkBackground(0xFF1F5FE0));
+        Assert.Equal(0xFFE02020u, InkTheme.ForDarkBackground(0xFFE02020));
+        Assert.Equal(0xFFFFE600u, InkTheme.ForDarkBackground(0xFFFFE600));
+
+        // Navy keeps its hue: blue stays the strongest channel.
+        var navy = InkTheme.ForDarkBackground(0xFF101040);
+        Assert.True((navy & 0xFF) > ((navy >> 16) & 0xFF));
+        Assert.True((navy & 0xFF) > 0xB0);
+    }
+
+    [Fact]
+    public void ScaleFromAnchorsTheOppositeCorner()
+    {
+        var src = new List<StrokePoint> { new(10, 10, 0.3f), new(30, 50, 0.7f) };
+        var s = new Stroke();
+        InkGeometry.ScaleFrom(s, src, 10, 10, 2, 0.5f);
+        Assert.Equal(new StrokePoint(10, 10, 0.3f), s.Points[0]);
+        Assert.Equal(new StrokePoint(50, 30, 0.7f), s.Points[1]);
+        Assert.Equal(30, src[1].X); // the snapshot is not modified
+    }
+
+    [Fact]
+    public void TrimmedHeightKeepsMarginBelowLastStroke()
+    {
+        var strokes = new List<Stroke> { new() { Width = 2, Points = { new(0, 100), new(10, 300) } } };
+        Assert.Equal(302 + 48, InkGeometry.TrimmedHeight(strokes, 48), 3);
+        Assert.Equal(80, InkGeometry.TrimmedHeight(new List<Stroke>(), 48));
+        Assert.Equal(80, InkGeometry.TrimmedHeight(new List<Stroke> { new() { Points = { new(0, 5) } } }, 10));
+    }
+
+    [Fact]
+    public void ShapeFillRoundTripsAndOnlyClosedShapesFill()
+    {
+        var rect = new Stroke { Color = 0xFF000000, Fill = 0x40808080, Uniform = true, Points = InkGeometry.Shape(ShapeKind.Rectangle, 0, 0, 40, 20) };
+        Assert.True(rect.IsClosedShape);
+        Assert.False(new Stroke { Points = InkGeometry.Shape(ShapeKind.Line, 0, 0, 40, 20) }.IsClosedShape);
+
+        var back = Quill.Core.Storage.StrokeSerializer.Deserialize(Quill.Core.Storage.StrokeSerializer.Serialize(new List<Stroke> { rect, new() { Points = { new(1, 1) } } }));
+        Assert.Equal(0x40808080u, back[0].Fill);
+        Assert.Equal(0u, back[1].Fill);
+        Assert.Equal(0x40808080u, rect.Clone().Fill);
+        Assert.Contains("<polygon", Quill.Core.Export.SvgInk.Render(new List<Stroke> { rect }, 100, 100));
+    }
+}

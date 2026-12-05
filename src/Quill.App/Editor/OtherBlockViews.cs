@@ -20,6 +20,13 @@ public sealed class InkBlockView : Grid, IBlockView
     private readonly CanvasControl _canvas;
     private readonly Border _frame;
     private readonly Border _resizeGrip;
+    private readonly StackPanel _footer;
+    private readonly Button _clearButton;
+    private readonly Button _trimButton;
+    private readonly Button _moreButton;
+    private readonly Button _deleteButton;
+    private readonly MenuFlyout _moreMenu;
+    private readonly Button _combineButton;
     private readonly Image? _background;
     private bool _resizing;
     private double _resizeStartY, _resizeStartHeight;
@@ -29,6 +36,24 @@ public sealed class InkBlockView : Grid, IBlockView
 
     /// <summary>Strokes currently selected by the lasso (drawn highlighted).</summary>
     public HashSet<Stroke> Selected { get; } = new();
+
+    /// <summary>"Clear all writing" in the footer.</summary>
+    public event Action<InkBlockView>? ClearRequested;
+
+    /// <summary>"Trim the empty space below the writing" in the footer.</summary>
+    public event Action<InkBlockView>? TrimRequested;
+
+    /// <summary>The X in the footer: delete this drawing area.</summary>
+    public event Action<InkBlockView>? DeleteRequested;
+
+    /// <summary>The "Combine" bar above this drawing area: merge it into the drawing area just above.</summary>
+    public event Action<InkBlockView>? CombineRequested;
+
+    /// <summary>Export the drawing as an image ("png" or "jpg").</summary>
+    public event Action<InkBlockView, string>? ExportRequested;
+
+    /// <summary>Ink on a light background (an imported PDF page) keeps its real colour in dark mode.</summary>
+    public bool AdaptiveInk => _background is null;
 
     public InkBlockView(Block block, IBlockHost host)
     {
@@ -106,6 +131,45 @@ public sealed class InkBlockView : Grid, IBlockView
         _resizeGrip.PointerExited += (_, _) => { if (!_resizing) ProtectedCursor = null; };
         Children.Add(_resizeGrip);
 
+        _clearButton = FooterButton(IconPaths.Eraser, "Clear", "Clear all writing in this drawing area", () => ClearRequested?.Invoke(this));
+        _trimButton = FooterButton(IconPaths.Trim, "Trim", "Remove the empty space below the writing", () => TrimRequested?.Invoke(this));
+        _moreMenu = new MenuFlyout();
+        var png = new MenuFlyoutItem { Text = "Export drawing as PNG…" };
+        png.Click += (_, _) => ExportRequested?.Invoke(this, "png");
+        var jpg = new MenuFlyoutItem { Text = "Export drawing as JPEG…" };
+        jpg.Click += (_, _) => ExportRequested?.Invoke(this, "jpg");
+        _moreMenu.Items.Add(png);
+        _moreMenu.Items.Add(jpg);
+        _moreButton = FooterButton(IconPaths.More, null, "More", ShowMoreMenu);
+        _deleteButton = FooterButton(IconPaths.Close, null, "Delete this drawing area", () => DeleteRequested?.Invoke(this));
+        _footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 8, 10), Opacity = 0.55,
+            Children = { _clearButton, _trimButton, _moreButton, _deleteButton },
+        };
+        _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
+        _footer.PointerExited += (_, _) => _footer.Opacity = 0.55;
+        Children.Add(_footer);
+
+        // Shown (by the editor) when the block above is also a drawing area.
+        _combineButton = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 6,
+                Children = { new Icon(IconPaths.ArrowUpToLine, 14), new TextBlock { Text = "Combine with the drawing above", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } },
+            },
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, -CombineGap + 2, 0, 0), Height = CombineGap - 4,
+            Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0),
+            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Visibility = Visibility.Collapsed, Opacity = 0.75,
+        };
+        _combineButton.Click += (_, _) => CombineRequested?.Invoke(this);
+        Children.Add(_combineButton);
+
         ContextRequested += (_, e) =>
         {
             _host.ShowBlockMenu(this, this);
@@ -128,6 +192,61 @@ public sealed class InkBlockView : Grid, IBlockView
         try { _canvas.DpiScale = target; }
         catch (Exception ex) { App.Log("DpiScale failed: " + ex.Message); }
     }
+
+    private const double CombineGap = 28;
+
+    /// <summary>Shows the "Combine" bar in a gap above this drawing area.</summary>
+    public void ShowCombineBar(bool show)
+    {
+        _combineButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Margin = new Thickness(0, show ? CombineGap : 4, 0, 4);
+    }
+
+    private void ShowMoreMenu() => _moreMenu.ShowAt(_moreButton);
+
+    private static Button FooterButton(string icon, string? text, string tip, Action click)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { new Icon(icon, 14) } };
+        if (text is not null) content.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        var b = new Button
+        {
+            Content = content,
+            Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0),
+            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+        };
+        ToolTipService.SetToolTip(b, tip);
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    private bool Hit(FrameworkElement el, Windows.Foundation.Point p)
+    {
+        if (el.Visibility != Visibility.Visible || el.ActualWidth <= 0) return false;
+        var r = el.TransformToVisual(this).TransformBounds(new Windows.Foundation.Rect(0, 0, el.ActualWidth, el.ActualHeight));
+        return r.Contains(p);
+    }
+
+    /// <summary>
+    /// The pen goes to the page's input layer, not to these buttons, so the editor asks here first.
+    /// Returns the footer action under <paramref name="p"/> (block coordinates), if any.
+    /// </summary>
+    public Action? FooterActionAt(Windows.Foundation.Point p)
+    {
+        if (Hit(_clearButton, p)) return () => ClearRequested?.Invoke(this);
+        if (Hit(_trimButton, p)) return () => TrimRequested?.Invoke(this);
+        if (Hit(_moreButton, p)) return ShowMoreMenu;
+        if (Hit(_deleteButton, p)) return () => DeleteRequested?.Invoke(this);
+        if (Hit(_combineButton, p)) return () => CombineRequested?.Invoke(this);
+        return null;
+    }
+
+    /// <summary>Whether <paramref name="p"/> (block coordinates) is on the resize grip at the bottom edge.</summary>
+    public bool IsOnResizeGrip(Windows.Foundation.Point p) => p.X >= 0 && p.X <= ActualWidth && p.Y >= ActualHeight - 12 && p.Y <= ActualHeight + 4;
+
+    /// <summary>Resizes from a drag (never smaller than the writing or the background).</summary>
+    public void ResizeTo(double height) => SetHeight(Math.Max(MinContentHeight(), height));
+
+    public void CommitResize() => _host.BlockChanged(Block);
 
     private double BackgroundHeight =>
         Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;
@@ -169,11 +288,11 @@ public sealed class InkBlockView : Grid, IBlockView
                 var halo = s.Clone();
                 halo.Color = 0x551F5FE0;
                 halo.Width = s.Width + 6;
-                halo.Uniform = true;
+                halo.Uniform = true; halo.Fill = 0;
                 halo.Tool = StrokeTool.Pen;
-                InkRenderer.DrawStroke(ds, halo);
+                InkRenderer.DrawStroke(ds, halo, adaptive: false);
             }
-            InkRenderer.DrawStroke(ds, s);
+            InkRenderer.DrawStroke(ds, s, adaptive: AdaptiveInk);
         }
     }
 }

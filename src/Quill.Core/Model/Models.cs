@@ -117,8 +117,16 @@ public sealed class Stroke
     public bool Uniform { get; set; }
     public List<StrokePoint> Points { get; set; } = new();
 
+    /// <summary>Fill colour (ARGB) for closed shapes; 0 means no fill.</summary>
+    public uint Fill { get; set; }
+
+    /// <summary>A closed outline (rectangle, ellipse, triangle) that can be filled.</summary>
+    public bool IsClosedShape =>
+        Points.Count >= 4 && Math.Abs(Points[0].X - Points[^1].X) < 0.5f && Math.Abs(Points[0].Y - Points[^1].Y) < 0.5f;
+
     public Stroke Clone() => new()
     {
+        Fill = Fill,
         Color = Color,
         Width = Width,
         Tool = Tool,

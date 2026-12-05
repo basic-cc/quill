@@ -18,6 +18,12 @@ public static class SvgInk
             if (s.Points.Count == 0) continue;
             var color = InkColors.ToHex(s.Color);
             var opacity = s.Opacity * ((s.Color >> 24) / 255f);
+            if (s.Fill != 0 && s.IsClosedShape)
+            {
+                sb.Append(inv, $"<polygon stroke=\"none\" fill=\"{InkColors.ToHex(s.Fill)}\" fill-opacity=\"{(s.Fill >> 24) / 255f:0.###}\" points=\"");
+                foreach (var p in s.Points) sb.Append(inv, $"{p.X:0.##},{p.Y:0.##} ");
+                sb.Append("\"/>\n");
+            }
             if (s.Points.Count == 1)
             {
                 var p = s.Points[0];

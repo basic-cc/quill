@@ -1,199 +1,718 @@
+using System.Numerics;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Quill.Core.Ink;
 using Quill.Core.Model;
+using Windows.Foundation;
 
 namespace Quill.App.Ink;
 
 /// <summary>
-/// The ink toolbar: undo, redo | pen (style menu), highlighter, eraser, straight line, shapes, lasso |
-/// colour presets + custom colour | move/pan, paste, more.
-/// Tapping an already selected tool opens its options.
+/// The floating ink toolbar: grip | + | undo, redo | pen, highlighter, eraser, line, shapes, lasso | three colours |
+/// move, more. Drag it by the grip to the top, bottom, left or right edge (it springs into place); tap the grip
+/// to shrink it to a preview of the current tool. Tapping an already selected tool or colour opens its options.
 /// </summary>
 public sealed class InkToolbar : UserControl
 {
+    private sealed record ToolItem(Button Button, Border Pill, Icon Icon, Border? ColorBar);
+
     private readonly InkToolState _state;
     private readonly UndoStack _undo;
-    private readonly Dictionary<InkTool, ToggleButton> _toolButtons = new();
-    private readonly StackPanel _colors = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _undoButton;
-    private readonly Button _redoButton;
-    private readonly FontIcon _shapeIcon = new() { Glyph = "", FontSize = 16 };
+    private readonly FlyoutBase _moreMenu;
+    private readonly Border _frame;
+    private readonly Visual _visual;
+    private readonly Dictionary<InkTool, ToolItem> _tools = new();
+    private StackPanel? _colors;
+    private Button? _undoButton, _redoButton;
+    private Icon? _previewIcon;
+    private Border? _previewColor;
+    private bool _collapsed;
+    private bool _built;
+    private ToolbarDock _builtDock;
     private bool _syncing;
+    private bool _hostHooked;
 
-    public event Action? PasteRequested;
+    // Dragging (host coordinates)
+    private bool _dragging, _dragMoved;
+    private Point _dragStart, _dragOrigin;
+    private Vector2 _dragOffset;
 
-    public InkToolbar(InkToolState state, UndoStack undo, MenuFlyout moreMenu)
+    public event Action? AddDrawingAreaRequested;
+    public event Action? AddDividerRequested;
+    public event Action? ImportPdfRequested;
+    public event Action? ImportMarkdownRequested;
+
+    public InkToolbar(InkToolState state, UndoStack undo, FlyoutBase moreMenu)
     {
         _state = state;
         _undo = undo;
+        _moreMenu = moreMenu;
 
-        HorizontalAlignment = HorizontalAlignment.Center;
-        var frame = new Border
+        _frame = new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(6, 4, 6, 4),
-            Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(4),
+            Background = Res("AcrylicInAppFillColorDefaultBrush", "LayerFillColorDefaultBrush"),
+            BorderBrush = Res("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
+            Shadow = new ThemeShadow(),
+            Translation = new Vector3(0, 0, 24),
         };
-        Content = frame;
+        Content = _frame;
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        frame.Child = new ScrollViewer
-        {
-            Content = row,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollMode = ScrollMode.Auto,
-            VerticalScrollMode = ScrollMode.Disabled,
-        };
-
-        _undoButton = IconButton("", "Undo ink (Ctrl+Z)", (_, _) => _undo.Undo());
-        _redoButton = IconButton("", "Redo ink (Ctrl+Y)", (_, _) => _undo.Redo());
-        row.Children.Add(_undoButton);
-        row.Children.Add(_redoButton);
-        row.Children.Add(Separator());
-
-        row.Children.Add(ToolButton(InkTool.Pen, new FontIcon { Glyph = "", FontSize = 16 }, "Pen (tap again for style)", PenFlyout()));
-        row.Children.Add(ToolButton(InkTool.Highlighter, new FontIcon { Glyph = "", FontSize = 16 }, "Highlighter", HighlighterFlyout()));
-        row.Children.Add(ToolButton(InkTool.Eraser, new FontIcon { Glyph = "", FontSize = 16 }, "Eraser (or flip the pen)", null));
-        var lineIcon = new Line { X1 = 2, Y1 = 16, X2 = 16, Y2 = 2, StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Width = 18, Height = 18 };
-        lineIcon.Stroke = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-        row.Children.Add(ToolButton(InkTool.Line, lineIcon, "Straight line", null));
-        row.Children.Add(ToolButton(InkTool.Shape, _shapeIcon, "Shapes (tap again to pick)", ShapeFlyout()));
-        row.Children.Add(ToolButton(InkTool.Lasso, new FontIcon { Glyph = "", FontSize = 16 }, "Lasso select (or hold the pen button)", null));
-        row.Children.Add(Separator());
-
-        row.Children.Add(_colors);
-        row.Children.Add(Separator());
-
-        row.Children.Add(ToolButton(InkTool.Pan, new FontIcon { Glyph = "", FontSize = 16 }, "Move: pen scrolls the page", null));
-        row.Children.Add(IconButton("", "Paste", (_, _) => PasteRequested?.Invoke()));
-        var more = IconButton("", "More", null);
-        more.Flyout = moreMenu;
-        row.Children.Add(more);
+        _visual = ElementCompositionPreview.GetElementVisual(this);
+        ElementCompositionPreview.SetIsTranslationEnabled(this, true);
 
         _state.Changed += Sync;
         _undo.Changed += Sync;
+        ActualThemeChanged += (_, _) => Build(false);
+        Loaded += (_, _) =>
+        {
+            if (!_hostHooked && Parent is FrameworkElement host)
+            {
+                host.SizeChanged += (_, _) => ApplyDock();
+                _hostHooked = true;
+            }
+            ApplyDock();
+        };
+        Build(false);
+    }
+
+    /// <summary>Width of the editor's pen scroll strip.</summary>
+    public const double ScrollStripWidth = 44;
+
+    private bool IsHorizontal => _state.ToolbarDock is ToolbarDock.Top or ToolbarDock.Bottom;
+    private FrameworkElement? Host => Parent as FrameworkElement;
+    public bool IsCollapsed => _collapsed;
+
+    // =====================================================================================  building
+
+    private void Build(bool animate)
+    {
+        _tools.Clear();
+        _colors = null;
+        _undoButton = _redoButton = null;
+        _previewIcon = null;
+        _previewColor = null;
+        var horizontal = IsHorizontal;
+        var orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
+        var row = new StackPanel { Orientation = orientation, Spacing = 2 };
+        row.Children.Add(Grip(horizontal));
+
+        if (_collapsed)
+        {
+            row.Children.Add(PreviewButton());
+        }
+        else
+        {
+            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, PDF or Markdown", null, AddFlyout()));
+            _undoButton = PlainButton(IconPaths.Undo, "Undo", (_, _) => _undo.Undo());
+            _redoButton = PlainButton(IconPaths.Redo, "Redo", (_, _) => _undo.Redo());
+            row.Children.Add(_undoButton);
+            row.Children.Add(_redoButton);
+            row.Children.Add(Separator(horizontal));
+
+            row.Children.Add(ToolButton(InkTool.Pen, IconPaths.Pen, "Pen (tap again for style and thickness)", PenFlyout(), colorBar: true));
+            row.Children.Add(ToolButton(InkTool.Highlighter, IconPaths.Highlighter, "Highlighter (tap again for thickness)", HighlighterFlyout(), colorBar: true));
+            row.Children.Add(ToolButton(InkTool.Eraser, IconPaths.Eraser, "Eraser (or flip the pen, or double-press its button)", null));
+            row.Children.Add(ToolButton(InkTool.Line, IconPaths.Line, "Straight line (or hold the pen button while writing)", null));
+            row.Children.Add(ToolButton(InkTool.Shape, ShapeIcon(_state.Shape), "Shapes (tap again to pick)", ShapeFlyout()));
+            row.Children.Add(ToolButton(InkTool.Lasso, LassoIcon(_state.LassoMode), "Select (tap again for lasso or rectangle)", LassoFlyout()));
+            row.Children.Add(Separator(horizontal));
+
+            _colors = new StackPanel { Orientation = orientation, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            row.Children.Add(_colors);
+            row.Children.Add(Separator(horizontal));
+
+            row.Children.Add(ToolButton(InkTool.Pan, IconPaths.Hand, "Move: the pen scrolls the page", null));
+            row.Children.Add(PlainButton(IconPaths.More, "More", null, _moreMenu));
+        }
+
+        var scroller = new ScrollViewer
+        {
+            Content = row,
+            HorizontalScrollBarVisibility = horizontal ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = horizontal ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
+            HorizontalScrollMode = horizontal ? ScrollMode.Auto : ScrollMode.Disabled,
+            VerticalScrollMode = horizontal ? ScrollMode.Disabled : ScrollMode.Auto,
+        };
+        _frame.Child = scroller;
+        _built = true;
+        _builtDock = _state.ToolbarDock;
         Sync();
+
+        if (animate) PopIn(scroller);
+    }
+
+    /// <summary>A spring "pop" for content that just appeared (Apple-style).</summary>
+    private static void PopIn(FrameworkElement el)
+    {
+        el.Loaded += OnLoaded;
+
+        static void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            var el = (FrameworkElement)sender;
+            el.Loaded -= OnLoaded;
+            var v = ElementCompositionPreview.GetElementVisual(el);
+            var c = v.Compositor;
+            v.CenterPoint = new Vector3((float)el.ActualWidth / 2, (float)el.ActualHeight / 2, 0);
+            v.Scale = new Vector3(0.82f, 0.82f, 1);
+            v.Opacity = 0;
+            var spring = c.CreateSpringVector3Animation();
+            spring.FinalValue = Vector3.One;
+            spring.DampingRatio = 0.62f;
+            spring.Period = TimeSpan.FromMilliseconds(55);
+            v.StartAnimation("Scale", spring);
+            var fade = c.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(1, 1);
+            fade.Duration = TimeSpan.FromMilliseconds(160);
+            v.StartAnimation("Opacity", fade);
+        }
     }
 
     private void Sync()
     {
+        if (_syncing) return;
         _syncing = true;
-        foreach (var (tool, btn) in _toolButtons) btn.IsChecked = _state.Tool == tool;
-        _undoButton.IsEnabled = _undo.CanUndo;
-        _redoButton.IsEnabled = _undo.CanRedo;
-        _shapeIcon.Glyph = _state.Shape switch
+        try
         {
-            ShapeKind.Ellipse => "",
-            ShapeKind.Triangle => "",
-            ShapeKind.Arrow => "",
-            _ => "",
-        };
-        BuildColors();
-        _syncing = false;
+            if (_built && _builtDock != _state.ToolbarDock)
+            {
+                _syncing = false;
+                Build(false);
+                ApplyDock();
+                return;
+            }
+            ApplyDock();
+            var accent = Res("AccentTextFillColorPrimaryBrush", "AccentFillColorDefaultBrush");
+            foreach (var (tool, item) in _tools)
+            {
+                var selected = _state.Tool == tool;
+                item.Pill.Opacity = selected ? 1 : 0;
+                item.Icon.Tint = selected ? accent : null;
+            }
+            if (_tools.TryGetValue(InkTool.Pen, out var pen) && pen.ColorBar is not null)
+                pen.ColorBar.Background = Swatch(InkRenderer.DisplayColor(_state.PenColor));
+            if (_tools.TryGetValue(InkTool.Highlighter, out var hl) && hl.ColorBar is not null)
+                hl.ColorBar.Background = Swatch(_state.HighlighterColor);
+            if (_tools.TryGetValue(InkTool.Shape, out var shape)) shape.Icon.SetData(ShapeIcon(_state.Shape));
+            if (_tools.TryGetValue(InkTool.Lasso, out var lasso)) lasso.Icon.SetData(LassoIcon(_state.LassoMode));
+            if (_undoButton is not null) _undoButton.IsEnabled = _undo.CanUndo;
+            if (_redoButton is not null) _redoButton.IsEnabled = _undo.CanRedo;
+            if (_previewIcon is not null)
+            {
+                _previewIcon.SetData(ToolIcon(_state.Tool));
+                _previewIcon.Tint = accent;
+            }
+            if (_previewColor is not null)
+            {
+                _previewColor.Background = Swatch(InkRenderer.DisplayColor(_state.Tool == InkTool.Shape ? _state.ShapeBorder : _state.ActiveColor, _state.Tool != InkTool.Highlighter));
+                _previewColor.Visibility = _state.Tool is InkTool.Eraser or InkTool.Lasso or InkTool.Pan ? Visibility.Collapsed : Visibility.Visible;
+            }
+            BuildColors();
+        }
+        finally
+        {
+            _syncing = false;
+        }
     }
+
+    // =====================================================================================  docking / dragging
+
+    /// <summary>Positions the toolbar against its edge of the page area.</summary>
+    public void ApplyDock()
+    {
+        switch (_state.ToolbarDock)
+        {
+            case ToolbarDock.Top:
+                HorizontalAlignment = HorizontalAlignment.Center; VerticalAlignment = VerticalAlignment.Top;
+                Margin = new Thickness(12, 10, 12, 0);
+                break;
+            case ToolbarDock.Bottom:
+                HorizontalAlignment = HorizontalAlignment.Center; VerticalAlignment = VerticalAlignment.Bottom;
+                Margin = new Thickness(12, 0, 12, 18);
+                break;
+            case ToolbarDock.Left:
+                HorizontalAlignment = HorizontalAlignment.Left; VerticalAlignment = VerticalAlignment.Center;
+                Margin = new Thickness(12, 12, 0, 12);
+                break;
+            case ToolbarDock.Right:
+                HorizontalAlignment = HorizontalAlignment.Right; VerticalAlignment = VerticalAlignment.Center;
+                // The pen scroll strip owns the far right edge; sit just left of it.
+                Margin = new Thickness(0, 12, _state.ScrollStrip ? 20 + ScrollStripWidth + 10 : 22, 12);
+                break;
+        }
+        if (Host is { } host && host.ActualWidth > 0)
+        {
+            MaxWidth = Math.Max(120, host.ActualWidth - 24);
+            MaxHeight = Math.Max(120, host.ActualHeight - 24);
+        }
+    }
+
+    private FrameworkElement Grip(bool horizontal)
+    {
+        var lines = new StackPanel
+        {
+            Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
+            Spacing = 3,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        for (int i = 0; i < 2; i++)
+        {
+            lines.Children.Add(new Rectangle
+            {
+                Width = horizontal ? 2.5 : 16, Height = horizontal ? 16 : 2.5, RadiusX = 1.25, RadiusY = 1.25,
+                Fill = Res("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.55,
+            });
+        }
+        var grip = new Border
+        {
+            Width = horizontal ? 22 : 40, Height = horizontal ? 40 : 22,
+            Background = new SolidColorBrush(Colors.Transparent),
+            Child = lines,
+        };
+        ToolTipService.SetToolTip(grip, _collapsed ? "Tap to open the toolbar, drag to move it" : "Drag to move the toolbar, tap to shrink it");
+
+        grip.PointerEntered += (_, _) => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeAll);
+        grip.PointerExited += (_, _) => { if (!_dragging) ProtectedCursor = null; };
+        grip.PointerPressed += (_, e) =>
+        {
+            if (Host is not { } host) return;
+            _dragging = true;
+            _dragMoved = false;
+            _dragStart = e.GetCurrentPoint(host).Position;
+            _dragOrigin = TransformToVisual(host).TransformPoint(new Point(0, 0));
+            _dragOffset = Vector2.Zero;
+            grip.CapturePointer(e.Pointer);
+            SpringScale(1.05f);
+            e.Handled = true;
+        };
+        grip.PointerMoved += (_, e) =>
+        {
+            if (!_dragging || Host is not { } host) return;
+            var p = e.GetCurrentPoint(host).Position;
+            _dragOffset = new Vector2((float)(p.X - _dragStart.X), (float)(p.Y - _dragStart.Y));
+            if (_dragOffset.Length() > 6) _dragMoved = true;
+            if (_dragMoved)
+            {
+                _visual.StopAnimation("Translation");
+                _visual.Properties.InsertVector3("Translation", new Vector3(_dragOffset, 0));
+            }
+            e.Handled = true;
+        };
+        void End(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (!_dragging) return;
+            _dragging = false;
+            grip.ReleasePointerCapture(e.Pointer);
+            ProtectedCursor = null;
+            SpringScale(1f);
+            if (_dragMoved && Host is { } host) DropAt(e.GetCurrentPoint(host).Position);
+            else if (!_dragMoved) SetCollapsed(!_collapsed);
+            e.Handled = true;
+        }
+        grip.PointerReleased += (_, e) => End(e);
+        grip.PointerCanceled += (_, e) => End(e);
+        grip.PointerCaptureLost += (_, e) => End(e);
+        return grip;
+    }
+
+    /// <summary>Snaps to the edge nearest the drop point and springs from where it was dropped into its new place.</summary>
+    private void DropAt(Point p)
+    {
+        if (Host is not { } host || host.ActualWidth <= 0 || host.ActualHeight <= 0) return;
+        double w = host.ActualWidth, h = host.ActualHeight;
+        var candidates = new[]
+        {
+            (Dock: ToolbarDock.Left, D: p.X / w),
+            (Dock: ToolbarDock.Right, D: (w - p.X) / w),
+            (Dock: ToolbarDock.Top, D: p.Y / h),
+            (Dock: ToolbarDock.Bottom, D: (h - p.Y) / h),
+        };
+        var dock = candidates.MinBy(c => c.D).Dock;
+
+        var oldCenter = new Vector2(
+            (float)(_dragOrigin.X + _dragOffset.X + ActualWidth / 2),
+            (float)(_dragOrigin.Y + _dragOffset.Y + ActualHeight / 2));
+
+        _visual.StopAnimation("Translation");
+        _visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        if (dock != _state.ToolbarDock) _state.SetToolbarDock(dock); // rebuilds for the new orientation
+        ApplyDock();
+        UpdateLayout();
+
+        var origin = TransformToVisual(host).TransformPoint(new Point(0, 0));
+        var newCenter = new Vector2((float)(origin.X + ActualWidth / 2), (float)(origin.Y + ActualHeight / 2));
+        var delta = oldCenter - newCenter;
+        _visual.Properties.InsertVector3("Translation", new Vector3(delta, 0));
+
+        var spring = _visual.Compositor.CreateSpringVector3Animation();
+        spring.FinalValue = Vector3.Zero;
+        spring.DampingRatio = 0.7f;
+        spring.Period = TimeSpan.FromMilliseconds(60);
+        _visual.StartAnimation("Translation", spring);
+    }
+
+    private void SpringScale(float to)
+    {
+        _visual.CenterPoint = new Vector3((float)ActualWidth / 2, (float)ActualHeight / 2, 0);
+        var spring = _visual.Compositor.CreateSpringVector3Animation();
+        spring.FinalValue = new Vector3(to, to, 1);
+        spring.DampingRatio = 0.6f;
+        spring.Period = TimeSpan.FromMilliseconds(45);
+        _visual.StartAnimation("Scale", spring);
+    }
+
+    // =====================================================================================  collapsing
+
+    public void SetCollapsed(bool collapsed)
+    {
+        if (_collapsed == collapsed) return;
+        _collapsed = collapsed;
+        Build(true);
+    }
+
+    /// <summary>Called when the pen starts writing: shrinks the toolbar if the auto-collapse option is on.</summary>
+    public void CollapseForWriting()
+    {
+        if (_state.ToolbarAutoCollapse) SetCollapsed(true);
+    }
+
+    private Button PreviewButton()
+    {
+        _previewIcon = new Icon(ToolIcon(_state.Tool), 20);
+        _previewColor = new Border
+        {
+            Width = 14, Height = 14, CornerRadius = new CornerRadius(4),
+            BorderBrush = Res("ControlStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+        };
+        var content = new StackPanel
+        {
+            Orientation = IsHorizontal ? Orientation.Horizontal : Orientation.Vertical,
+            Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Children = { _previewIcon, _previewColor },
+        };
+        var b = new Button
+        {
+            Content = content, Padding = new Thickness(10, 8, 10, 8),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(12),
+        };
+        ToolTipService.SetToolTip(b, "Show the toolbar");
+        b.Click += (_, _) => SetCollapsed(false);
+        return b;
+    }
+
+    // =====================================================================================  colours
 
     private void BuildColors()
     {
+        if (_colors is null) return;
         _colors.Children.Clear();
-        var presets = _state.Tool == InkTool.Highlighter ? InkToolState.HighlighterPresets : InkToolState.PenPresets;
-        var active = _state.ActiveColor;
-        foreach (var c in presets) _colors.Children.Add(ColorSwatch(c, active == c));
-
-        var isCustom = !presets.Contains(active);
-        var custom = new Button
+        if (_state.Tool == InkTool.Shape)
         {
-            Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(15),
-            Background = isCustom ? new SolidColorBrush(InkRenderer.ToColor(active)) : new SolidColorBrush(Colors.Transparent),
-            BorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 240, 140, 30)),
-            BorderThickness = new Thickness(2),
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
+            var foundPair = false;
+            for (int i = 0; i < _state.ShapePresets.Length; i++)
+            {
+                var (border, fill) = _state.ShapePresets[i];
+                var selected = !foundPair && border == _state.ShapeBorder && fill == _state.ShapeFill;
+                foundPair |= selected;
+                _colors.Children.Add(ShapeSquare(i, border, fill, selected));
+            }
+            return;
+        }
+        var presets = _state.ActivePresets;
+        var active = _state.ActiveColor;
+        var adaptive = _state.Tool != InkTool.Highlighter;
+        var showSelection = _state.Tool is not (InkTool.Eraser or InkTool.Lasso or InkTool.Pan);
+        var found = false;
+        for (int i = 0; i < presets.Length; i++)
+        {
+            var selected = showSelection && !found && presets[i] == active;
+            found |= selected;
+            _colors.Children.Add(ColorSquare(i, presets[i], selected, adaptive));
+        }
+    }
+
+    private Button ColorSquare(int index, uint argb, bool selected, bool adaptive)
+    {
+        var square = new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(6),
+            Background = Swatch(InkRenderer.DisplayColor(argb, adaptive)),
+            BorderBrush = Res("ControlStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
         };
-        ToolTipService.SetToolTip(custom, "Custom colour");
+        var ring = new Border
+        {
+            Width = 32, Height = 32, CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(2),
+            BorderBrush = selected ? Res("AccentFillColorDefaultBrush") : new SolidColorBrush(Colors.Transparent),
+            Child = square,
+        };
+        var b = new Button
+        {
+            Content = ring, Width = 38, Height = 38, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
+        };
+        ToolTipService.SetToolTip(b, selected ? "Tap again to change this colour" : "Colour");
+        b.Click += (_, _) =>
+        {
+            if (selected) ShowColorEditor(b, index, argb);
+            else _state.SetColor(argb);
+        };
+        return b;
+    }
+
+    /// <summary>A shape colour pair: the square's border is the shape's border, its inside the (translucent) fill.</summary>
+    private Button ShapeSquare(int index, uint border, uint fill, bool selected)
+    {
+        var square = new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(6),
+            Background = fill == 0 ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(InkRenderer.ToColor(InkRenderer.DisplayColor(fill))),
+            BorderBrush = Swatch(InkRenderer.DisplayColor(border)), BorderThickness = new Thickness(2.5),
+        };
+        var ring = new Border
+        {
+            Width = 32, Height = 32, CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(2),
+            BorderBrush = selected ? Res("AccentFillColorDefaultBrush") : new SolidColorBrush(Colors.Transparent),
+            Child = square,
+        };
+        var b = new Button
+        {
+            Content = ring, Width = 38, Height = 38, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
+        };
+        ToolTipService.SetToolTip(b, selected ? "Tap again to change border and fill" : "Shape border and fill");
+        b.Click += (_, _) =>
+        {
+            if (selected) ShowShapeColorEditor(b, index, border, fill);
+            else _state.SetShapeColors(border, fill);
+        };
+        return b;
+    }
+
+    private void ShowShapeColorEditor(FrameworkElement anchor, int index, uint border, uint fill)
+    {
+        uint newBorder = border, newFill = fill;
+        var preview = new Border
+        {
+            Width = 44, Height = 44, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        void UpdatePreview()
+        {
+            preview.BorderBrush = Swatch(InkRenderer.DisplayColor(newBorder));
+            preview.Background = newFill == 0 ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(InkRenderer.ToColor(InkRenderer.DisplayColor(newFill)));
+        }
+        UpdatePreview();
+
+        VariableSizedWrapGrid Grid(Action<uint> pick, bool translucent)
+        {
+            var g = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 6, ItemWidth = 34, ItemHeight = 34 };
+            foreach (var c in QuickColors)
+            {
+                var col = translucent ? (c & 0x00FFFFFF) | 0x40000000 : c;
+                if (translucent && c == 0xFF000000) col = 0x40808080; // grey rather than murky black
+                var q = new Button
+                {
+                    Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(InkRenderer.ToColor(col)), BorderBrush = Res("ControlStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+                };
+                q.Click += (_, _) => { pick(col); UpdatePreview(); };
+                g.Children.Add(q);
+            }
+            return g;
+        }
+
+        var noFill = new Button { Content = "No fill", Padding = new Thickness(10, 4, 10, 4) };
+        noFill.Click += (_, _) => { newFill = 0; UpdatePreview(); };
+        var done = new Button { Content = "Use colours", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var panel = new StackPanel { Spacing = 8, Width = 230 };
+        var strong = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        panel.Children.Add(preview);
+        panel.Children.Add(new TextBlock { Text = "Border", Style = strong });
+        panel.Children.Add(Grid(c => newBorder = c, false));
+        panel.Children.Add(new TextBlock { Text = "Fill (see-through)", Style = strong });
+        panel.Children.Add(Grid(c => newFill = c, true));
+        panel.Children.Add(noFill);
+        panel.Children.Add(done);
+        var flyout = new Flyout { Content = panel };
+        done.Click += (_, _) => { _state.SetShapePreset(index, newBorder, newFill); flyout.Hide(); };
+        flyout.ShowAt(anchor);
+    }
+
+    private static readonly uint[] QuickColors =
+    {
+        0xFF000000, 0xFF5F6368, 0xFF1F5FE0, 0xFF0B8BD9, 0xFF1E9E4A, 0xFF7CB342,
+        0xFFE02020, 0xFFF08C1E, 0xFFFFE600, 0xFF9C27B0, 0xFFFF7AD9, 0xFF795548,
+    };
+
+    private void ShowColorEditor(FrameworkElement anchor, int index, uint current)
+    {
         var picker = new ColorPicker
         {
-            Color = InkRenderer.ToColor(active),
+            Color = InkRenderer.ToColor(current | 0xFF000000),
             IsAlphaEnabled = false,
             IsMoreButtonVisible = false,
             IsColorChannelTextInputVisible = false,
             IsHexInputVisible = true,
         };
+        var quick = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 6, ItemWidth = 34, ItemHeight = 34 };
+        foreach (var c in QuickColors)
+        {
+            var q = new Button
+            {
+                Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+                Background = Swatch(c), BorderBrush = Res("ControlStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            };
+            var color = c;
+            q.Click += (_, _) => picker.Color = InkRenderer.ToColor(color);
+            quick.Children.Add(q);
+        }
         var done = new Button { Content = "Use colour", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        var flyout = new Flyout { Content = new StackPanel { Spacing = 8, Children = { picker, done } } };
+        var panel = new StackPanel { Spacing = 10, Width = 300 };
+        panel.Children.Add(new TextBlock { Text = "Change this colour", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        panel.Children.Add(quick);
+        panel.Children.Add(picker);
+        panel.Children.Add(done);
+        var flyout = new Flyout { Content = new ScrollViewer { Content = panel, MaxHeight = 640 } };
         done.Click += (_, _) =>
         {
             var col = picker.Color;
-            _state.SetColor(Core.Export.InkColors.Join(255, col.R, col.G, col.B));
+            _state.SetPreset(index, Core.Export.InkColors.Join(255, col.R, col.G, col.B));
             flyout.Hide();
         };
-        custom.Flyout = flyout;
-        _colors.Children.Add(custom);
+        flyout.ShowAt(anchor);
     }
 
-    private Button ColorSwatch(uint argb, bool selected)
+    // =====================================================================================  buttons
+
+    private Button ToolButton(InkTool tool, string icon, string tip, FlyoutBase? options, bool colorBar = false)
     {
-        var ring = new Border
+        var pill = new Border
         {
-            Width = 30, Height = 30, CornerRadius = new CornerRadius(15),
-            BorderThickness = new Thickness(selected ? 2 : 0),
-            BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
-            Padding = new Thickness(selected ? 3 : 2),
-            Child = new Ellipse { Fill = new SolidColorBrush(InkRenderer.ToColor(argb)) },
+            CornerRadius = new CornerRadius(10),
+            Background = Res("SubtleFillColorSecondaryBrush"),
+            Opacity = 0,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
         };
+        var ic = new Icon(icon, 20);
+        var grid = new Grid { Width = 40, Height = 40, Children = { pill, ic } };
+        Border? bar = null;
+        if (colorBar)
+        {
+            ic.Margin = new Thickness(0, 0, 0, 5);
+            bar = new Border
+            {
+                Width = 14, Height = 3.5, CornerRadius = new CornerRadius(1.75),
+                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6),
+            };
+            grid.Children.Add(bar);
+        }
         var b = new Button
         {
-            Content = ring, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(15),
-        };
-        b.Click += (_, _) => _state.SetColor(argb);
-        return b;
-    }
-
-    private ToggleButton ToolButton(InkTool tool, UIElement icon, string tip, FlyoutBase? options)
-    {
-        var b = new ToggleButton
-        {
-            Content = icon, Width = 40, Height = 36, Padding = new Thickness(0),
-            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+            Content = grid, Width = 40, Height = 40, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
         };
         ToolTipService.SetToolTip(b, tip);
         b.Click += (_, _) =>
         {
-            if (_syncing) return;
             var wasActive = _state.Tool == tool;
-            if (tool == InkTool.Pan && wasActive) _state.SetTool(InkTool.Pen);
+            if (tool == InkTool.Pan && wasActive) _state.SetTool(_state.PreviousTool);
             else _state.SetTool(tool);
             if (wasActive && options is not null) options.ShowAt(b);
-            Sync();
         };
-        _toolButtons[tool] = b;
+        _tools[tool] = new ToolItem(b, pill, ic, bar);
         return b;
     }
 
-    private static Button IconButton(string glyph, string tip, RoutedEventHandler? click)
+    private static Button PlainButton(string icon, string tip, RoutedEventHandler? click, FlyoutBase? flyout = null)
     {
         var b = new Button
         {
-            Content = new FontIcon { Glyph = glyph, FontSize = 16 }, Width = 40, Height = 36, Padding = new Thickness(0),
-            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+            Content = new Icon(icon, 20), Width = 40, Height = 40, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
         };
         ToolTipService.SetToolTip(b, tip);
         if (click is not null) b.Click += click;
+        if (flyout is not null) b.Flyout = flyout;
         return b;
     }
 
-    private static UIElement Separator() => new Border
+    private static UIElement Separator(bool horizontal) => new Border
     {
-        Width = 1, Margin = new Thickness(6, 6, 6, 6),
-        Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+        Width = horizontal ? 1 : double.NaN,
+        Height = horizontal ? double.NaN : 1,
+        Margin = horizontal ? new Thickness(5, 9, 5, 9) : new Thickness(9, 5, 9, 5),
+        Background = Res("DividerStrokeColorDefaultBrush"),
     };
+
+    // =====================================================================================  flyouts
+
+    /// <summary>A small menu of icon + label rows (so menus use the same icon set as the toolbar).</summary>
+    private static Flyout ListFlyout(string? title, params (string Icon, string Text, bool Selected, Action Action)[] items)
+    {
+        var flyout = new Flyout();
+        FillList(flyout, title, items);
+        return flyout;
+    }
+
+    private static void FillList(Flyout flyout, string? title, params (string Icon, string Text, bool Selected, Action Action)[] items)
+    {
+        var panel = new StackPanel { Spacing = 2, MinWidth = 200 };
+        if (title is not null)
+            panel.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(8, 0, 8, 6) });
+        flyout.Content = panel;
+        foreach (var (icon, text, selected, action) in items)
+        {
+            var ic = new Icon(icon, 18);
+            if (selected) ic.Tint = Res("AccentTextFillColorPrimaryBrush", "AccentFillColorDefaultBrush");
+            var b = new Button
+            {
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { ic, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } } },
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = selected ? Res("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0), Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(8),
+            };
+            b.Click += (_, _) => { flyout.Hide(); action(); };
+            panel.Children.Add(b);
+        }
+    }
+
+    private Flyout AddFlyout() => ListFlyout(null,
+        (IconPaths.DrawingArea, "Drawing area", false, () => AddDrawingAreaRequested?.Invoke()),
+        (IconPaths.Divider, "Divider", false, () => AddDividerRequested?.Invoke()),
+        (IconPaths.FilePdf, "Import PDF into this page…", false, () => ImportPdfRequested?.Invoke()),
+        (IconPaths.FileText, "Import Markdown into this page…", false, () => ImportMarkdownRequested?.Invoke()));
+
+    private Flyout ShapeFlyout()
+    {
+        // Rebuilt on open so the tick follows the current shape.
+        var host = new Flyout();
+        host.Opening += (_, _) => FillList(host, "Shape",
+            (IconPaths.Square, "Rectangle", _state.Shape == ShapeKind.Rectangle, () => _state.SetShape(ShapeKind.Rectangle)),
+            (IconPaths.Circle, "Ellipse", _state.Shape == ShapeKind.Ellipse, () => _state.SetShape(ShapeKind.Ellipse)),
+            (IconPaths.Triangle, "Triangle", _state.Shape == ShapeKind.Triangle, () => _state.SetShape(ShapeKind.Triangle)),
+            (IconPaths.Arrow, "Arrow", _state.Shape == ShapeKind.Arrow, () => _state.SetShape(ShapeKind.Arrow)));
+        return host;
+    }
+
+    private Flyout LassoFlyout()
+    {
+        var host = new Flyout();
+        host.Opening += (_, _) => FillList(host, "Select",
+            (IconPaths.Lasso, "Lasso (draw around)", _state.LassoMode == LassoMode.Freeform, () => _state.SetLassoMode(LassoMode.Freeform)),
+            (IconPaths.RectSelect, "Rectangle select", _state.LassoMode == LassoMode.Rectangle, () => _state.SetLassoMode(LassoMode.Rectangle)));
+        return host;
+    }
 
     private Flyout PenFlyout()
     {
@@ -223,19 +742,45 @@ public sealed class InkToolbar : UserControl
         return new Flyout { Content = panel };
     }
 
-    private MenuFlyout ShapeFlyout()
+    // =====================================================================================  helpers
+
+    private static string ShapeIcon(ShapeKind s) => s switch
     {
-        var menu = new MenuFlyout();
-        void Add(string text, string glyph, ShapeKind kind)
+        ShapeKind.Ellipse => IconPaths.Circle,
+        ShapeKind.Triangle => IconPaths.Triangle,
+        ShapeKind.Arrow => IconPaths.Arrow,
+        _ => IconPaths.Square,
+    };
+
+    private static string LassoIcon(LassoMode m) => m == LassoMode.Rectangle ? IconPaths.RectSelect : IconPaths.Lasso;
+
+    private string ToolIcon(InkTool t) => t switch
+    {
+        InkTool.Highlighter => IconPaths.Highlighter,
+        InkTool.Eraser => IconPaths.Eraser,
+        InkTool.Line => IconPaths.Line,
+        InkTool.Shape => ShapeIcon(_state.Shape),
+        InkTool.Lasso => LassoIcon(_state.LassoMode),
+        InkTool.Pan => IconPaths.Hand,
+        _ => IconPaths.Pen,
+    };
+
+    private static SolidColorBrush Swatch(uint argb) => new(InkRenderer.ToColor(argb | 0xFF000000));
+
+    internal static Brush Res(string key, string? fallbackKey = null)
+    {
+        foreach (var k in new[] { key, fallbackKey })
         {
-            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            item.Click += (_, _) => _state.SetShape(kind);
-            menu.Items.Add(item);
+            if (k is null) continue;
+            try
+            {
+                if (Application.Current.Resources[k] is Brush b) return b;
+            }
+            catch
+            {
+                // Missing resource: try the fallback.
+            }
         }
-        Add("Rectangle", "", ShapeKind.Rectangle);
-        Add("Ellipse", "", ShapeKind.Ellipse);
-        Add("Triangle", "", ShapeKind.Triangle);
-        Add("Arrow", "", ShapeKind.Arrow);
-        return menu;
+        return new SolidColorBrush(Colors.Gray);
     }
 }
