@@ -52,6 +52,8 @@ public enum BlockType
     Quote = 7,
     Code = 8,
     Divider = 9,
+    /// <summary>A display equation. <see cref="Block.Text"/> holds the LaTeX source.</summary>
+    Math = 10,
     Ink = 20,
     Image = 21,
 }
@@ -67,6 +69,9 @@ public sealed class Block
     public string Text { get; set; } = "";
 
     public bool Checked { get; set; }
+
+    /// <summary>Code blocks: the language id used for Markdown fences (e.g. "python"), or null for plain text.</summary>
+    public string? Language { get; set; }
 
     /// <summary>List indent level (0..6).</summary>
     public int Indent { get; set; }

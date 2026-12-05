@@ -73,10 +73,33 @@ public sealed partial class MarkdownImporter
             {
                 FlushParagraph();
                 var fence = line.TrimStart()[..3];
+                var language = Commands.CodeLanguages.Normalize(line.TrimStart()[3..].Trim('`', '~', ' '));
                 var code = new StringBuilder();
                 for (i++; i < lines.Length && !lines[i].TrimStart().StartsWith(fence); i++)
                     code.Append(lines[i]).Append('\n');
-                Add(page, BlockType.Code, code.ToString().TrimEnd('\n'));
+                Add(page, BlockType.Code, code.ToString().TrimEnd('\n')).Language = language.Length > 0 ? language : null;
+                continue;
+            }
+
+            if (line.Trim().StartsWith("$$"))
+            {
+                // Display math: "$$ x^2 $$" on one line, or "$$" ... "$$" fences.
+                FlushParagraph();
+                var t = line.Trim();
+                if (t.Length > 4 && t.EndsWith("$$"))
+                {
+                    Add(page, BlockType.Math, t[2..^2].Trim());
+                    continue;
+                }
+                var math = new StringBuilder(t[2..].Trim());
+                for (i++; i < lines.Length && !lines[i].TrimEnd().EndsWith("$$"); i++)
+                    math.Append(math.Length > 0 ? "\n" : "").Append(lines[i]);
+                if (i < lines.Length)
+                {
+                    var tail = lines[i].TrimEnd()[..^2].Trim();
+                    if (tail.Length > 0) math.Append(math.Length > 0 ? "\n" : "").Append(tail);
+                }
+                Add(page, BlockType.Math, math.ToString().Trim());
                 continue;
             }
 
