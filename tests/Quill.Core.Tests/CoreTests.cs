@@ -543,3 +543,34 @@ public class PageRangeTests
     [Fact]
     public void FormatsCompactly() => Assert.Equal("1-3, 5, 7-8", PageRanges.Format(new[] { 0, 1, 2, 4, 6, 7 }));
 }
+
+public class CodeLanguageTests
+{
+    [Theory]
+    [InlineData("py", "python")]
+    [InlineData("C#", "csharp")]
+    [InlineData("cs", "csharp")]
+    [InlineData("python {.numberLines}", "python")]
+    [InlineData("ps1", "powershell")]
+    [InlineData("", "")]
+    [InlineData("text", "")]
+    [InlineData("Elixir", "elixir")]
+    public void Normalizes(string info, string expected) => Assert.Equal(expected, CodeLanguages.Normalize(info));
+
+    [Fact]
+    public void LanguageRoundTripsThroughMarkdown()
+    {
+        using var t = new TempLibrary();
+        var page = new Page { Title = "Code" };
+        page.Blocks.Add(new Block { Type = BlockType.Code, Text = "print('hi')", Language = "python" });
+        page.Blocks.Add(new Block { Type = BlockType.Code, Text = "plain" });
+        var md = new MarkdownExporter(t.Library).ToMarkdown(page).Replace("\r", "");
+        Assert.Contains("```python\nprint('hi')\n```", md);
+        Assert.Contains("```\nplain\n```", md);
+
+        var back = new MarkdownImporter(t.Library).Parse(md, "x").Blocks.Where(b => b.Type == BlockType.Code).ToList();
+        Assert.Equal("python", back[0].Language);
+        Assert.Null(back[1].Language);
+        Assert.Equal("print('hi')", back[0].Text);
+    }
+}

@@ -29,10 +29,12 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 
 - **Text and ink on the same page.** You type by default. When the pen touches the page, it writes. Below a block, between blocks, or over text.
 - **Ink that grows.** Drawing areas open where the pen lands and extend as you write.
-- **Real pen support.** Pressure, eraser end, barrel-button lasso. Fingers scroll, they don't scribble.
+- **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines, double-press it for the eraser. Fingers scroll, they don't scribble.
 - **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
-- **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, images and drawings.
-- **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate.
+- **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
+- **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
+- **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
+- **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
 - **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quill` file. Browse, copy or sync them in File Explorer.
 - **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
 
@@ -58,14 +60,19 @@ Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, lin
 | `[]` + space | Checklist |
 | `>` + space | Quote |
 | ```` ``` ```` | Code block |
+| `$$` | Math equation (LaTeX) |
 | `---` | Divider |
 | `Enter` | New block |
 | `Tab` / `Shift+Tab` | Indent / outdent list item |
 | `Ctrl+Enter` | Toggle checklist item |
 | `Ctrl+Alt+1` `2` `3` | Heading 1 / 2 / 3 |
 | `Ctrl+Alt+0` | Body text |
+| `/` | Command menu: headings, lists, checklist, quote, code, math, divider, drawing area, date, today, time |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 
-Markdown shortcuts work at the start of a block.
+Markdown shortcuts work at the start of a block. `/` works at the start of a block or after a space; keep typing to filter (`/h2`, `/latex`, `/todo`), Enter to pick, Esc to dismiss.
+
+Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter adds a line, click it to edit. Equations export to Markdown as `$$…$$` and to PDF as typeset images.
 
 ## Your data
 

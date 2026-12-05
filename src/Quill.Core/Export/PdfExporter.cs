@@ -287,7 +287,7 @@ public sealed class PdfExporter
         private void WriteMath(Block b)
         {
             Equations.MathImage? math = null;
-            try { math = Equations.MathRenderer.Render(b.Text, 20, 0xFF000000, 4); }
+            try { math = Equations.MathRenderer.Render(b.Text, 16, 0xFF000000, 4); }
             catch { /* fall back to the LaTeX source below */ }
             if (math is null || math.Png.Length == 0)
             {
