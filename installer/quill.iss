@@ -24,7 +24,8 @@ DisableProgramGroupPage=yes
 DisableReadyPage=yes
 DisableWelcomePage=yes
 PrivilegesRequired=lowest
-UninstallDisplayIcon={app}\Quill.exe
+SetupIconFile=..\src\Quill.App\Assets\Quill.ico
+UninstallDisplayIcon={app}\Quill.exe,0
 UninstallDisplayName=Quill
 OutputDir=..\dist
 OutputBaseFilename=Quill-Setup-{#Arch}
@@ -50,8 +51,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Type: filesandordirs; Name: "{app}\*"
 
 [Icons]
-Name: "{userprograms}\Quill"; Filename: "{app}\Quill.exe"
-Name: "{userdesktop}\Quill"; Filename: "{app}\Quill.exe"; Tasks: desktopicon
+Name: "{userprograms}\Quill"; Filename: "{app}\Quill.exe"; IconFilename: "{app}\Quill.exe"; IconIndex: 0
+Name: "{userdesktop}\Quill"; Filename: "{app}\Quill.exe"; IconFilename: "{app}\Quill.exe"; IconIndex: 0; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Desktop shortcut"; Flags: unchecked
