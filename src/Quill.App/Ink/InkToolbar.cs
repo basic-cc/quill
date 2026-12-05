@@ -25,7 +25,7 @@ public sealed class InkToolbar : UserControl
 
     private readonly InkToolState _state;
     private readonly UndoStack _undo;
-    private readonly MenuFlyout _moreMenu;
+    private readonly FlyoutBase _moreMenu;
     private readonly Border _frame;
     private readonly Visual _visual;
     private readonly Dictionary<InkTool, ToolItem> _tools = new();
@@ -49,7 +49,7 @@ public sealed class InkToolbar : UserControl
     public event Action? ImportPdfRequested;
     public event Action? ImportMarkdownRequested;
 
-    public InkToolbar(InkToolState state, UndoStack undo, MenuFlyout moreMenu)
+    public InkToolbar(InkToolState state, UndoStack undo, FlyoutBase moreMenu)
     {
         _state = state;
         _undo = undo;
