@@ -33,6 +33,9 @@ public sealed class InkToolbar : UserControl
     private Button? _undoButton, _redoButton;
     private Icon? _previewIcon;
     private Border? _previewColor;
+    private Button? _modeButton;
+    private Border? _modePill;
+    private Icon? _modeIcon;
     private bool _collapsed;
     private bool _built;
     private ToolbarDock _builtDock;
@@ -48,6 +51,7 @@ public sealed class InkToolbar : UserControl
     public event Action? AddDividerRequested;
     public event Action? ImportPdfRequested;
     public event Action? ImportMarkdownRequested;
+    public event Action? InsertImageRequested;
 
     public InkToolbar(InkToolState state, UndoStack undo, FlyoutBase moreMenu)
     {
@@ -85,9 +89,6 @@ public sealed class InkToolbar : UserControl
         Build(false);
     }
 
-    /// <summary>Width of the editor's pen scroll strip.</summary>
-    public const double ScrollStripWidth = 44;
-
     private bool IsHorizontal => _state.ToolbarDock is ToolbarDock.Top or ToolbarDock.Bottom;
     private FrameworkElement? Host => Parent as FrameworkElement;
     public bool IsCollapsed => _collapsed;
@@ -101,6 +102,7 @@ public sealed class InkToolbar : UserControl
         _undoButton = _redoButton = null;
         _previewIcon = null;
         _previewColor = null;
+        _modeButton = null; _modePill = null; _modeIcon = null;
         var horizontal = IsHorizontal;
         var orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
         var row = new StackPanel { Orientation = orientation, Spacing = 2 };
@@ -112,16 +114,16 @@ public sealed class InkToolbar : UserControl
         }
         else
         {
-            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, PDF or Markdown", null, AddFlyout()));
+            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout()));
             _undoButton = PlainButton(IconPaths.Undo, "Undo", (_, _) => _undo.Undo());
             _redoButton = PlainButton(IconPaths.Redo, "Redo", (_, _) => _undo.Redo());
             row.Children.Add(_undoButton);
             row.Children.Add(_redoButton);
             row.Children.Add(Separator(horizontal));
 
-            row.Children.Add(ToolButton(InkTool.Pen, IconPaths.Pen, "Pen (tap again for style and thickness)", PenFlyout(), colorBar: true));
-            row.Children.Add(ToolButton(InkTool.Highlighter, IconPaths.Highlighter, "Highlighter (tap again for thickness)", HighlighterFlyout(), colorBar: true));
-            row.Children.Add(ToolButton(InkTool.Eraser, IconPaths.Eraser, "Eraser (or flip the pen, or double-press its button)", null));
+            row.Children.Add(ToolButton(InkTool.Pen, IconPaths.Pen, "Pen (tap again for style and size)", PenFlyout(), colorBar: true));
+            row.Children.Add(ToolButton(InkTool.Highlighter, IconPaths.Highlighter, "Highlighter (tap again for size)", HighlighterFlyout(), colorBar: true));
+            row.Children.Add(ToolButton(InkTool.Eraser, IconPaths.Eraser, "Eraser (tap again for size; or flip the pen, or double-press its button)", EraserFlyout()));
             row.Children.Add(ToolButton(InkTool.Line, IconPaths.Line, "Straight line (or hold the pen button while writing)", null));
             row.Children.Add(ToolButton(InkTool.Shape, ShapeIcon(_state.Shape), "Shapes (tap again to pick)", ShapeFlyout()));
             row.Children.Add(ToolButton(InkTool.Lasso, LassoIcon(_state.LassoMode), "Select (tap again for lasso or rectangle)", LassoFlyout()));
@@ -131,7 +133,7 @@ public sealed class InkToolbar : UserControl
             row.Children.Add(_colors);
             row.Children.Add(Separator(horizontal));
 
-            row.Children.Add(ToolButton(InkTool.Pan, IconPaths.Hand, "Move: the pen scrolls the page", null));
+            row.Children.Add(ModeButton());
             row.Children.Add(PlainButton(IconPaths.More, "More", null, _moreMenu));
         }
 
@@ -204,6 +206,16 @@ public sealed class InkToolbar : UserControl
                 hl.ColorBar.Background = Swatch(_state.HighlighterColor);
             if (_tools.TryGetValue(InkTool.Shape, out var shape)) shape.Icon.SetData(ShapeIcon(_state.Shape));
             if (_tools.TryGetValue(InkTool.Lasso, out var lasso)) lasso.Icon.SetData(LassoIcon(_state.LassoMode));
+            if (_modeButton is not null && _modePill is not null && _modeIcon is not null)
+            {
+                var over = _state.WriteOverText;
+                _modePill.Opacity = over ? 1 : 0;
+                _modeIcon.SetData(over ? IconPaths.WriteOverText : IconPaths.DrawingArea);
+                _modeIcon.Tint = over ? accent : null;
+                ToolTipService.SetToolTip(_modeButton, over
+                    ? "Writing on top of text (tap to write only in drawing areas)"
+                    : "Writing only in drawing areas (tap to write on top of text)");
+            }
             if (_undoButton is not null) _undoButton.IsEnabled = _undo.CanUndo;
             if (_redoButton is not null) _redoButton.IsEnabled = _undo.CanRedo;
             if (_previewIcon is not null)
@@ -214,7 +226,7 @@ public sealed class InkToolbar : UserControl
             if (_previewColor is not null)
             {
                 _previewColor.Background = Swatch(InkRenderer.DisplayColor(_state.Tool == InkTool.Shape ? _state.ShapeBorder : _state.ActiveColor, _state.Tool != InkTool.Highlighter));
-                _previewColor.Visibility = _state.Tool is InkTool.Eraser or InkTool.Lasso or InkTool.Pan ? Visibility.Collapsed : Visibility.Visible;
+                _previewColor.Visibility = _state.Tool is InkTool.Eraser or InkTool.Lasso ? Visibility.Collapsed : Visibility.Visible;
             }
             BuildColors();
         }
@@ -245,8 +257,7 @@ public sealed class InkToolbar : UserControl
                 break;
             case ToolbarDock.Right:
                 HorizontalAlignment = HorizontalAlignment.Right; VerticalAlignment = VerticalAlignment.Center;
-                // The pen scroll strip owns the far right edge; sit just left of it.
-                Margin = new Thickness(0, 12, _state.ScrollStrip ? 20 + ScrollStripWidth + 10 : 22, 12);
+                Margin = new Thickness(0, 12, 22, 12);
                 break;
         }
         if (Host is { } host && host.ActualWidth > 0)
@@ -431,7 +442,7 @@ public sealed class InkToolbar : UserControl
         var presets = _state.ActivePresets;
         var active = _state.ActiveColor;
         var adaptive = _state.Tool != InkTool.Highlighter;
-        var showSelection = _state.Tool is not (InkTool.Eraser or InkTool.Lasso or InkTool.Pan);
+        var showSelection = _state.Tool is not (InkTool.Eraser or InkTool.Lasso);
         var found = false;
         for (int i = 0; i < presets.Length; i++)
         {
@@ -626,12 +637,32 @@ public sealed class InkToolbar : UserControl
         b.Click += (_, _) =>
         {
             var wasActive = _state.Tool == tool;
-            if (tool == InkTool.Pan && wasActive) _state.SetTool(_state.PreviousTool);
-            else _state.SetTool(tool);
+            _state.SetTool(tool);
             if (wasActive && options is not null) options.ShowAt(b);
         };
         _tools[tool] = new ToolItem(b, pill, ic, bar);
         return b;
+    }
+
+    /// <summary>Switches between writing only in drawing areas and writing anywhere on top of the text.</summary>
+    private Button ModeButton()
+    {
+        _modePill = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = Res("SubtleFillColorSecondaryBrush"),
+            Opacity = 0,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
+        };
+        _modeIcon = new Icon(IconPaths.DrawingArea, 20);
+        _modeButton = new Button
+        {
+            Content = new Grid { Width = 40, Height = 40, Children = { _modePill, _modeIcon } },
+            Width = 40, Height = 40, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
+        };
+        _modeButton.Click += (_, _) => _state.SetWriteOverText(!_state.WriteOverText);
+        return _modeButton;
     }
 
     private static Button PlainButton(string icon, string tip, RoutedEventHandler? click, FlyoutBase? flyout = null)
@@ -690,6 +721,7 @@ public sealed class InkToolbar : UserControl
     private Flyout AddFlyout() => ListFlyout(null,
         (IconPaths.DrawingArea, "Drawing area", false, () => AddDrawingAreaRequested?.Invoke()),
         (IconPaths.Divider, "Divider", false, () => AddDividerRequested?.Invoke()),
+        (IconPaths.Image, "Image…", false, () => InsertImageRequested?.Invoke()),
         (IconPaths.FilePdf, "Import PDF into this page…", false, () => ImportPdfRequested?.Invoke()),
         (IconPaths.FileText, "Import Markdown into this page…", false, () => ImportMarkdownRequested?.Invoke()));
 
@@ -714,32 +746,99 @@ public sealed class InkToolbar : UserControl
         return host;
     }
 
-    private Flyout PenFlyout()
-    {
-        var panel = new StackPanel { Spacing = 8, Width = 220 };
-        panel.Children.Add(new TextBlock { Text = "Pen style", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        var styles = new RadioButtons();
-        styles.Items.Add("Ballpoint");
-        styles.Items.Add("Fountain pen (pressure)");
-        styles.Items.Add("Pencil");
-        styles.SelectedIndex = _state.PenStyle switch { StrokeTool.Fountain => 1, StrokeTool.Pencil => 2, _ => 0 };
-        styles.SelectionChanged += (_, _) => _state.SetPenStyle(styles.SelectedIndex switch { 1 => StrokeTool.Fountain, 2 => StrokeTool.Pencil, _ => StrokeTool.Pen });
-        panel.Children.Add(styles);
-        panel.Children.Add(new TextBlock { Text = "Thickness", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        var slider = new Slider { Minimum = 0.5, Maximum = 10, StepFrequency = 0.5, Value = _state.PenWidth };
-        slider.ValueChanged += (_, e) => _state.SetPenWidth((float)e.NewValue);
-        panel.Children.Add(slider);
-        return new Flyout { Content = panel };
-    }
+    private Flyout PenFlyout() => SizeFlyout(
+        () => _state.PenSizes, () => _state.PenSizeIndex, _state.SelectPenSize, _state.SetPenWidth,
+        0.5, 12, 0.5, dot: 2.2,
+        styles: new (string, string, StrokeTool)[]
+        {
+            (IconPaths.Pen, "Ballpoint", StrokeTool.Pen),
+            (IconPaths.Fountain, "Fountain pen (pressure)", StrokeTool.Fountain),
+            (IconPaths.Pencil, "Pencil", StrokeTool.Pencil),
+        });
 
-    private Flyout HighlighterFlyout()
+    private Flyout HighlighterFlyout() => SizeFlyout(
+        () => _state.HighlighterSizes, () => _state.HighlighterSizeIndex, _state.SelectHighlighterSize, _state.SetHighlighterWidth,
+        4, 40, 1, dot: 0.7);
+
+    private Flyout EraserFlyout() => SizeFlyout(
+        () => _state.EraserSizes, () => _state.EraserSizeIndex, _state.SelectEraserSize, _state.SetEraserWidth,
+        2, 48, 1, dot: 0.6, ring: true);
+
+    /// <summary>
+    /// Icon-only tool menu: an optional row of styles, three size presets (dots) and a slider that
+    /// changes the selected preset. Labels show on hover. Rebuilt on open so it follows the state.
+    /// </summary>
+    private Flyout SizeFlyout(Func<float[]> sizes, Func<int> selected, Action<int> select, Action<float> edit,
+        double min, double max, double step, double dot, bool ring = false, (string Icon, string Tip, StrokeTool Style)[]? styles = null)
     {
-        var panel = new StackPanel { Spacing = 8, Width = 220 };
-        panel.Children.Add(new TextBlock { Text = "Highlighter thickness", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        var slider = new Slider { Minimum = 4, Maximum = 40, StepFrequency = 1, Value = _state.HighlighterWidth };
-        slider.ValueChanged += (_, e) => _state.SetHighlighterWidth((float)e.NewValue);
-        panel.Children.Add(slider);
-        return new Flyout { Content = panel };
+        var flyout = new Flyout();
+        flyout.Opening += (_, _) => Fill();
+        return flyout;
+
+        void Fill()
+        {
+            var accent = Res("AccentTextFillColorPrimaryBrush", "AccentFillColorDefaultBrush");
+            var panel = new StackPanel { Spacing = 8, Width = 3 * 44 + 2 * 6 };
+            if (styles is not null)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                foreach (var (icon, tip, style) in styles)
+                {
+                    var on = _state.PenStyle == style;
+                    var ic = new Icon(icon, 20) { Tint = on ? accent : null };
+                    row.Children.Add(Choice(ic, on, tip, () => { _state.SetPenStyle(style); Fill(); }));
+                }
+                panel.Children.Add(row);
+                panel.Children.Add(new Border { Height = 1, Background = Res("DividerStrokeColorDefaultBrush") });
+            }
+
+            var values = sizes();
+            var sizeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            string[] names = { "Fine", "Medium", "Bold" };
+            for (int i = 0; i < values.Length; i++)
+            {
+                var index = i;
+                var on = selected() == i;
+                var d = Math.Clamp(values[i] * dot * 2, 4, 26);
+                var fg = on ? accent : Res("TextFillColorPrimaryBrush");
+                var shape = new Ellipse
+                {
+                    Width = d, Height = d,
+                    Fill = ring ? null : fg,
+                    Stroke = ring ? fg : null, StrokeThickness = ring ? 1.5 : 0,
+                };
+                sizeRow.Children.Add(Choice(shape, on, $"{names[i]} ({values[i]:0.#}), slide below to change it", () => { select(index); Fill(); }));
+            }
+            panel.Children.Add(sizeRow);
+
+            var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = step, Value = values[selected()] };
+            ToolTipService.SetToolTip(slider, "Size of the selected preset");
+            slider.ValueChanged += (_, e) =>
+            {
+                edit((float)e.NewValue);
+                // Resize the selected dot live.
+                if (sizeRow.Children[selected()] is Button { Content: Grid g } && g.Children[^1] is Ellipse el)
+                    el.Width = el.Height = Math.Clamp(e.NewValue * dot * 2, 4, 26);
+            };
+            panel.Children.Add(slider);
+            flyout.Content = panel;
+        }
+
+        Button Choice(FrameworkElement content, bool on, string tip, Action click)
+        {
+            content.HorizontalAlignment = HorizontalAlignment.Center;
+            content.VerticalAlignment = VerticalAlignment.Center;
+            var b = new Button
+            {
+                Content = new Grid { Width = 44, Height = 44, Children = { content } },
+                Width = 44, Height = 44, Padding = new Thickness(0),
+                Background = on ? Res("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
+            };
+            ToolTipService.SetToolTip(b, tip);
+            b.Click += (_, _) => click();
+            return b;
+        }
     }
 
     // =====================================================================================  helpers
@@ -761,7 +860,6 @@ public sealed class InkToolbar : UserControl
         InkTool.Line => IconPaths.Line,
         InkTool.Shape => ShapeIcon(_state.Shape),
         InkTool.Lasso => LassoIcon(_state.LassoMode),
-        InkTool.Pan => IconPaths.Hand,
         _ => IconPaths.Pen,
     };
 

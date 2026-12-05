@@ -23,6 +23,7 @@ public sealed class InkBlockView : Grid, IBlockView
     private readonly StackPanel _footer;
     private readonly Button _clearButton;
     private readonly Button _trimButton;
+    private readonly Button _selectAllButton;
     private readonly Button _moreButton;
     private readonly Button _deleteButton;
     private readonly MenuFlyout _moreMenu;
@@ -42,6 +43,9 @@ public sealed class InkBlockView : Grid, IBlockView
 
     /// <summary>"Trim the empty space below the writing" in the footer.</summary>
     public event Action<InkBlockView>? TrimRequested;
+
+    /// <summary>Select all the ink in this drawing area.</summary>
+    public event Action<InkBlockView>? SelectAllRequested;
 
     /// <summary>The X in the footer: delete this drawing area.</summary>
     public event Action<InkBlockView>? DeleteRequested;
@@ -131,8 +135,10 @@ public sealed class InkBlockView : Grid, IBlockView
         _resizeGrip.PointerExited += (_, _) => { if (!_resizing) ProtectedCursor = null; };
         Children.Add(_resizeGrip);
 
-        _clearButton = FooterButton(IconPaths.Eraser, "Clear", "Clear all writing in this drawing area", () => ClearRequested?.Invoke(this));
-        _trimButton = FooterButton(IconPaths.Trim, "Trim", "Remove the empty space below the writing", () => TrimRequested?.Invoke(this));
+        // Icons only; the names show as tooltips on hover.
+        _selectAllButton = FooterButton(IconPaths.SquareMousePointer, null, "Select all ink in this drawing area", () => SelectAllRequested?.Invoke(this));
+        _clearButton = FooterButton(IconPaths.Eraser, null, "Clear: remove all writing in this drawing area", () => ClearRequested?.Invoke(this));
+        _trimButton = FooterButton(IconPaths.Trim, null, "Trim: remove the empty space below the writing", () => TrimRequested?.Invoke(this));
         _moreMenu = new MenuFlyout();
         var png = new MenuFlyoutItem { Text = "Export drawing as PNG…" };
         png.Click += (_, _) => ExportRequested?.Invoke(this, "png");
@@ -142,12 +148,13 @@ public sealed class InkBlockView : Grid, IBlockView
         _moreMenu.Items.Add(jpg);
         _moreButton = FooterButton(IconPaths.More, null, "More", ShowMoreMenu);
         _deleteButton = FooterButton(IconPaths.Close, null, "Delete this drawing area", () => DeleteRequested?.Invoke(this));
+        ToolTipService.SetToolTip(_moreButton, "More: export as an image");
         _footer = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 8, 10), Opacity = 0.55,
-            Children = { _clearButton, _trimButton, _moreButton, _deleteButton },
+            Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
         };
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
         _footer.PointerExited += (_, _) => _footer.Opacity = 0.55;
@@ -234,6 +241,7 @@ public sealed class InkBlockView : Grid, IBlockView
     {
         if (Hit(_clearButton, p)) return () => ClearRequested?.Invoke(this);
         if (Hit(_trimButton, p)) return () => TrimRequested?.Invoke(this);
+        if (Hit(_selectAllButton, p)) return () => SelectAllRequested?.Invoke(this);
         if (Hit(_moreButton, p)) return ShowMoreMenu;
         if (Hit(_deleteButton, p)) return () => DeleteRequested?.Invoke(this);
         if (Hit(_combineButton, p)) return () => CombineRequested?.Invoke(this);
