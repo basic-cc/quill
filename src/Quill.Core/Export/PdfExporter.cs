@@ -324,6 +324,11 @@ public sealed class PdfExporter
             if (s.Points.Count == 0) return;
             var (a, r, gr, bl) = InkColors.Split(s.Color);
             var color = XColor.FromArgb((int)(a * s.Opacity), r, gr, bl);
+            if (s.Fill != 0 && s.IsClosedShape)
+            {
+                var (fa, fr, fg, fb) = InkColors.Split(s.Fill);
+                g.DrawPolygon(new XSolidBrush(XColor.FromArgb(fa, fr, fg, fb)), s.Points.Select(p => new XPoint(p.X, p.Y)).ToArray(), XFillMode.Winding);
+            }
             if (s.Points.Count == 1)
             {
                 var p = s.Points[0];

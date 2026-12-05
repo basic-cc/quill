@@ -50,6 +50,15 @@ public static class InkRenderer
     {
         if (s.Points.Count == 0) return;
         var color = ToColor(DisplayColor(s.Color, adaptive) | 0xFF000000);
+        if (s.Fill != 0 && s.IsClosedShape && extraOpacity >= 0.999f)
+        {
+            using var fb = new CanvasPathBuilder(ds);
+            fb.BeginFigure(s.Points[0].X + offset.X, s.Points[0].Y + offset.Y);
+            for (int i = 1; i < s.Points.Count; i++) fb.AddLine(s.Points[i].X + offset.X, s.Points[i].Y + offset.Y);
+            fb.EndFigure(CanvasFigureLoop.Closed);
+            using var fill = CanvasGeometry.CreatePath(fb);
+            ds.FillGeometry(fill, ToColor(DisplayColor(s.Fill, adaptive)));
+        }
         var opacity = s.Opacity * ((s.Color >> 24) / 255f) * extraOpacity;
 
         // Draw opaque inside a layer so overlapping segments don't build up darker spots.
@@ -85,13 +94,20 @@ public static class InkRenderer
     public const float SelectionPad = 6;
 
     /// <summary>Dashed frame around the selection with eight resize handles (corners and edge midpoints).</summary>
-    public static void DrawSelection(CanvasDrawingSession ds, RectF r, Vector2 offset)
+    public static void DrawSelection(CanvasDrawingSession ds, RectF r, Vector2 offset, bool frame = true)
     {
         var accent = Color.FromArgb(255, 31, 95, 224);
         var f = SelectionFrame(r);
-        ds.DrawRectangle(f.X + offset.X, f.Y + offset.Y, f.Width, f.Height, accent, 1.2f, Dash);
+        if (frame) ds.DrawRectangle(f.X + offset.X, f.Y + offset.Y, f.Width, f.Height, accent, 1.2f, Dash);
+        else ds.DrawRectangle(f.X + offset.X, f.Y + offset.Y, f.Width, f.Height, Color.FromArgb(110, 31, 95, 224), 1f);
+        DrawHandles(ds, SelectionHandles(r), offset);
+    }
+
+    public static void DrawHandles(CanvasDrawingSession ds, IEnumerable<(float X, float Y)> handles, Vector2 offset)
+    {
+        var accent = Color.FromArgb(255, 31, 95, 224);
         var fill = DarkMode ? Color.FromArgb(255, 40, 40, 40) : Color.FromArgb(255, 255, 255, 255);
-        foreach (var (hx, hy) in SelectionHandles(r))
+        foreach (var (hx, hy) in handles)
         {
             ds.FillCircle(hx + offset.X, hy + offset.Y, 5.5f, fill);
             ds.DrawCircle(hx + offset.X, hy + offset.Y, 5.5f, accent, 1.6f);

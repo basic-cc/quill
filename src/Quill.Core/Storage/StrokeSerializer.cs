@@ -23,8 +23,9 @@ public static class StrokeSerializer
             sb.Append("{\"c\":").Append(s.Color.ToString(CultureInfo.InvariantCulture))
               .Append(",\"w\":").Append(F(s.Width, 2))
               .Append(",\"t\":").Append((int)s.Tool)
-              .Append(",\"u\":").Append(s.Uniform ? "true" : "false")
-              .Append(",\"p\":[");
+              .Append(",\"u\":").Append(s.Uniform ? "true" : "false");
+            if (s.Fill != 0) sb.Append(",\"f\":").Append(s.Fill.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"p\":[");
             for (int j = 0; j < s.Points.Count; j++)
             {
                 var p = s.Points[j];
@@ -57,6 +58,7 @@ public static class StrokeSerializer
                 Width = el.TryGetProperty("w", out var w) ? w.GetSingle() : 2.5f,
                 Tool = el.TryGetProperty("t", out var t) ? (StrokeTool)t.GetInt32() : StrokeTool.Pen,
                 Uniform = el.TryGetProperty("u", out var u) && u.GetBoolean(),
+                Fill = el.TryGetProperty("f", out var f) ? f.GetUInt32() : 0,
             };
             if (el.TryGetProperty("p", out var pts))
             {

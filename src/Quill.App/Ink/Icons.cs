@@ -37,6 +37,9 @@ public static class IconPaths
     public const string Scaling = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 14 15 H 9 v -5 M 16 3 h 5 v 5 M 21 3 L 9 15";
     public const string ChevronUp = "M 18 15 l -6 -6 l -6 6";
     public const string Line = "M 5 19 L 19 5";
+    public const string Close = "M 18 6 L 6 18 M 6 6 l 12 12";
+    public const string ImageDown = "M 10.3 21 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 14 a 2 2 0 0 1 2 2 v 10 l -3.1 -3.1 a 2 2 0 0 0 -2.814 0.014 L 6 21 M 14 19 l 3 3 v -5.5 M 17 22 l 3 -3 M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z";
+    public const string ArrowUpToLine = "M 5 3 h 14 M 18 13 l -6 -6 l -6 6 M 12 7 v 14";
 }
 
 /// <summary>
