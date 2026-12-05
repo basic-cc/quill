@@ -40,6 +40,8 @@ public static class IconPaths
     public const string Close = "M 18 6 L 6 18 M 6 6 l 12 12";
     public const string ImageDown = "M 10.3 21 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 14 a 2 2 0 0 1 2 2 v 10 l -3.1 -3.1 a 2 2 0 0 0 -2.814 0.014 L 6 21 M 14 19 l 3 3 v -5.5 M 17 22 l 3 -3 M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z";
     public const string ArrowUpToLine = "M 5 3 h 14 M 18 13 l -6 -6 l -6 6 M 12 7 v 14";
+    public const string Image = "M 5 3 H 19 A 2.0 2.0 0 0 1 21 5 V 19 A 2.0 2.0 0 0 1 19 21 H 5 A 2.0 2.0 0 0 1 3 19 V 5 A 2.0 2.0 0 0 1 5 3 Z M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z M 21 15 l -3.086 -3.086 a 2 2 0 0 0 -2.828 0 L 6 21";
+    public const string SquareMousePointer = "M 12.034 12.681 a 0.498 0.498 0 0 1 0.647 -0.647 l 9 3.5 a 0.5 0.5 0 0 1 -0.033 0.943 l -3.444 1.068 a 1 1 0 0 0 -0.66 0.66 l -1.067 3.443 a 0.5 0.5 0 0 1 -0.943 0.033 z M 21 11 V 5 a 2 2 0 0 0 -2 -2 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 6";
 }
 
 /// <summary>

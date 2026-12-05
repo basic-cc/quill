@@ -119,6 +119,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _toolbar.AddDividerRequested += () => InsertBlock(BlockType.Divider);
         _toolbar.ImportPdfRequested += () => _ = ImportPdfIntoPageAsync();
         _toolbar.ImportMarkdownRequested += () => _ = ImportMarkdownIntoPageAsync();
+        _toolbar.InsertImageRequested += () => _ = InsertImageFromPickerAsync();
         KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // no stray "Ctrl+Z" tooltip over the page
 
         var viewport = new Grid();
@@ -485,6 +486,7 @@ public sealed class PageEditor : Grid, IBlockHost
         v.ClearRequested += ClearInk;
         v.TrimRequested += TrimInk;
         v.DeleteRequested += DeleteInk;
+        v.SelectAllRequested += SelectAllIn;
         v.CombineRequested += CombineWithAbove;
         v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
         return v;
@@ -1634,6 +1636,22 @@ public sealed class PageEditor : Grid, IBlockHost
         _overlay.Invalidate();
     }
 
+    /// <summary>Selects every stroke in one drawing area (and shows the selection menu).</summary>
+    private void SelectAllIn(InkBlockView view)
+    {
+        ClearSelection();
+        foreach (var s in view.Block.Strokes)
+        {
+            _selection.Add((view.Block.Strokes, s, view));
+            view.Selected.Add(s);
+        }
+        view.Redraw();
+        _overlay.Invalidate();
+        if (_selection.Count == 0) return;
+        var b = SelectionBounds();
+        ShowSelectionMenu(ColumnToInputLayer(b.Right, b.Bottom + InkRenderer.SelectionPad));
+    }
+
     public void SelectAllInk()
     {
         ClearSelection();
@@ -2068,7 +2086,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
         panel.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 4), Background = InkToolbar.Res("DividerStrokeColorDefaultBrush") });
         Command(IconPaths.Type, "Convert selection to text", () => _ = ConvertSelectionToTextAsync());
-        Command(IconPaths.Lasso, "Select all ink", SelectAllInk);
         Command(IconPaths.Trash, "Delete selection", DeleteSelection);
         Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
         Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
@@ -2103,6 +2120,16 @@ public sealed class PageEditor : Grid, IBlockHost
             App.Log("PDF import into page failed: " + ex);
             Message?.Invoke("Couldn't import that PDF: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>Picks an image file and inserts it after the current block.</summary>
+    private async Task InsertImageFromPickerAsync()
+    {
+        if (_page is null || App.Window is null) return;
+        var files = await new Services.Dialogs(App.Window).PickOpenFilesAsync(false, ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp");
+        if (files.Count == 0) return;
+        try { await InsertImageFileAsync(files[0]); }
+        catch (Exception ex) { Message?.Invoke("Couldn't add that image: " + ex.Message, InfoBarSeverity.Error); }
     }
 
     /// <summary>Adds the contents of Markdown files to this page.</summary>

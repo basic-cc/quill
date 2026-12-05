@@ -899,7 +899,6 @@ public sealed class MainWindow : Window
         var menu = new MenuFlyout();
         AddItem(menu, "Import Markdown…", "", async () => await ImportMarkdownAsync());
         AddItem(menu, "Import PDF to annotate…", "", async () => await ImportPdfAsync());
-        AddItem(menu, "Insert image on this page…", "", async () => await InsertImageAsync());
         menu.Items.Add(new MenuFlyoutSeparator());
         AddItem(menu, "Export this page as PDF…", "", async () => { if (_editor.Page is { } p) await ExportPdfAsync(new NavItem(NavKind.Page, p.Id, p.DisplayTitle)); });
         AddItem(menu, "Export this page as Markdown…", "", async () => { if (_editor.Page is { } p) await ExportMarkdownAsync(new NavItem(NavKind.Page, p.Id, p.DisplayTitle)); });
@@ -954,14 +953,6 @@ public sealed class MainWindow : Window
         {
             ShowMessage("Couldn't import that PDF: " + ex.Message, InfoBarSeverity.Error);
         }
-    }
-
-    private async Task InsertImageAsync()
-    {
-        if (_editor.Page is null) return;
-        var files = await _dialogs.PickOpenFilesAsync(false, ".png", ".jpg", ".jpeg", ".gif", ".bmp");
-        if (files.Count == 0) return;
-        await _editor.InsertImageFileAsync(files[0]);
     }
 
     private async Task ExportPdfAsync(NavItem item)
