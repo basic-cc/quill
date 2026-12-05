@@ -30,15 +30,26 @@ public static class InkRenderer
     public static Color ToColor(uint argb) =>
         Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
 
-    public static void DrawStrokes(CanvasDrawingSession ds, IEnumerable<Stroke> strokes, Vector2 offset = default)
+    /// <summary>
+    /// True while the app shows the dark theme. Ink is always stored in its light-paper colour (so exports print
+    /// black ink on white), and dark colours are shown inverted on screen, like Apple Notes.
+    /// </summary>
+    public static bool DarkMode { get; set; }
+
+    /// <summary>The colour a stroke is shown in on screen (alpha kept).</summary>
+    public static uint DisplayColor(uint argb, bool adaptive = true) =>
+        adaptive && DarkMode ? Core.Ink.InkTheme.ForDarkBackground(argb) : argb;
+
+    public static void DrawStrokes(CanvasDrawingSession ds, IEnumerable<Stroke> strokes, Vector2 offset = default, bool adaptive = true)
     {
-        foreach (var s in strokes) DrawStroke(ds, s, offset);
+        foreach (var s in strokes) DrawStroke(ds, s, offset, adaptive: adaptive);
     }
 
-    public static void DrawStroke(CanvasDrawingSession ds, Stroke s, Vector2 offset = default, float extraOpacity = 1f)
+    /// <param name="adaptive">Invert dark ink in dark mode (false on top of a light background such as a PDF page).</param>
+    public static void DrawStroke(CanvasDrawingSession ds, Stroke s, Vector2 offset = default, float extraOpacity = 1f, bool adaptive = true)
     {
         if (s.Points.Count == 0) return;
-        var color = ToColor(s.Color | 0xFF000000);
+        var color = ToColor(DisplayColor(s.Color, adaptive) | 0xFF000000);
         var opacity = s.Opacity * ((s.Color >> 24) / 255f) * extraOpacity;
 
         // Draw opaque inside a layer so overlapping segments don't build up darker spots.
@@ -70,10 +81,35 @@ public static class InkRenderer
         }
     }
 
+    /// <summary>Gap between the selected ink and the dashed selection frame.</summary>
+    public const float SelectionPad = 6;
+
+    /// <summary>Dashed frame around the selection with eight resize handles (corners and edge midpoints).</summary>
     public static void DrawSelection(CanvasDrawingSession ds, RectF r, Vector2 offset)
     {
         var accent = Color.FromArgb(255, 31, 95, 224);
-        ds.DrawRectangle(r.X + offset.X - 4, r.Y + offset.Y - 4, r.Width + 8, r.Height + 8, accent, 1.2f, Dash);
+        var f = SelectionFrame(r);
+        ds.DrawRectangle(f.X + offset.X, f.Y + offset.Y, f.Width, f.Height, accent, 1.2f, Dash);
+        var fill = DarkMode ? Color.FromArgb(255, 40, 40, 40) : Color.FromArgb(255, 255, 255, 255);
+        foreach (var (hx, hy) in SelectionHandles(r))
+        {
+            ds.FillCircle(hx + offset.X, hy + offset.Y, 5.5f, fill);
+            ds.DrawCircle(hx + offset.X, hy + offset.Y, 5.5f, accent, 1.6f);
+        }
+    }
+
+    public static RectF SelectionFrame(RectF r) => r.Inflate(SelectionPad);
+
+    /// <summary>Handle positions, in order: top-left, top, top-right, right, bottom-right, bottom, bottom-left, left.</summary>
+    public static (float X, float Y)[] SelectionHandles(RectF r)
+    {
+        var f = SelectionFrame(r);
+        float cx = f.X + f.Width / 2, cy = f.Y + f.Height / 2;
+        return new[]
+        {
+            (f.X, f.Y), (cx, f.Y), (f.Right, f.Y), (f.Right, cy),
+            (f.Right, f.Bottom), (cx, f.Bottom), (f.X, f.Bottom), (f.X, cy),
+        };
     }
 
     public static void DrawLasso(CanvasDrawingSession ds, IReadOnlyList<StrokePoint> pts, Vector2 offset)
