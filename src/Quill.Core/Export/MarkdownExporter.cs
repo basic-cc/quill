@@ -1,20 +1,54 @@
+using System.IO.Compression;
 using System.Text;
 using Quill.Core.Model;
 
 namespace Quill.Core.Export;
 
+/// <summary>How a Markdown export carries its drawings and pictures.</summary>
+public enum MarkdownImageMode
+{
+    /// <summary>Image files in an "images" folder next to the .md, linked relatively.</summary>
+    Folder,
+    /// <summary>Everything inside the .md as base64 data URIs, so the one file is self-contained.</summary>
+    Embedded,
+}
+
+public sealed class MarkdownExportOptions
+{
+    public MarkdownImageMode Images { get; init; } = MarkdownImageMode.Folder;
+
+    /// <summary>
+    /// Renders a drawing area (its ink plus any PDF page behind it) to PNG bytes, in the ink's stored "paper"
+    /// colours. The app passes its Win2D renderer; without one (or when it returns null) ink falls back to SVG.
+    /// </summary>
+    public Func<Block, byte[]?>? RenderInkPng { get; init; }
+
+    public static MarkdownExportOptions Default { get; } = new();
+}
+
 /// <summary>
-/// Exports pages to Markdown. Ink blocks become SVG files in an "assets" folder next to the .md file,
-/// images are copied there too. Handwriting that was converted/recognised is kept as an HTML comment.
+/// Exports pages to Markdown. Drawing areas become PNGs (or SVGs without a renderer) in an "images" folder next
+/// to the .md file, or are embedded as data URIs; images are handled the same way. Handwriting that was
+/// converted/recognised is kept as an HTML comment.
 /// </summary>
 public sealed class MarkdownExporter
 {
-    private readonly Library _library;
+    /// <summary>Name of the folder next to each .md file that holds its pictures.</summary>
+    public const string ImagesFolder = "images";
 
-    public MarkdownExporter(Library library) => _library = library;
+    private readonly Library _library;
+    private readonly MarkdownExportOptions _options;
+
+    public MarkdownExporter(Library library, MarkdownExportOptions? options = null)
+    {
+        _library = library;
+        _options = options ?? MarkdownExportOptions.Default;
+    }
+
+    private bool Embed => _options.Images == MarkdownImageMode.Embedded;
 
     /// <summary>Converts a page to Markdown. Assets are written to <paramref name="assetsDir"/>, referenced via <paramref name="assetsRelative"/>.</summary>
-    public string ToMarkdown(Page page, string? assetsDir = null, string assetsRelative = "assets")
+    public string ToMarkdown(Page page, string? assetsDir = null, string assetsRelative = ImagesFolder)
     {
         var sb = new StringBuilder();
         sb.Append("# ").AppendLine(page.DisplayTitle).AppendLine();
@@ -50,31 +84,12 @@ public sealed class MarkdownExporter
                     sb.AppendLine("$$").AppendLine(b.Text.Replace("\r", "").Trim()).AppendLine("$$");
                     break;
                 case BlockType.Ink:
-                    {
-                        inkIndex++;
-                        if (b.ImagePath is not null && assetsDir is not null)
-                        {
-                            var bg = CopyAsset(b.ImagePath, assetsDir);
-                            if (bg is not null) sb.Append("![page](").Append(assetsRelative).Append('/').Append(bg).AppendLine(")");
-                        }
-                        if (b.Strokes.Count > 0 && assetsDir is not null)
-                        {
-                            Directory.CreateDirectory(assetsDir);
-                            var name = $"{slug}-ink-{inkIndex}.svg";
-                            File.WriteAllText(Path.Combine(assetsDir, name),
-                                SvgInk.Render(b.Strokes, PageLayout.ContentWidth, PageLayout.InkHeight(b)));
-                            sb.Append("![handwriting](").Append(assetsRelative).Append('/').Append(name).AppendLine(")");
-                        }
-                        if (!string.IsNullOrWhiteSpace(b.Text))
-                            sb.Append("<!-- handwriting: ").Append(OneLine(b.Text).Replace("--", "—")).AppendLine(" -->");
-                        break;
-                    }
+                    inkIndex++;
+                    WriteInk(sb, b, $"{slug}-drawing-{inkIndex}", assetsDir, assetsRelative);
+                    break;
                 case BlockType.Image:
-                    if (b.ImagePath is not null && assetsDir is not null)
-                    {
-                        var name = CopyAsset(b.ImagePath, assetsDir);
-                        if (name is not null) sb.Append("![").Append(OneLine(b.Text)).Append("](").Append(assetsRelative).Append('/').Append(name).AppendLine(")");
-                    }
+                    if (b.ImagePath is not null && Picture(b.ImagePath, assetsDir, assetsRelative) is { } link)
+                        sb.Append("![").Append(OneLine(b.Text)).Append("](").Append(link).AppendLine(")");
                     break;
                 default:
                     sb.AppendLine(b.Text.Replace("\r", "").Replace("\n", "  \n"));
@@ -90,7 +105,7 @@ public sealed class MarkdownExporter
     {
         Directory.CreateDirectory(directory);
         var file = UniquePath(directory, SafeFileName(page.DisplayTitle), ".md");
-        File.WriteAllText(file, ToMarkdown(page, Path.Combine(directory, "assets")));
+        File.WriteAllText(file, ToMarkdown(page, Embed ? null : Path.Combine(directory, ImagesFolder)));
         return file;
     }
 
@@ -116,16 +131,92 @@ public sealed class MarkdownExporter
         return dir;
     }
 
-    private string? CopyAsset(string relative, string assetsDir)
+    /// <summary>
+    /// Packs an export into one .zip in <paramref name="directory"/> so the .md files and their images folders
+    /// travel together. <paramref name="export"/> writes into the folder it is given. Returns the zip's path.
+    /// </summary>
+    public static string ExportZip(string directory, string name, Action<string> export)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "quill-md-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(temp);
+            export(temp);
+            Directory.CreateDirectory(directory);
+            var zip = UniquePath(directory, SafeFileName(name), ".zip");
+            ZipFile.CreateFromDirectory(temp, zip, CompressionLevel.Optimal, includeBaseDirectory: false);
+            return zip;
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>
+    /// One drawing area: a single PNG of the ink over any PDF page behind it when a renderer is available,
+    /// otherwise the page picture plus an SVG of the ink, as before.
+    /// </summary>
+    private void WriteInk(StringBuilder sb, Block b, string baseName, string? assetsDir, string assetsRelative)
+    {
+        var bgExists = b.ImagePath is not null && File.Exists(_library.ResolveAttachment(b.ImagePath));
+        var hasContent = b.Strokes.Count > 0 || bgExists;
+        var canWrite = Embed || assetsDir is not null;
+
+        byte[]? png = hasContent && canWrite ? _options.RenderInkPng?.Invoke(b) : null;
+        if (png is not null)
+        {
+            sb.Append("![drawing](").Append(Write(png, baseName + ".png", "image/png", assetsDir, assetsRelative)).AppendLine(")");
+        }
+        else if (canWrite)
+        {
+            if (b.ImagePath is not null && Picture(b.ImagePath, assetsDir, assetsRelative) is { } bg)
+                sb.Append("![page](").Append(bg).AppendLine(")");
+            if (b.Strokes.Count > 0)
+            {
+                var svg = Encoding.UTF8.GetBytes(SvgInk.Render(b.Strokes, PageLayout.ContentWidth, PageLayout.InkHeight(b)));
+                sb.Append("![handwriting](").Append(Write(svg, baseName + ".svg", "image/svg+xml", assetsDir, assetsRelative)).AppendLine(")");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(b.Text))
+            sb.Append("<!-- handwriting: ").Append(OneLine(b.Text).Replace("--", "—")).AppendLine(" -->");
+    }
+
+    /// <summary>Link for an attached picture: copied into the images folder, or embedded. Null if it's missing.</summary>
+    private string? Picture(string relative, string? assetsDir, string assetsRelative)
     {
         var src = _library.ResolveAttachment(relative);
         if (!File.Exists(src)) return null;
-        Directory.CreateDirectory(assetsDir);
         var name = Path.GetFileName(relative);
+        if (Embed) return DataUri(File.ReadAllBytes(src), MimeType(name));
+        if (assetsDir is null) return null;
+        Directory.CreateDirectory(assetsDir);
         var dest = Path.Combine(assetsDir, name);
         if (!File.Exists(dest)) File.Copy(src, dest);
-        return name;
+        return assetsRelative + "/" + Uri.EscapeDataString(name);
     }
+
+    /// <summary>Writes generated bytes as "&lt;assetsDir&gt;/&lt;name&gt;" and returns its link, or a data URI when embedding.</summary>
+    private string Write(byte[] bytes, string name, string mime, string? assetsDir, string assetsRelative)
+    {
+        if (Embed || assetsDir is null) return DataUri(bytes, mime);
+        Directory.CreateDirectory(assetsDir);
+        File.WriteAllBytes(Path.Combine(assetsDir, name), bytes);
+        return assetsRelative + "/" + Uri.EscapeDataString(name);
+    }
+
+    public static string DataUri(byte[] bytes, string mime) => $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+
+    public static string MimeType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".bmp" => "image/bmp",
+        ".webp" => "image/webp",
+        ".svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
 
     private static bool EndsWithBlankLine(StringBuilder sb) =>
         sb.Length >= 2 && sb[^1] == '\n' && (sb[^2] == '\n' || (sb.Length >= 3 && sb[^2] == '\r' && sb[^3] == '\n'));
