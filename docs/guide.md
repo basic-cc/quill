@@ -20,7 +20,7 @@ Top left. Covers page titles, text, and handwriting. Ink is recognised in the ba
 
 **…** at the bottom left, or right-click any notebook, folder or page.
 
-- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown (ink saved as SVG beside the `.md`).
+- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Single file** with the pictures embedded in the `.md` (GitHub and some sites block those). Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
 - **Import** Markdown files, or a PDF to annotate. Each PDF page becomes a drawing area with the page behind your ink.
 - **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in *Backup settings*.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.

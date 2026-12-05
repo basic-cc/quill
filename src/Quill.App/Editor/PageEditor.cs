@@ -558,33 +558,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (path is null) return;
         try
         {
-            var bgPath = block.ImagePath is null ? null : App.Library.ResolveAttachment(block.ImagePath);
-            var hasBg = bgPath is not null && File.Exists(bgPath);
-            var bgHeight = block.ImageWidth > 0 ? PageLayout.ContentWidth * block.ImageHeight / block.ImageWidth : 0;
-
-            // With a PDF page behind: the whole page. Otherwise: just the ink, with a small margin.
-            RectF crop;
-            if (hasBg || block.Strokes.Count == 0)
-                crop = new RectF(0, 0, (float)PageLayout.ContentWidth, (float)Math.Max(block.Height, bgHeight));
-            else
-            {
-                var b = InkGeometry.Bounds(block.Strokes).Inflate(16);
-                crop = new RectF(Math.Max(0, b.X), Math.Max(0, b.Y), b.Width, b.Height);
-            }
-
-            var device = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
-            using var target = new Microsoft.Graphics.Canvas.CanvasRenderTarget(device, Math.Max(1, crop.Width), Math.Max(1, crop.Height), 192);
-            using (var ds = target.CreateDrawingSession())
-            {
-                ds.Clear(png ? Microsoft.UI.Colors.Transparent : Microsoft.UI.Colors.White);
-                ds.Transform = Matrix3x2.CreateTranslation(-crop.X, -crop.Y);
-                if (hasBg)
-                {
-                    using var bmp = await Microsoft.Graphics.Canvas.CanvasBitmap.LoadAsync(device, bgPath!);
-                    ds.DrawImage(bmp, new Rect(0, 0, PageLayout.ContentWidth, bgHeight));
-                }
-                InkRenderer.DrawStrokes(ds, block.Strokes, adaptive: false);
-            }
+            using var target = await InkImage.RenderAsync(block, png ? Microsoft.UI.Colors.Transparent : Microsoft.UI.Colors.White);
             await target.SaveAsync(path, png ? Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Png : Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Jpeg, 0.92f);
             Message?.Invoke("Saved " + Path.GetFileName(path), InfoBarSeverity.Success);
         }
