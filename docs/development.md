@@ -20,6 +20,16 @@ scripts/           Updater for CI builds (see below)
 - **Build** (`.github/workflows/build.yml`) runs on every push and PR: core tests, then a self-contained folder build for x64 and ARM64, uploaded as workflow artifacts.
 - **Release** (`.github/workflows/release.yml`) runs on `v*` tags. It publishes self-contained x64 and ARM64 builds, wraps each in an Inno Setup installer (`installer/quill.iss`) and a portable zip, smoke-tests the x64 installer by installing, launching and uninstalling, and attaches everything plus `SHA256SUMS.txt` to a GitHub Release.
 
+## App icon
+
+`src/Quill.App/Assets/Quill.ico` holds 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 px frames (BMP below 256, PNG at 256).
+It is embedded in `Quill.exe` (`ApplicationIcon`), set on the window at launch (title bar, taskbar, Alt+Tab), used by
+the installer (`SetupIconFile`) and by the Start menu shortcuts from the installer and the updater. To change it, edit
+`Quill.svg`, export the sizes and run `python scripts/build-icon.py <folder of Quill-<size>.png>`; that also refreshes
+`docs/assets/icon.png` for the README.
+
+If Windows still shows an old or blank icon after an update, that's its icon cache: restart Explorer or sign out and in.
+
 ## Cutting a release
 
 ```powershell

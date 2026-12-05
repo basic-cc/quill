@@ -41,7 +41,8 @@
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
   </ItemGroup>
 
-  <!-- App icon: Quill.ico is the exe/taskbar/window icon; the Square*/StoreLogo PNGs are ready for MSIX packaging. -->
+  <!-- App icon: Quill.ico (16-256 px, rebuilt by scripts/build-icon.py) is the exe, window, taskbar, Start menu and installer icon.
+       The Square*/StoreLogo PNGs are ready for MSIX packaging. -->
   <ItemGroup>
     <None Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />

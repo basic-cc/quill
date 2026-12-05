@@ -1,4 +1,4 @@
-<!-- App icon goes here once it lands in the repo: <img src="docs/assets/icon.png" width="72" alt=""> -->
+<p><img src="docs/assets/icon.png" width="96" alt="Quill app icon"></p>
 
 # Quill
 
