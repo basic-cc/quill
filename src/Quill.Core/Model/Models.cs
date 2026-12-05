@@ -52,6 +52,8 @@ public enum BlockType
     Quote = 7,
     Code = 8,
     Divider = 9,
+    /// <summary>A display equation. <see cref="Block.Text"/> holds the LaTeX source.</summary>
+    Math = 10,
     Ink = 20,
     Image = 21,
 }
