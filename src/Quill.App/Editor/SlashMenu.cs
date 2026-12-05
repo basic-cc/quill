@@ -53,9 +53,9 @@ public sealed class SlashMenu
         _popup = new Popup { Child = _card, IsLightDismissEnabled = false, ShouldConstrainToRootBounds = true };
     }
 
-    /// <summary>Shows (or updates) the menu for <paramref name="query"/>, anchored under character <paramref name="anchorIndex"/> of <paramref name="box"/>.</summary>
+    /// <summary>Shows (or updates) the menu for <paramref name="query"/>, anchored under <paramref name="caret"/> (a character's rectangle in <paramref name="box"/>).</summary>
     /// <returns>False (and the menu closes) when nothing matches.</returns>
-    public bool Show(TextBox box, int anchorIndex, string query)
+    public bool Show(FrameworkElement box, Rect caret, string query)
     {
         var items = SlashCommands.Filter(query);
         if (items.Count == 0 || box.XamlRoot is null)
@@ -66,17 +66,14 @@ public sealed class SlashMenu
         if (!ReferenceEquals(items, _items) && !items.SequenceEqual(_items)) Populate(items);
         _card.RequestedTheme = box.ActualTheme;
 
-        if (!_popup.IsOpen) Position(box, anchorIndex);
+        if (!_popup.IsOpen) Position(box, caret);
         _popup.IsOpen = true;
         return true;
     }
 
-    private void Position(TextBox box, int anchorIndex)
+    private void Position(FrameworkElement box, Rect caret)
     {
         _popup.XamlRoot = box.XamlRoot;
-        Rect caret;
-        try { caret = box.GetRectFromCharacterIndex(Math.Clamp(anchorIndex, 0, Math.Max(0, box.Text.Length - 1)), anchorIndex >= box.Text.Length); }
-        catch { caret = new Rect(0, 0, 0, box.ActualHeight); }
         var t = box.TransformToVisual(null);
         var below = t.TransformPoint(new Point(caret.Left, caret.Bottom + 4));
         var above = t.TransformPoint(new Point(caret.Left, caret.Top - 4));

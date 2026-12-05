@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Quill.Core.Model;
+using Quill.Core.Text;
 
 namespace Quill.Core.Storage;
 
@@ -46,6 +47,10 @@ public static class PageFile
                 if (b.Checked) w.WriteBoolean("checked", true);
                 if (!string.IsNullOrEmpty(b.Language)) w.WriteString("language", b.Language);
                 if (b.Indent != 0) w.WriteNumber("indent", b.Indent);
+                if (b.Align != TextAlign.Left) w.WriteString("align", b.Align.ToString().ToLowerInvariant());
+                if (Math.Abs(b.LineSpacing - 1) > 0.001) w.WriteNumber("lineSpacing", Math.Round(b.LineSpacing, 3));
+                var spans = RichText.Normalize(b.Spans, b.Text.Length);
+                if (spans.Count > 0) WriteSpans(w, spans);
                 if (!b.IsText)
                 {
                     w.WriteNumber("height", Math.Round(b.Height, 2));
@@ -109,6 +114,10 @@ public static class PageFile
                         ImageHeight = Num(el, "imageHeight", 0),
                     };
                     b.Height = Num(el, "height", b.Height);
+                    b.LineSpacing = Math.Clamp(Num(el, "lineSpacing", 1), 0.5, 4);
+                    if (Str(el, "align") is { } al && Enum.TryParse<TextAlign>(al, ignoreCase: true, out var align)) b.Align = align;
+                    if (el.TryGetProperty("spans", out var sp) && sp.ValueKind == JsonValueKind.Array)
+                        b.Spans = RichText.Normalize(ReadSpans(sp), b.Text.Length);
                     if (el.TryGetProperty("strokes", out var st) && st.ValueKind == JsonValueKind.Array)
                         b.Strokes = StrokeSerializer.Deserialize(st);
                     page.Blocks.Add(b);
@@ -120,6 +129,69 @@ public static class PageFile
         {
             throw new InvalidDataException("Not a Quill page: " + ex.Message, ex);
         }
+    }
+
+    /// <summary>
+    /// Formatting runs: <c>"spans": [ { "s": 0, "n": 5, "b": true, "i": true, "u": true, "x": true,
+    /// "color": "#FFRRGGBB", "bg": "#FFRRGGBB", "size": 18, "link": "https://…" } ]</c>. Only set properties are written.
+    /// </summary>
+    private static void WriteSpans(Utf8JsonWriter w, List<TextSpan> spans)
+    {
+        w.WriteStartArray("spans");
+        foreach (var span in spans)
+        {
+            var st = span.Style;
+            w.WriteStartObject();
+            w.WriteNumber("s", span.Start);
+            w.WriteNumber("n", span.Length);
+            if (st.Bold) w.WriteBoolean("b", true);
+            if (st.Italic) w.WriteBoolean("i", true);
+            if (st.Underline) w.WriteBoolean("u", true);
+            if (st.Strikethrough) w.WriteBoolean("x", true);
+            if (st.Color is { } c) w.WriteString("color", Hex(c));
+            if (st.Highlight is { } h) w.WriteString("bg", Hex(h));
+            if (st.Size is { } size) w.WriteNumber("size", Math.Round(size, 2));
+            if (st.Link is { } link) w.WriteString("link", link);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    private static List<TextSpan> ReadSpans(JsonElement array)
+    {
+        var list = new List<TextSpan>();
+        foreach (var el in array.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Object) continue;
+            var start = (int)Num(el, "s", -1);
+            var length = (int)Num(el, "n", 0);
+            if (start < 0 || length <= 0) continue;
+            var style = new TextStyle
+            {
+                Bold = Bool(el, "b"),
+                Italic = Bool(el, "i"),
+                Underline = Bool(el, "u"),
+                Strikethrough = Bool(el, "x"),
+                Color = ParseHex(Str(el, "color")),
+                Highlight = ParseHex(Str(el, "bg")),
+                Size = el.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number ? Math.Clamp(sz.GetDouble(), 4, 200) : null,
+                Link = Str(el, "link") is { Length: > 0 } l ? l : null,
+            };
+            list.Add(new TextSpan(start, length, style));
+        }
+        return list;
+    }
+
+    private static bool Bool(JsonElement el, string name) => el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private static string Hex(uint argb) => "#" + argb.ToString("X8", CultureInfo.InvariantCulture);
+
+    private static uint? ParseHex(string? s)
+    {
+        if (s is null) return null;
+        s = s.TrimStart('#');
+        if (s.Length == 6) s = "FF" + s;
+        return s.Length == 8 && uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v) ? v : null;
     }
 
     /// <summary>Searchable text of a page (typed text plus recognised handwriting).</summary>
