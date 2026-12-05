@@ -13,7 +13,6 @@ public enum InkTool
     Line,
     Shape,
     Lasso,
-    Pan,
 }
 
 public enum LassoMode { Freeform, Rectangle }
@@ -64,9 +63,6 @@ public sealed class InkToolState
     /// <summary>The floating toolbar shrinks to a preview of the current tool while you write.</summary>
     public bool ToolbarAutoCollapse { get; private set; }
 
-    /// <summary>Shows a slim strip at the right of the page where the pen scrolls instead of writing.</summary>
-    public bool ScrollStrip { get; private set; }
-
     /// <summary>Space (DIPs) kept below the last stroke when a drawing area is trimmed.</summary>
     public float TrimMargin { get; private set; } = 48;
 
@@ -110,7 +106,7 @@ public sealed class InkToolState
 
     public void SetTool(InkTool tool)
     {
-        if (tool != Tool && Tool is not (InkTool.Eraser or InkTool.Pan)) PreviousTool = Tool;
+        if (tool != Tool && Tool is not InkTool.Eraser) PreviousTool = Tool;
         Tool = tool;
         Save();
     }
@@ -129,7 +125,6 @@ public sealed class InkToolState
     public void SetDoublePressSwapsEraser(bool v) { DoublePressSwapsEraser = v; Save(); }
     public void SetToolbarDock(ToolbarDock d) { ToolbarDock = d; Save(); }
     public void SetToolbarAutoCollapse(bool v) { ToolbarAutoCollapse = v; Save(); }
-    public void SetScrollStrip(bool v) { ScrollStrip = v; Save(); }
     public void SetTrimMargin(float v) { TrimMargin = v; Save(); }
 
     public void SetColor(uint argb)
@@ -138,7 +133,7 @@ public sealed class InkToolState
         else
         {
             PenColor = argb;
-            if (Tool is InkTool.Eraser or InkTool.Lasso or InkTool.Pan) Tool = InkTool.Pen;
+            if (Tool is InkTool.Eraser or InkTool.Lasso) Tool = InkTool.Pen;
         }
         Save();
     }
@@ -164,7 +159,7 @@ public sealed class InkToolState
     private void Load()
     {
         string? Get(string k) => _store.GetSetting("ink." + k);
-        if (Enum.TryParse<InkTool>(Get("tool"), out var t) && t != InkTool.Pan) Tool = t;
+        if (Enum.TryParse<InkTool>(Get("tool"), out var t)) Tool = t;
         if (Enum.TryParse<StrokeTool>(Get("penStyle"), out var ps)) PenStyle = ps;
         if (float.TryParse(Get("penWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var pw)) PenWidth = pw;
         if (uint.TryParse(Get("penColor"), out var pc)) PenColor = pc;
@@ -194,7 +189,6 @@ public sealed class InkToolState
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
         DoublePressSwapsEraser = Get("doublePressEraser") != "0";
         ToolbarAutoCollapse = Get("toolbarAutoCollapse") == "1";
-        ScrollStrip = Get("scrollStrip") == "1";
     }
 
     private static void LoadPresets(string? value, uint[] into)
@@ -235,7 +229,6 @@ public sealed class InkToolState
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");
         Set("doublePressEraser", DoublePressSwapsEraser ? "1" : "0");
         Set("toolbarAutoCollapse", ToolbarAutoCollapse ? "1" : "0");
-        Set("scrollStrip", ScrollStrip ? "1" : "0");
         Changed?.Invoke();
     }
 }
