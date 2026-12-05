@@ -134,6 +134,7 @@ public sealed class TextBlockView : Grid, IBlockView
             if (_slash?.IsOpen == true && SlashCommands.FindTrigger(_box.Text, _box.SelectionStart) != _slashIndex) CloseSlashMenu();
         };
         ActualThemeChanged += (_, _) => { if (Block.Type == BlockType.Math) QueueMathRender(immediate: true); };
+        Loaded += (_, _) => { if (Block.Type == BlockType.Math) QueueMathRender(immediate: true); };
 
         ApplyStyle();
     }
