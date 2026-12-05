@@ -18,7 +18,7 @@ scripts/           Updater for CI builds (see below)
 ## CI
 
 - **Build** (`.github/workflows/build.yml`) runs on every push and PR: core tests, then a self-contained folder build for x64 and ARM64, uploaded as workflow artifacts.
-- **Release** (`.github/workflows/release.yml`) runs on `v*` tags. It publishes `Quill-x64.exe` and `Quill-ARM64.exe` as single-file, self-contained builds, smoke-tests the x64 exe by launching it, and attaches both plus `SHA256SUMS.txt` to a GitHub Release.
+- **Release** (`.github/workflows/release.yml`) runs on `v*` tags. It publishes self-contained x64 and ARM64 builds, wraps each in an Inno Setup installer (`installer/quill.iss`) and a portable zip, smoke-tests the x64 installer by installing, launching and uninstalling, and attaches everything plus `SHA256SUMS.txt` to a GitHub Release.
 
 ## Cutting a release
 
@@ -29,19 +29,23 @@ git push origin v0.2.0
 
 The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
 
-## Why single-file exe
+## Why an installer, not a single-file exe
 
-Quill ships unpackaged and self-contained (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`), so the .NET runtime and Windows App SDK travel with it. `PublishSingleFile` with `IncludeNativeLibrariesForSelfExtract` bundles everything, including the WinUI and Win2D native DLLs, into one exe.
+Quill ships unpackaged and self-contained (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`), so the .NET runtime and Windows App SDK travel with it. That output is a folder of about 200 files.
 
-Tradeoffs:
+`PublishSingleFile` does produce one exe, but WinUI 3 resolves its `.pri` resource files next to the exe. In a single-file bundle they are not there, and the app crashes in `Microsoft.UI.Xaml.dll` (0xC000027B) on launch. CI reproduced this.
 
-- On first launch of a new version the bundle extracts native files to `%TEMP%\.net\`. Later launches reuse them.
-- The exe is unsigned, so SmartScreen warns until it builds reputation or is code-signed.
-- No Start menu entry or uninstaller. An MSIX package would add those, but MSIX needs a trusted signing certificate to install cleanly, which is a worse first-run experience than one SmartScreen prompt.
+So the download is a single installer exe instead:
+
+- Per-user install to `%LOCALAPPDATA%\Programs\Quill`. No admin prompt.
+- Start menu entry, uninstaller in Settings → Apps, upgrades in place.
+- Unsigned, so SmartScreen warns once. Code signing removes that.
+
+MSIX would also work but needs a trusted signing certificate to install without friction. The portable zip covers people who want no installer at all.
 
 ## CI-build updater (`scripts/update-quill.ps1`)
 
-Installs the newest successful `main` build from GitHub Actions to `%LOCALAPPDATA%\Programs\Quill` and keeps it updated (optionally at every sign-in). It uses the GitHub CLI, because Actions artifacts need a signed-in download even on public repos.
+Installs the newest successful `main` build from GitHub Actions to `%LOCALAPPDATA%\Programs\Quill` (same folder as the installer) and keeps it updated (optionally at every sign-in). It uses the GitHub CLI, because Actions artifacts need a signed-in download even on public repos.
 
 ```powershell
 winget install --id GitHub.cli

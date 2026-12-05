@@ -214,6 +214,11 @@ public class FileLibraryTests
         Assert.Equal(Path.Combine(t.Root, "School", "Physics"), t.Library.Store.GetPath(sec.Id));
         Assert.True(File.Exists(Path.Combine(t.Root, "School", NotebookStore.FolderMetaFileName)));
         Assert.Contains("\"title\": \"Kinematics\"", File.ReadAllText(file));
+
+        var code = t.Library.Store.LoadPage(page.Id)!;
+        code.Blocks.Add(new Block { Type = BlockType.Code, Text = "print(1)", Language = "python" });
+        t.Library.Store.SavePage(code);
+        Assert.Equal("python", t.Library.Store.LoadPage(page.Id)!.Blocks[^1].Language);
         Assert.Equal(page.Id, t.Library.Store.FindByPath(file));
     }
 
