@@ -1,3 +1,5 @@
+using Quill.Core.Text;
+
 namespace Quill.Core.Model;
 
 /// <summary>Top level container, e.g. "School" or "Work".</summary>
@@ -54,6 +56,10 @@ public enum BlockType
     Divider = 9,
     /// <summary>A display equation. <see cref="Block.Text"/> holds the LaTeX source.</summary>
     Math = 10,
+    /// <summary>A large title line inside the page (the "Title" paragraph style).</summary>
+    Title = 11,
+    /// <summary>A muted line under a title (the "Subtitle" paragraph style).</summary>
+    Subtitle = 12,
     Ink = 20,
     Image = 21,
 }
@@ -76,6 +82,14 @@ public sealed class Block
     /// <summary>List indent level (0..6).</summary>
     public int Indent { get; set; }
 
+    /// <summary>Inline formatting runs over <see cref="Text"/> (bold, italic, colour, links...). Empty for plain text.</summary>
+    public List<TextSpan> Spans { get; set; } = new();
+
+    public TextAlign Align { get; set; }
+
+    /// <summary>Line spacing as a multiple of single spacing (1, 1.15, 1.5, 2).</summary>
+    public double LineSpacing { get; set; } = 1;
+
     // Ink / image blocks
     public double Height { get; set; } = 240;
     public List<Stroke> Strokes { get; set; } = new();
@@ -88,11 +102,15 @@ public sealed class Block
     public bool IsText => Type < BlockType.Ink && Type != BlockType.Divider;
     public bool IsList => Type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
 
+    /// <summary>Text blocks that take inline formatting (everything but code and LaTeX).</summary>
+    public bool IsRich => IsText && Type is not (BlockType.Code or BlockType.Math);
+
     public Block Clone(bool newId = true)
     {
         var b = (Block)MemberwiseClone();
         if (newId) b.Id = Notebook.NewId();
         b.Strokes = Strokes.Select(s => s.Clone()).ToList();
+        b.Spans = new List<TextSpan>(Spans);
         return b;
     }
 }

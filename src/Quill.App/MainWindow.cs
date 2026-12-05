@@ -76,6 +76,7 @@ public sealed class MainWindow : Window
         _editor = new PageEditor(new InkToolState(App.Library.Store));
         _editor.TitleChanged += p => { _tree.UpdateTitle(p.Id, p.Title); UpdateHomeLabel(); };
         _editor.Message += ShowMessage;
+        _editor.InsertImageRequested += () => _ = InsertImageAsync();
 
         _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
         _explorer.PageOpened += item => { OpenPage(item.Id); ShowView(View.Editor); };
