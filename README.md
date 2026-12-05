@@ -3,7 +3,7 @@
 A Windows notebook built for the pen. You type by default, and the moment the pen touches the page it writes ink.
 It sits somewhere between Apple Notes on the iPad, Google Docs and OneNote, with more structure than OneNote:
 
-**Notebooks → Sections → Pages → Blocks** (text, headings, lists, checklists, quotes, code, dividers, images and drawing areas).
+**Notebooks → Sections → Pages → Blocks** (text, headings, lists, checklists, quotes, code, LaTeX math, dividers, images and drawing areas).
 
 Built with WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D for ink rendering and SQLite for storage. Local only.
 
@@ -69,8 +69,19 @@ After that you never need to do anything:
 shapes (rectangle, ellipse, triangle, arrow) · lasso · black / blue / red + custom colour · move (pen scrolls) · paste · more.
 
 **Markdown shortcuts** at the start of a block: `# `, `## `, `### ` headings · `- ` bullets · `1. ` numbers · `[] ` checklist ·
-`> ` quote · ```` ``` ```` code · `---` divider. Tab / Shift+Tab indent list items. Ctrl+Enter ticks a checklist item.
+`> ` quote · ```` ``` ```` code · `---` divider · `$$` math. Tab / Shift+Tab indent list items. Ctrl+Enter ticks a checklist item.
 Ctrl+Alt+1/2/3/0 set heading 1/2/3/text.
+
+**Slash commands:** type `/` anywhere (start of a block or after a space) for a menu of headings, lists, checklist, quote,
+code, **math equation**, divider, drawing area, **date** (calendar picker), today / tomorrow / yesterday and the current time.
+Keep typing to filter (`/h2`, `/latex`, `/todo`), arrow keys and Enter to pick, Esc to dismiss.
+
+**Math:** a math block takes LaTeX (`\frac{a}{b}`, `\sqrt{x}`, `\int_0^1`, `\sum`, Greek letters, matrices…) and renders it
+as you type. Enter finishes the equation (Shift+Enter for a new line); click the equation to edit it again. Equations export
+to Markdown as `$$…$$` and to PDF as typeset images.
+
+**Zoom:** pinch, Ctrl+mouse wheel, or Ctrl + / Ctrl − zoom the page, text, ink and PDF pages alike (50%–400%). Ctrl+0 or the
+zoom badge in the corner resets to 100%.
 
 **Search** (top left) covers page titles, text, and handwriting (Quill recognises your ink in the background so you can search it).
 
@@ -78,6 +89,7 @@ Ctrl+Alt+1/2/3/0 set heading 1/2/3/text.
 
 - Export a page, section or whole notebook to **PDF** (vector text and ink) or **Markdown** (ink saved as SVG next to the `.md`).
 - Import **Markdown** files, or a **PDF** to annotate (each PDF page becomes a drawing area with the page behind your ink).
+  Before a PDF is imported you see every page as a thumbnail with a checkbox, so you can pick just the pages you need (or type ranges like `1-3, 7`).
 - **Backups:** daily zip snapshots to `Documents\Quill Backups` by default (keeps 14). Change the folder, frequency or count in
   *Backup settings*; pointing it at a OneDrive/Dropbox folder gives you an off-device copy. *Restore from backup* backs up your
   current notes first, so a restore can be undone.
