@@ -37,9 +37,22 @@ public sealed class InkToolState
 
     public InkTool Tool { get; private set; } = InkTool.Pen;
     public StrokeTool PenStyle { get; private set; } = StrokeTool.Pen;
-    public float PenWidth { get; private set; } = 2.5f;
+    /// <summary>Three editable size presets per tool; the active width is the selected preset.</summary>
+    public float[] PenSizes { get; } = (float[])DefaultPenSizes.Clone();
+    public float[] HighlighterSizes { get; } = (float[])DefaultHighlighterSizes.Clone();
+    public float[] EraserSizes { get; } = (float[])DefaultEraserSizes.Clone();
+    public int PenSizeIndex { get; private set; } = 1;
+    public int HighlighterSizeIndex { get; private set; } = 1;
+    public int EraserSizeIndex { get; private set; } = 1;
+    public float PenWidth => PenSizes[PenSizeIndex];
+    /// <summary>Eraser radius in page units.</summary>
+    public float EraserWidth => EraserSizes[EraserSizeIndex];
+
+    public static readonly float[] DefaultPenSizes = { 1.5f, 2.5f, 5f };
+    public static readonly float[] DefaultHighlighterSizes = { 8f, 14f, 24f };
+    public static readonly float[] DefaultEraserSizes = { 4f, 10f, 24f };
     public uint PenColor { get; private set; } = 0xFF000000;
-    public float HighlighterWidth { get; private set; } = 14f;
+    public float HighlighterWidth => HighlighterSizes[HighlighterSizeIndex];
     public uint HighlighterColor { get; private set; } = 0xFFFFE600;
     public ShapeKind Shape { get; private set; } = ShapeKind.Rectangle;
     public LassoMode LassoMode { get; private set; } = LassoMode.Freeform;
@@ -115,8 +128,13 @@ public sealed class InkToolState
     public void SwapEraser() => SetTool(Tool == InkTool.Eraser ? PreviousTool : InkTool.Eraser);
 
     public void SetPenStyle(StrokeTool style) { PenStyle = style; SetTool(InkTool.Pen); }
-    public void SetPenWidth(float w) { PenWidth = w; Save(); }
-    public void SetHighlighterWidth(float w) { HighlighterWidth = w; Save(); }
+    public void SelectPenSize(int i) { PenSizeIndex = Math.Clamp(i, 0, 2); Save(); }
+    public void SelectHighlighterSize(int i) { HighlighterSizeIndex = Math.Clamp(i, 0, 2); Save(); }
+    public void SelectEraserSize(int i) { EraserSizeIndex = Math.Clamp(i, 0, 2); Save(); }
+    /// <summary>Changes the selected preset's size.</summary>
+    public void SetPenWidth(float w) { PenSizes[PenSizeIndex] = w; Save(); }
+    public void SetHighlighterWidth(float w) { HighlighterSizes[HighlighterSizeIndex] = w; Save(); }
+    public void SetEraserWidth(float w) { EraserSizes[EraserSizeIndex] = w; Save(); }
     public void SetShape(ShapeKind s) { Shape = s; SetTool(InkTool.Shape); }
     public void SetLassoMode(LassoMode m) { LassoMode = m; SetTool(InkTool.Lasso); }
     public void SetWriteOverText(bool v) { WriteOverText = v; Save(); }
@@ -161,9 +179,16 @@ public sealed class InkToolState
         string? Get(string k) => _store.GetSetting("ink." + k);
         if (Enum.TryParse<InkTool>(Get("tool"), out var t)) Tool = t;
         if (Enum.TryParse<StrokeTool>(Get("penStyle"), out var ps)) PenStyle = ps;
-        if (float.TryParse(Get("penWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var pw)) PenWidth = pw;
+        LoadSizes(Get("penSizes"), PenSizes);
+        LoadSizes(Get("hlSizes"), HighlighterSizes);
+        LoadSizes(Get("eraserSizes"), EraserSizes);
+        if (int.TryParse(Get("penSize"), out var psi)) PenSizeIndex = Math.Clamp(psi, 0, 2);
+        if (int.TryParse(Get("hlSize"), out var hsi)) HighlighterSizeIndex = Math.Clamp(hsi, 0, 2);
+        if (int.TryParse(Get("eraserSize"), out var esi)) EraserSizeIndex = Math.Clamp(esi, 0, 2);
+        // Older versions stored one free width: keep it as the middle preset.
+        if (Get("penSizes") is null && float.TryParse(Get("penWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var pw)) PenSizes[1] = pw;
+        if (Get("hlSizes") is null && float.TryParse(Get("hlWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var hw)) HighlighterSizes[1] = hw;
         if (uint.TryParse(Get("penColor"), out var pc)) PenColor = pc;
-        if (float.TryParse(Get("hlWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var hw)) HighlighterWidth = hw;
         if (uint.TryParse(Get("hlColor"), out var hc)) HighlighterColor = hc;
         if (Enum.TryParse<ShapeKind>(Get("shape"), out var sh)) Shape = sh;
         if (Enum.TryParse<LassoMode>(Get("lassoMode"), out var lm)) LassoMode = lm;
@@ -191,6 +216,16 @@ public sealed class InkToolState
         ToolbarAutoCollapse = Get("toolbarAutoCollapse") == "1";
     }
 
+    private static void LoadSizes(string? value, float[] into)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        var parts = value.Split(',');
+        for (int i = 0; i < into.Length && i < parts.Length; i++)
+            if (float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var w) && w > 0) into[i] = w;
+    }
+
+    private static string JoinSizes(float[] sizes) => string.Join(",", sizes.Select(w => w.ToString(CultureInfo.InvariantCulture)));
+
     private static void LoadPresets(string? value, uint[] into)
     {
         if (string.IsNullOrEmpty(value)) return;
@@ -211,9 +246,13 @@ public sealed class InkToolState
         }
         Set("tool", Tool.ToString());
         Set("penStyle", PenStyle.ToString());
-        Set("penWidth", PenWidth.ToString(CultureInfo.InvariantCulture));
+        Set("penSizes", JoinSizes(PenSizes));
+        Set("hlSizes", JoinSizes(HighlighterSizes));
+        Set("eraserSizes", JoinSizes(EraserSizes));
+        Set("penSize", PenSizeIndex.ToString(CultureInfo.InvariantCulture));
+        Set("hlSize", HighlighterSizeIndex.ToString(CultureInfo.InvariantCulture));
+        Set("eraserSize", EraserSizeIndex.ToString(CultureInfo.InvariantCulture));
         Set("penColor", PenColor.ToString(CultureInfo.InvariantCulture));
-        Set("hlWidth", HighlighterWidth.ToString(CultureInfo.InvariantCulture));
         Set("hlColor", HighlighterColor.ToString(CultureInfo.InvariantCulture));
         Set("shape", Shape.ToString());
         Set("lassoMode", LassoMode.ToString());

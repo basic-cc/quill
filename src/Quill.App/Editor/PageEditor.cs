@@ -40,7 +40,10 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextBox _title;
     private readonly TextBlock _dateLine;
     private readonly Border _bottomSpacer;
-    private readonly CanvasControl _overlay;
+    private readonly CanvasVirtualControl _overlay;
+    /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
+    private const double OverlayBleed = 160;
+    private double _wheelTarget = double.NaN;
     private readonly Grid _inputLayer;
     private readonly InkToolbar _toolbar;
     private readonly ContentControl _focusSink = new()
@@ -184,8 +187,7 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         _scroll.ViewChanged += (_, e) =>
         {
-            _overlay?.Invalidate();
-            if (!e.IsIntermediate) OnZoomSettled();
+            if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; }
         };
         viewport.Children.Add(_scroll);
 
@@ -194,9 +196,18 @@ public sealed class PageEditor : Grid, IBlockHost
         _scroll.AddHandler(PointerEnteredEvent, new PointerEventHandler(OnPagePointer), true);
         _scroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPagePointerPressed), true);
 
-        _overlay = new CanvasControl { IsHitTestVisible = false };
-        _overlay.Draw += OnOverlayDraw;
-        viewport.Children.Add(_overlay);
+        // The overlay (ink on top of text, live strokes, selection frames) lives inside the scrolled content, so it
+        // moves with the page on the compositor. Redrawing a fixed viewport-sized canvas on every scroll event
+        // always ran a frame behind and made the ink jitter.
+        _overlay = new CanvasVirtualControl
+        {
+            IsHitTestVisible = false,
+            Margin = new Thickness(-OverlayBleed, 0, -OverlayBleed, 0),
+        };
+        _overlay.RegionsInvalidated += OnOverlayRegions;
+        Canvas.SetZIndex(_overlay, 10);
+        _column.Children.Add(_overlay);
+        SetRowSpan(_overlay, 4);
 
         _inputLayer = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false };
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
@@ -221,7 +232,17 @@ public sealed class PageEditor : Grid, IBlockHost
                 e.Handled = true;
                 return;
             }
-            _scroll.ChangeView(null, _scroll.VerticalOffset - delta, null, true);
+            // Scroll smoothly like the ScrollViewer itself would; successive notches add to the running target.
+            var props = e.GetCurrentPoint(_inputLayer).Properties;
+            var from = double.IsNaN(_wheelTarget) ? _scroll.VerticalOffset : _wheelTarget;
+            if (props.IsHorizontalMouseWheel)
+                _scroll.ChangeView(_scroll.HorizontalOffset + delta, null, null, false);
+            else
+            {
+                _wheelTarget = Math.Clamp(from - delta, 0, _scroll.ScrollableHeight);
+                _scroll.ChangeView(null, _wheelTarget, null, false);
+            }
+            e.Handled = true;
         };
         viewport.Children.Add(_inputLayer);
 
@@ -337,6 +358,12 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         var z = _scroll.ZoomFactor;
         var viewport = new Rect(0, 0, _scroll.ActualWidth, _scroll.ActualHeight);
+        try
+        {
+            var overlayScale = Math.Clamp(z, 1f, 4f);
+            if (Math.Abs(_overlay.DpiScale - overlayScale) > 0.01f) _overlay.DpiScale = overlayScale;
+        }
+        catch (Exception ex) { App.Log("Overlay DpiScale failed: " + ex.Message); }
         foreach (var v in _views.OfType<InkBlockView>())
         {
             var scale = 1f;
@@ -1540,7 +1567,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void EraseAt(StrokePoint p)
     {
-        const float radius = 7;
+        var radius = Tools.EraserWidth;
         foreach (var (owner, view, ox, oy) in InkOwners())
         {
             for (int i = owner.Count - 1; i >= 0; i--)
@@ -1936,15 +1963,24 @@ public sealed class PageEditor : Grid, IBlockHost
 
     // =====================================================================================  overlay drawing
 
-    private void OnOverlayDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    private void OnOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
+    {
+        foreach (var region in args.InvalidatedRegions)
+        {
+            using var ds = sender.CreateDrawingSession(region);
+            ds.Clear(Microsoft.UI.Colors.Transparent);
+            DrawOverlay(ds);
+        }
+    }
+
+    private void DrawOverlay(Microsoft.Graphics.Canvas.CanvasDrawingSession ds)
     {
         if (_page is null) return;
-        var ds = args.DrawingSession;
         Point o;
         try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
         catch { return; }
-        // Column coordinates -> overlay: scale by the zoom, then move to where the column is on screen.
-        ds.Transform = Matrix3x2.CreateScale(_scroll.ZoomFactor) * Matrix3x2.CreateTranslation((float)o.X, (float)o.Y);
+        // Column coordinates -> overlay coordinates (both are inside the zoomed content, so no zoom factor here).
+        ds.Transform = Matrix3x2.CreateTranslation((float)o.X, (float)o.Y);
         var offset = Vector2.Zero;
 
         foreach (var s in _page.Annotations)
