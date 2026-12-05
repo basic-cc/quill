@@ -132,6 +132,8 @@ public sealed class PageEditor : Grid, IBlockHost
         // (which lives inside the viewport, even when docked to the top).
         _formatBar = new FormatBar(this);
         Children.Add(_formatBar);
+        // The formatting bar hides while the pen is in use; typing brings it back.
+        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => _formatBar.SetHiddenForPen(false)), true);
 
         _title = new TextBox
         {
@@ -686,6 +688,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _focused = view;
         if (_selection.Count > 0) ClearSelection();
         if (view is not TextBlockView) _formatBar.Update(null);
+        else _formatBar.SetHiddenForPen(false);
     }
 
     /// <summary>The text block the formatting bar acts on (the last one that had the caret).</summary>
@@ -792,6 +795,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!view.Block.IsList) view.Block.Indent = 0;
         Renumber();
         MarkDirty();
+        FormatChanged(view); // the formatting bar shows the new style and its font size
     }
 
     public void ApplySlashCommand(TextBlockView view, Quill.Core.Commands.SlashCommand command)
@@ -979,9 +983,15 @@ public sealed class PageEditor : Grid, IBlockHost
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen)
         {
             SetInputLayer(true);
+            _formatBar.SetHiddenForPen(true);
             if (_gesture == Gesture.None) TrackBarrel(e);
         }
-        else if (_gesture == Gesture.None) SetInputLayer(false);
+        else if (_gesture == Gesture.None)
+        {
+            SetInputLayer(false);
+            // A mouse back on the page means the pen is put away (unless the mouse draws too).
+            if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !Tools.DrawWithMouseAndTouch) _formatBar.SetHiddenForPen(false);
+        }
     }
 
     private void OnPagePointerPressed(object sender, PointerRoutedEventArgs e)
@@ -991,10 +1001,12 @@ public sealed class PageEditor : Grid, IBlockHost
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen || Tools.DrawWithMouseAndTouch)
         {
             SetInputLayer(true);
+            _formatBar.SetHiddenForPen(true);
             BeginInput(e);
         }
         else
         {
+            _formatBar.SetHiddenForPen(false);
             TryTouchSelect(e);
         }
     }

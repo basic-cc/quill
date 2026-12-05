@@ -257,6 +257,11 @@ public sealed class TextBlockView : Grid, IBlockView
     {
         var key = (Block.Type, ActualTheme);
         if (_formatKey == key) return;
+        // Picking another paragraph style (Normal text, Title, Heading...) sets the text to that style's size,
+        // as in Google Docs: sizes picked by hand don't carry over into the new style.
+        var styleChanged = _formatKey is { } previous && previous.Type != Block.Type;
+        if (styleChanged && Block.Spans.Any(s => s.Style.Size is not null))
+            Block.Spans = RichText.Normalize(Block.Spans.Select(s => s with { Style = s.Style with { Size = null } }), Block.Text.Length);
         _formatKey = key;
         var wasUpdating = _updating;
         _updating = true;
@@ -291,6 +296,9 @@ public sealed class TextBlockView : Grid, IBlockView
                 }
             }
             ApplyParagraphFormat();
+
+            // With the caret in the block, what you type next (and the size box) follows the new style too.
+            if (styleChanged && Doc.Selection.Length == 0) Doc.Selection.CharacterFormat.Size = (float)size;
         }
         catch (Exception ex) { App.Log("Applying text formatting failed: " + ex); }
         finally { _updating = wasUpdating; }
