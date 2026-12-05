@@ -33,6 +33,7 @@ public static class IconPaths
     public const string Pipette = "M 12 9 l -8.414 8.414 A 2 2 0 0 0 3 18.828 v 1.344 a 2 2 0 0 1 -0.586 1.414 A 2 2 0 0 1 3.828 21 h 1.344 a 2 2 0 0 0 1.414 -0.586 L 15 12 M 18 9 l 0.4 0.4 a 1 1 0 1 1 -3 3 l -3.8 -3.8 a 1 1 0 1 1 3 -3 l 0.4 0.4 l 3.4 -3.4 a 1 1 0 1 1 3 3 z M 2 22 l 0.414 -0.414";
     public const string Copy = "M 10 8 H 20 A 2.0 2.0 0 0 1 22 10 V 20 A 2.0 2.0 0 0 1 20 22 H 10 A 2.0 2.0 0 0 1 8 20 V 10 A 2.0 2.0 0 0 1 10 8 Z M 4 16 c -1.1 0 -2 -0.9 -2 -2 V 4 c 0 -1.1 0.9 -2 2 -2 h 10 c 1.1 0 2 0.9 2 2";
     public const string Scissors = "M 3 6 A 3 3 0 1 0 9 6 A 3 3 0 1 0 3 6 Z M 8.12 8.12 L 12 12 M 20 4 L 8.12 15.88 M 3 18 A 3 3 0 1 0 9 18 A 3 3 0 1 0 3 18 Z M 14.8 14.8 L 20 20";
+    public const string WriteOverText = "M 13 21 h 8 M 21.174 6.812 a 1 1 0 0 0 -3.986 -3.987 L 3.842 16.174 a 2 2 0 0 0 -0.5 0.83 l -1.321 4.352 a 0.5 0.5 0 0 0 0.623 0.622 l 4.353 -1.32 a 2 2 0 0 0 0.83 -0.497 z";
     public const string Type = "M 12 4 v 16 M 4 7 V 5 a 1 1 0 0 1 1 -1 h 14 a 1 1 0 0 1 1 1 v 2 M 9 20 h 6";
     public const string Scaling = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 14 15 H 9 v -5 M 16 3 h 5 v 5 M 21 3 L 9 15";
     public const string ChevronUp = "M 18 15 l -6 -6 l -6 6";

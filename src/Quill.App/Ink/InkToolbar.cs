@@ -33,6 +33,9 @@ public sealed class InkToolbar : UserControl
     private Button? _undoButton, _redoButton;
     private Icon? _previewIcon;
     private Border? _previewColor;
+    private Button? _modeButton;
+    private Border? _modePill;
+    private Icon? _modeIcon;
     private bool _collapsed;
     private bool _built;
     private ToolbarDock _builtDock;
@@ -99,6 +102,7 @@ public sealed class InkToolbar : UserControl
         _undoButton = _redoButton = null;
         _previewIcon = null;
         _previewColor = null;
+        _modeButton = null; _modePill = null; _modeIcon = null;
         var horizontal = IsHorizontal;
         var orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
         var row = new StackPanel { Orientation = orientation, Spacing = 2 };
@@ -129,6 +133,7 @@ public sealed class InkToolbar : UserControl
             row.Children.Add(_colors);
             row.Children.Add(Separator(horizontal));
 
+            row.Children.Add(ModeButton());
             row.Children.Add(PlainButton(IconPaths.More, "More", null, _moreMenu));
         }
 
@@ -201,6 +206,16 @@ public sealed class InkToolbar : UserControl
                 hl.ColorBar.Background = Swatch(_state.HighlighterColor);
             if (_tools.TryGetValue(InkTool.Shape, out var shape)) shape.Icon.SetData(ShapeIcon(_state.Shape));
             if (_tools.TryGetValue(InkTool.Lasso, out var lasso)) lasso.Icon.SetData(LassoIcon(_state.LassoMode));
+            if (_modeButton is not null && _modePill is not null && _modeIcon is not null)
+            {
+                var over = _state.WriteOverText;
+                _modePill.Opacity = over ? 1 : 0;
+                _modeIcon.SetData(over ? IconPaths.WriteOverText : IconPaths.DrawingArea);
+                _modeIcon.Tint = over ? accent : null;
+                ToolTipService.SetToolTip(_modeButton, over
+                    ? "Writing on top of text (tap to write only in drawing areas)"
+                    : "Writing only in drawing areas (tap to write on top of text)");
+            }
             if (_undoButton is not null) _undoButton.IsEnabled = _undo.CanUndo;
             if (_redoButton is not null) _redoButton.IsEnabled = _undo.CanRedo;
             if (_previewIcon is not null)
@@ -627,6 +642,27 @@ public sealed class InkToolbar : UserControl
         };
         _tools[tool] = new ToolItem(b, pill, ic, bar);
         return b;
+    }
+
+    /// <summary>Switches between writing only in drawing areas and writing anywhere on top of the text.</summary>
+    private Button ModeButton()
+    {
+        _modePill = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = Res("SubtleFillColorSecondaryBrush"),
+            Opacity = 0,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
+        };
+        _modeIcon = new Icon(IconPaths.DrawingArea, 20);
+        _modeButton = new Button
+        {
+            Content = new Grid { Width = 40, Height = 40, Children = { _modePill, _modeIcon } },
+            Width = 40, Height = 40, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
+        };
+        _modeButton.Click += (_, _) => _state.SetWriteOverText(!_state.WriteOverText);
+        return _modeButton;
     }
 
     private static Button PlainButton(string icon, string tip, RoutedEventHandler? click, FlyoutBase? flyout = null)
