@@ -109,8 +109,8 @@ public static class InkRenderer
         var fill = DarkMode ? Color.FromArgb(255, 40, 40, 40) : Color.FromArgb(255, 255, 255, 255);
         foreach (var (hx, hy) in handles)
         {
-            ds.FillCircle(hx + offset.X, hy + offset.Y, 5.5f, fill);
-            ds.DrawCircle(hx + offset.X, hy + offset.Y, 5.5f, accent, 1.6f);
+            ds.FillCircle(hx + offset.X, hy + offset.Y, 7f, fill);
+            ds.DrawCircle(hx + offset.X, hy + offset.Y, 7f, accent, 1.8f);
         }
     }
 

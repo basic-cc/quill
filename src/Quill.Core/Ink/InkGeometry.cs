@@ -142,6 +142,9 @@ public static class InkGeometry
         return any ? Math.Max(minimum, MaxY(strokes) + margin) : minimum;
     }
 
+    /// <summary>Freehand writing (pressure strokes), as opposed to shapes, straight lines and highlights.</summary>
+    public static bool IsHandwriting(Stroke s) => !s.Uniform && s.Tool != StrokeTool.Highlighter;
+
     /// <summary>Builds the point list for a shape dragged from (x1,y1) to (x2,y2).</summary>
     public static List<StrokePoint> Shape(ShapeKind kind, float x1, float y1, float x2, float y2)
     {

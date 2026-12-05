@@ -33,6 +33,9 @@ public static class IconPaths
     public const string Pipette = "M 12 9 l -8.414 8.414 A 2 2 0 0 0 3 18.828 v 1.344 a 2 2 0 0 1 -0.586 1.414 A 2 2 0 0 1 3.828 21 h 1.344 a 2 2 0 0 0 1.414 -0.586 L 15 12 M 18 9 l 0.4 0.4 a 1 1 0 1 1 -3 3 l -3.8 -3.8 a 1 1 0 1 1 3 -3 l 0.4 0.4 l 3.4 -3.4 a 1 1 0 1 1 3 3 z M 2 22 l 0.414 -0.414";
     public const string Copy = "M 10 8 H 20 A 2.0 2.0 0 0 1 22 10 V 20 A 2.0 2.0 0 0 1 20 22 H 10 A 2.0 2.0 0 0 1 8 20 V 10 A 2.0 2.0 0 0 1 10 8 Z M 4 16 c -1.1 0 -2 -0.9 -2 -2 V 4 c 0 -1.1 0.9 -2 2 -2 h 10 c 1.1 0 2 0.9 2 2";
     public const string Scissors = "M 3 6 A 3 3 0 1 0 9 6 A 3 3 0 1 0 3 6 Z M 8.12 8.12 L 12 12 M 20 4 L 8.12 15.88 M 3 18 A 3 3 0 1 0 9 18 A 3 3 0 1 0 3 18 Z M 14.8 14.8 L 20 20";
+    public const string WriteOverText = "M 12.83 2.18 a 2 2 0 0 0 -1.66 0 L 2.6 6.08 a 1 1 0 0 0 0 1.83 l 8.58 3.91 a 2 2 0 0 0 1.66 0 l 8.58 -3.9 a 1 1 0 0 0 0 -1.83 z M 2 12 a 1 1 0 0 0 0.58 0.91 l 8.6 3.91 a 2 2 0 0 0 1.65 0 l 8.58 -3.9 A 1 1 0 0 0 22 12 M 2 17 a 1 1 0 0 0 0.58 0.91 l 8.6 3.91 a 2 2 0 0 0 1.65 0 l 8.58 -3.9 A 1 1 0 0 0 22 17";
+    public const string Pencil = "M 21.174 6.812 a 1 1 0 0 0 -3.986 -3.987 L 3.842 16.174 a 2 2 0 0 0 -0.5 0.83 l -1.321 4.352 a 0.5 0.5 0 0 0 0.623 0.622 l 4.353 -1.32 a 2 2 0 0 0 0.83 -0.497 z M 15 5 l 4 4";
+    public const string Fountain = "M 15.707 21.293 a 1 1 0 0 1 -1.414 0 l -1.586 -1.586 a 1 1 0 0 1 0 -1.414 l 5.586 -5.586 a 1 1 0 0 1 1.414 0 l 1.586 1.586 a 1 1 0 0 1 0 1.414 z M 18 13 l -1.375 -6.874 a 1 1 0 0 0 -0.746 -0.776 L 3.235 2.028 a 1 1 0 0 0 -1.207 1.207 L 5.35 15.879 a 1 1 0 0 0 0.776 0.746 L 13 18 M 2.3 2.3 l 7.286 7.286 M 9 11 a 2 2 0 1 0 4 0 a 2 2 0 1 0 -4 0";
     public const string Type = "M 12 4 v 16 M 4 7 V 5 a 1 1 0 0 1 1 -1 h 14 a 1 1 0 0 1 1 1 v 2 M 9 20 h 6";
     public const string Scaling = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 14 15 H 9 v -5 M 16 3 h 5 v 5 M 21 3 L 9 15";
     public const string ChevronUp = "M 18 15 l -6 -6 l -6 6";
@@ -40,6 +43,8 @@ public static class IconPaths
     public const string Close = "M 18 6 L 6 18 M 6 6 l 12 12";
     public const string ImageDown = "M 10.3 21 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 14 a 2 2 0 0 1 2 2 v 10 l -3.1 -3.1 a 2 2 0 0 0 -2.814 0.014 L 6 21 M 14 19 l 3 3 v -5.5 M 17 22 l 3 -3 M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z";
     public const string ArrowUpToLine = "M 5 3 h 14 M 18 13 l -6 -6 l -6 6 M 12 7 v 14";
+    public const string Image = "M 5 3 H 19 A 2.0 2.0 0 0 1 21 5 V 19 A 2.0 2.0 0 0 1 19 21 H 5 A 2.0 2.0 0 0 1 3 19 V 5 A 2.0 2.0 0 0 1 5 3 Z M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z M 21 15 l -3.086 -3.086 a 2 2 0 0 0 -2.828 0 L 6 21";
+    public const string SquareMousePointer = "M 12.034 12.681 a 0.498 0.498 0 0 1 0.647 -0.647 l 9 3.5 a 0.5 0.5 0 0 1 -0.033 0.943 l -3.444 1.068 a 1 1 0 0 0 -0.66 0.66 l -1.067 3.443 a 0.5 0.5 0 0 1 -0.943 0.033 z M 21 11 V 5 a 2 2 0 0 0 -2 -2 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 6";
 
     // Formatting bar (lucide-static 1.88.0).
     public const string Bold = "M 6 12 h 9 a 4 4 0 0 1 0 8 H 7 a 1 1 0 0 1 -1 -1 V 5 a 1 1 0 0 1 1 -1 h 7 a 4 4 0 0 1 0 8";

@@ -76,7 +76,6 @@ public sealed class MainWindow : Window
         _editor = new PageEditor(new InkToolState(App.Library.Store));
         _editor.TitleChanged += p => { _tree.UpdateTitle(p.Id, p.Title); UpdateHomeLabel(); };
         _editor.Message += ShowMessage;
-        _editor.InsertImageRequested += () => _ = InsertImageAsync();
 
         _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
         _explorer.PageOpened += item => { OpenPage(item.Id); ShowView(View.Editor); };
@@ -365,8 +364,6 @@ public sealed class MainWindow : Window
                 new[] { "Always stay open", "Shrink to the current tool while writing" },
                 () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
                 i => _editor.Tools.SetToolbarAutoCollapse(i == 1), "\uE70F"),
-            SettingsView.Toggle("Pen scroll strip", "A slim grey strip on the right of the page where the pen scrolls instead of writing.",
-                () => _editor.Tools.ScrollStrip, v => _editor.Tools.SetScrollStrip(v), "\uE8CB"),
             SettingsView.Choice("Trim margin", "Space kept below the last stroke when you tap Trim at the bottom of a drawing area.",
                 new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
                 () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
@@ -900,7 +897,6 @@ public sealed class MainWindow : Window
         var menu = new MenuFlyout();
         AddItem(menu, "Import Markdown…", "", async () => await ImportMarkdownAsync());
         AddItem(menu, "Import PDF to annotate…", "", async () => await ImportPdfAsync());
-        AddItem(menu, "Insert image on this page…", "", async () => await InsertImageAsync());
         menu.Items.Add(new MenuFlyoutSeparator());
         AddItem(menu, "Export this page as PDF…", "", async () => { if (_editor.Page is { } p) await ExportPdfAsync(new NavItem(NavKind.Page, p.Id, p.DisplayTitle)); });
         AddItem(menu, "Export this page as Markdown…", "", async () => { if (_editor.Page is { } p) await ExportMarkdownAsync(new NavItem(NavKind.Page, p.Id, p.DisplayTitle)); });
@@ -955,14 +951,6 @@ public sealed class MainWindow : Window
         {
             ShowMessage("Couldn't import that PDF: " + ex.Message, InfoBarSeverity.Error);
         }
-    }
-
-    private async Task InsertImageAsync()
-    {
-        if (_editor.Page is null) return;
-        var files = await _dialogs.PickOpenFilesAsync(false, ".png", ".jpg", ".jpeg", ".gif", ".bmp");
-        if (files.Count == 0) return;
-        await _editor.InsertImageFileAsync(files[0]);
     }
 
     private async Task ExportPdfAsync(NavItem item)
