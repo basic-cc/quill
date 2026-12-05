@@ -981,21 +981,36 @@ public sealed class MainWindow : Window
         }
     }
 
+    private const string MdSingleFileSetting = "export.markdown.singleFile";
+    private const string MdZipSetting = "export.markdown.zip";
+
     private async Task ExportMarkdownAsync(NavItem item)
     {
         _editor.Save();
+        var store = App.Library.Store;
+        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1");
+        if (choice is not { } opts) return;
+        store.SetSetting(MdSingleFileSetting, opts.SingleFile ? "1" : "0");
+        store.SetSetting(MdZipSetting, opts.Zip ? "1" : "0");
+
         var folder = await _dialogs.PickFolderAsync();
         if (folder is null) return;
         try
         {
-            var store = App.Library.Store;
-            var exporter = new MarkdownExporter(App.Library);
-            var result = await Task.Run(() => item.Kind switch
+            var exporter = new MarkdownExporter(App.Library, new MarkdownExportOptions
             {
-                NavKind.Notebook => exporter.ExportNotebook(store.GetNotebook(item.Id)!, folder),
-                NavKind.Section => exporter.ExportSection(store.GetSection(item.Id)!, folder),
-                _ => exporter.ExportPage(store.LoadPage(item.Id)!, folder),
+                Images = opts.SingleFile ? MarkdownImageMode.Embedded : MarkdownImageMode.Folder,
+                RenderInkPng = InkImage.RenderPngForExport,
             });
+            string Export(string dir) => item.Kind switch
+            {
+                NavKind.Notebook => exporter.ExportNotebook(store.GetNotebook(item.Id)!, dir),
+                NavKind.Section => exporter.ExportSection(store.GetSection(item.Id)!, dir),
+                _ => exporter.ExportPage(store.LoadPage(item.Id)!, dir),
+            };
+            var result = await Task.Run(() => opts.Zip && !opts.SingleFile
+                ? MarkdownExporter.ExportZip(folder, item.DisplayTitle, dir => Export(dir))
+                : Export(folder));
             ShowMessage($"Exported to {result}.");
         }
         catch (Exception ex)
@@ -1003,6 +1018,39 @@ public sealed class MainWindow : Window
             App.Log("Markdown export failed: " + ex);
             ShowMessage("Markdown export failed: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>Asks how drawings and pictures should travel with the Markdown. Null if cancelled.</summary>
+    private async Task<(bool SingleFile, bool Zip)?> AskMarkdownOptionsAsync(bool singleFile, bool zip)
+    {
+        static TextBlock Note(string text) => new()
+        {
+            Text = text, TextWrapping = TextWrapping.Wrap, Opacity = 0.7, FontSize = 12, Margin = new Thickness(28, -4, 0, 4),
+        };
+
+        var zipBox = new CheckBox { Content = "Save as a .zip", IsChecked = zip && !singleFile, IsEnabled = !singleFile };
+        var singleBox = new CheckBox { Content = "Single file: embed drawings inside the .md", IsChecked = singleFile };
+        singleBox.Checked += (_, _) => { zipBox.IsChecked = false; zipBox.IsEnabled = false; };
+        singleBox.Unchecked += (_, _) => zipBox.IsEnabled = true;
+
+        var panel = new StackPanel { Spacing = 6, MaxWidth = 440 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Drawings are saved as PNG pictures in an images folder next to each .md file, so they show up in any Markdown app. Keep the folder with the file when you move it.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+        });
+        panel.Children.Add(zipBox);
+        panel.Children.Add(Note("Packs the .md files and their images folders into one .zip that's easy to send or upload."));
+        panel.Children.Add(singleBox);
+        panel.Children.Add(Note("No images folder to keep track of. GitHub and some other sites block embedded pictures, and the file gets larger."));
+
+        var dlg = new ContentDialog
+        {
+            Title = "Export as Markdown", Content = panel, PrimaryButtonText = "Export", CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await _dialogs.ShowAsync(dlg) != ContentDialogResult.Primary) return null;
+        return (singleBox.IsChecked == true, zipBox.IsChecked == true);
     }
 
     // =====================================================================================  backups

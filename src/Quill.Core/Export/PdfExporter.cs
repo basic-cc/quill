@@ -82,6 +82,8 @@ public sealed class PdfExporter
         private static readonly XFont Small = new(QuillFontResolver.Sans, 8.5);
         private static readonly XFont Mono = new(QuillFontResolver.Mono, 9.5);
         private static readonly XFont Italic = new(QuillFontResolver.Sans, 11, XFontStyleEx.Italic);
+        private static readonly XFont TitleBlock = new(QuillFontResolver.Sans, 22);
+        private static readonly XFont Subtitle = new(QuillFontResolver.Sans, 13.5);
 
         public Writer(PdfDocument doc, Library library)
         {
@@ -134,6 +136,8 @@ public sealed class PdfExporter
             var indent = Math.Clamp(b.Indent, 0, 6) * 18.0;
             switch (b.Type)
             {
+                case BlockType.Title: _y += 8; WriteWrapped(b.Text, TitleBlock, XBrushes.Black, Margin, ContentW, 1.2); _y += 4; break;
+                case BlockType.Subtitle: WriteWrapped(b.Text, Subtitle, XBrushes.DimGray, Margin, ContentW, 1.3); _y += 4; break;
                 case BlockType.Heading1: _y += 8; WriteWrapped(b.Text, H1, XBrushes.Black, Margin, ContentW, 1.25); _y += 4; break;
                 case BlockType.Heading2: _y += 6; WriteWrapped(b.Text, H2, XBrushes.Black, Margin, ContentW, 1.25); _y += 3; break;
                 case BlockType.Heading3: _y += 4; WriteWrapped(b.Text, H3, XBrushes.Black, Margin, ContentW, 1.25); _y += 2; break;

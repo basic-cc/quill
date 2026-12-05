@@ -7,9 +7,12 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Quill.Core.Commands;
 using Quill.Core.Equations;
 using Quill.Core.Model;
+using Quill.Core.Text;
+using Windows.Foundation;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI.Core;
+using TextSpan = Quill.Core.Text.TextSpan;
 
 namespace Quill.App.Editor;
 
@@ -23,7 +26,8 @@ public interface IBlockView
 public interface IBlockHost
 {
     void BlockChanged(Block block);
-    void SplitBlock(TextBlockView view, string before, string after);
+    /// <summary>Splits the block at the caret: text before <paramref name="caret"/> stays, text after <paramref name="selectionEnd"/> moves to a new block.</summary>
+    void SplitBlock(TextBlockView view, int caret, int selectionEnd);
     void MergeWithPrevious(TextBlockView view);
     void FocusNeighbour(IBlockView view, int direction, bool caretAtEnd);
     void ChangeType(TextBlockView view, BlockType type);
@@ -35,23 +39,43 @@ public interface IBlockHost
     void ApplySlashCommand(TextBlockView view, SlashCommand command);
     /// <summary>Moves the caret to the start of the next text block, adding a paragraph if there isn't one.</summary>
     void LeaveBlock(TextBlockView view);
+    /// <summary>The selection or the formatting under the caret changed (the formatting bar shows it).</summary>
+    void FormatChanged(TextBlockView view);
+    /// <summary>Ctrl+K: open the link editor for the selection.</summary>
+    void EditLinkRequested(TextBlockView view);
 }
 
+/// <summary>What the formatting bar shows for the focused text block.</summary>
+public sealed record FormatState(
+    BlockType Type, bool Rich, bool Bold, bool Italic, bool Underline, double? Size,
+    string? Link, TextAlign Align, double LineSpacing, bool HasSelection);
+
 /// <summary>
-/// A paragraph, heading, list item, checklist item, quote, code or math block. Typing Markdown at the start of a
-/// block changes its type ("# ", "- ", "1. ", "[] ", "> ", "```", "---", "$$"), and typing "/" opens the command menu.
+/// A paragraph, title, heading, list item, checklist item, quote, code or math block. Typing Markdown at the start
+/// of a block changes its type ("# ", "- ", "1. ", "[] ", "> ", "```", "---", "$$"), and typing "/" opens the
+/// command menu. Text is edited in a RichEditBox so words can be bold, italic, underlined, coloured, highlighted,
+/// resized or linked; the formatting is read back into <see cref="Block.Spans"/> after every edit.
 /// Math blocks hold LaTeX: while editing you see the source with a live preview underneath; otherwise just the
 /// rendered equation (tap it to edit).
 /// </summary>
 public sealed class TextBlockView : Grid, IBlockView
 {
+    private const int BoldWeight = 700;
+    private static readonly FontFamily TextFont = new("Segoe UI Variable Text, Segoe UI");
+    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas");
+
     private readonly IBlockHost _host;
-    private readonly TextBox _box;
+    private readonly RichEditBox _box;
     private readonly ContentPresenter _gutter = new() { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly Border _quoteBar;
     private readonly Button _handle;
     private readonly StackPanel _content;
     private bool _updating;
+
+    // Rich text state
+    private string _lastText = "";
+    private List<TextSpan> _links = new();
+    private (BlockType Type, ElementTheme Theme)? _formatKey;
 
     // "/" menu
     private SlashMenu? _slash;
@@ -61,18 +85,21 @@ public sealed class TextBlockView : Grid, IBlockView
     // Math preview
     private Border? _mathPanel;
     private Image? _mathImage;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _mathTimer;
+    private DispatcherQueueTimer? _mathTimer;
     private string? _renderedLatex;
     private ElementTheme _renderedTheme;
 
     public Block Block { get; }
     public FrameworkElement Element => this;
-    public TextBox TextBox => _box;
+    public RichEditBox Editor => _box;
+    private RichEditTextDocument Doc => _box.Document;
 
     public TextBlockView(Block block, IBlockHost host)
     {
         Block = block;
         _host = host;
+        if (block.Text.Contains('\r')) block.Text = block.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+        block.Spans = RichText.Normalize(block.Spans, block.Text.Length);
 
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });   // drag/menu handle
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });       // indent + bullet/checkbox
@@ -80,7 +107,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
         _handle = new Button
         {
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
+            Content = new FontIcon { Glyph = "", FontSize = 12 },
             Padding = new Thickness(2), Width = 24, Height = 24, Opacity = 0,
             VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 0, 0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
@@ -103,9 +130,8 @@ public sealed class TextBlockView : Grid, IBlockView
         Children.Add(_quoteBar);
         SetColumn(_quoteBar, 2);
 
-        _box = new TextBox
+        _box = new RichEditBox
         {
-            Text = block.Text,
             TextWrapping = TextWrapping.Wrap,
             AcceptsReturn = true,
             BorderThickness = new Thickness(0),
@@ -119,9 +145,11 @@ public sealed class TextBlockView : Grid, IBlockView
 
         _box.TextChanged += OnTextChanged;
         _box.PreviewKeyDown += OnPreviewKeyDown;
+        _box.Paste += OnPaste;
         _box.GotFocus += (_, _) =>
         {
             _host.BlockFocused(this);
+            _host.FormatChanged(this);
             if (Block.Type == BlockType.Math) UpdateMathLayout();
         };
         _box.LostFocus += (_, _) =>
@@ -131,35 +159,452 @@ public sealed class TextBlockView : Grid, IBlockView
         };
         _box.SelectionChanged += (_, _) =>
         {
-            if (_slash?.IsOpen == true && SlashCommands.FindTrigger(_box.Text, _box.SelectionStart) != _slashIndex) CloseSlashMenu();
+            if (_updating) return;
+            // Selection changes arrive before the text change while typing, so look at the editor's own text.
+            if (_slash?.IsOpen == true && SlashCommands.FindTrigger(ReadDocumentText(), Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
+            _host.FormatChanged(this);
         };
-        ActualThemeChanged += (_, _) => { if (Block.Type == BlockType.Math) QueueMathRender(immediate: true); };
-        Loaded += (_, _) => { if (Block.Type == BlockType.Math) QueueMathRender(immediate: true); };
+        // Ctrl+click opens a link.
+        _box.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control) || SelectionLength > 0) return;
+            if (LinkAt(SelectionStart) is { } link) _ = OpenLinkAsync(link.Style.Link!);
+        }), true);
+        ActualThemeChanged += (_, _) =>
+        {
+            ApplyFormatting();
+            if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
+        };
+        Loaded += (_, _) =>
+        {
+            ApplyFormatting();
+            if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
+        };
 
+        // Style first: changing the control's font can reset the document's formatting, which Render then applies.
         ApplyStyle();
+        Render();
     }
+
+    // =====================================================================================  text access
+
+    public int SelectionStart => Math.Clamp(Doc.Selection.StartPosition, 0, Block.Text.Length);
+    public int SelectionEnd => Math.Clamp(Doc.Selection.EndPosition, SelectionStart, Block.Text.Length);
+    public int SelectionLength => SelectionEnd - SelectionStart;
+
+    /// <summary>The document text, with paragraph marks and soft breaks as "\n" (one character each, so offsets match the model).</summary>
+    private string ReadDocumentText()
+    {
+        Doc.GetText(TextGetOptions.None, out var text);
+        var story = Doc.GetRange(0, 0);
+        story.Expand(TextRangeUnit.Story);
+        var length = Math.Max(0, story.EndPosition - 1); // the story always ends with a paragraph mark
+        if (text.Length > length) text = text[..length];
+        return text.Replace('\r', '\n').Replace('\v', '\n');
+    }
+
+    /// <summary>Puts the block's text and formatting into the editor (resets the editor's undo history).</summary>
+    private void Render(int? selectionStart = null, int? selectionEnd = null)
+    {
+        _updating = true;
+        try
+        {
+            // Line breaks inside a block are soft breaks, so the block stays one paragraph (alignment applies to all of it).
+            Doc.SetText(TextSetOptions.None, Block.Text.Replace('\n', '\v'));
+            _lastText = Block.Text;
+            _links = Block.Spans.Where(s => s.Style.Link is not null).ToList();
+            _formatKey = null;
+            ApplyFormatting();
+            Doc.ClearUndoRedoHistory();
+            if (selectionStart is { } a)
+            {
+                var len = Block.Text.Length;
+                Doc.Selection.SetRange(Math.Clamp(a, 0, len), Math.Clamp(selectionEnd ?? a, 0, len));
+            }
+        }
+        finally { _updating = false; }
+    }
+
+    /// <summary>Replaces the block's text (and formatting) from code.</summary>
+    public void SetText(string text, List<TextSpan>? spans = null)
+    {
+        Block.Text = text;
+        Block.Spans = RichText.Normalize(spans, text.Length);
+        Render();
+    }
+
+    private bool IsDark => ActualTheme == ElementTheme.Dark;
+    private uint DefaultTextColor => IsDark ? 0xFFFFFFFFu : 0xFF1B1B1Fu;
+    private uint LinkColor => IsDark ? 0xFF8AB4F8u : 0xFF1A73E8u;
+    private static Windows.UI.Color ToColor(uint argb) => Windows.UI.Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+    private static uint ToArgb(Windows.UI.Color c) => (uint)(c.A << 24 | c.R << 16 | c.G << 8 | c.B);
+
+    /// <summary>Paragraph style defaults for the block type.</summary>
+    private (double Size, int Weight, bool Italic) BaseStyle => Block.Type switch
+    {
+        BlockType.Title => (32, 400, false),
+        BlockType.Subtitle => (19, 400, false),
+        BlockType.Heading1 => (28, 600, false),
+        BlockType.Heading2 => (22, 600, false),
+        BlockType.Heading3 => (18, 600, false),
+        BlockType.Quote => (15, 400, true),
+        BlockType.Math => (14, 400, false),
+        _ => (15, 400, false),
+    };
+
+    /// <summary>Applies the paragraph style and then every formatting run to the editor's text.</summary>
+    private void ApplyFormatting()
+    {
+        var key = (Block.Type, ActualTheme);
+        if (_formatKey == key) return;
+        // Picking another paragraph style (Normal text, Title, Heading...) sets the text to that style's size,
+        // as in Google Docs: sizes picked by hand don't carry over into the new style.
+        var styleChanged = _formatKey is { } previous && previous.Type != Block.Type;
+        if (styleChanged && Block.Spans.Any(s => s.Style.Size is not null))
+            Block.Spans = RichText.Normalize(Block.Spans.Select(s => s with { Style = s.Style with { Size = null } }), Block.Text.Length);
+        _formatKey = key;
+        var wasUpdating = _updating;
+        _updating = true;
+        try
+        {
+            var (size, weight, italic) = BaseStyle;
+            var all = Doc.GetRange(0, 0);
+            all.Expand(TextRangeUnit.Story);
+            var f = all.CharacterFormat;
+            f.Size = (float)size;
+            f.Weight = weight;
+            f.Italic = italic ? FormatEffect.On : FormatEffect.Off;
+            f.Underline = UnderlineType.None;
+            f.Strikethrough = FormatEffect.Off;
+            f.ForegroundColor = ToColor(Block.Type == BlockType.Subtitle ? 0xFF80868Bu : DefaultTextColor);
+            f.BackgroundColor = Microsoft.UI.Colors.Transparent;
+
+            if (Block.IsRich)
+            {
+                foreach (var span in RichText.Normalize(Block.Spans, Block.Text.Length))
+                {
+                    var st = span.Style;
+                    var rf = Doc.GetRange(span.Start, span.End).CharacterFormat;
+                    if (st.Bold) rf.Weight = BoldWeight;
+                    if (st.Italic) rf.Italic = italic ? FormatEffect.Off : FormatEffect.On; // in a quote, "italic" sets text upright
+                    if (st.Underline || st.Link is not null) rf.Underline = UnderlineType.Single;
+                    if (st.Strikethrough) rf.Strikethrough = FormatEffect.On;
+                    if (st.Color is { } c) rf.ForegroundColor = ToColor(c);
+                    else if (st.Link is not null) rf.ForegroundColor = ToColor(LinkColor);
+                    if (st.Highlight is { } h) rf.BackgroundColor = ToColor(TextPalette.HighlightFor(h, IsDark));
+                    if (st.Size is { } sz) rf.Size = (float)sz;
+                }
+            }
+            ApplyParagraphFormat();
+
+            // With the caret in the block, what you type next (and the size box) follows the new style too.
+            if (styleChanged && Doc.Selection.Length == 0) Doc.Selection.CharacterFormat.Size = (float)size;
+        }
+        catch (Exception ex) { App.Log("Applying text formatting failed: " + ex); }
+        finally { _updating = wasUpdating; }
+    }
+
+    private void ApplyParagraphFormat()
+    {
+        var all = Doc.GetRange(0, 0);
+        all.Expand(TextRangeUnit.Story);
+        var p = all.ParagraphFormat;
+        p.Alignment = Block.Align switch
+        {
+            TextAlign.Center => ParagraphAlignment.Center,
+            TextAlign.Right => ParagraphAlignment.Right,
+            TextAlign.Justify => ParagraphAlignment.Justify,
+            _ => ParagraphAlignment.Left,
+        };
+        var spacing = Block.LineSpacing;
+        if (Math.Abs(spacing - 1) < 0.01) p.SetLineSpacing(LineSpacingRule.Single, 1);
+        else if (Math.Abs(spacing - 1.5) < 0.01) p.SetLineSpacing(LineSpacingRule.OneAndHalf, 1.5f);
+        else if (Math.Abs(spacing - 2) < 0.01) p.SetLineSpacing(LineSpacingRule.Double, 2);
+        else p.SetLineSpacing(LineSpacingRule.Multiple, (float)spacing);
+    }
+
+    /// <summary>Reads the editor's text and formatting back into the block.</summary>
+    private void SyncFromEditor()
+    {
+        var text = ReadDocumentText();
+        if (text != _lastText)
+        {
+            var inserted = InsertedRange(_lastText, text);
+            _links = RichText.TrackEdit(_links, _lastText, text);
+            // Text typed right after a link picks up its blue underline from the character before; take that off.
+            if (inserted is { } r && r.Length > 0 && LinkAt(r.Start) is null && _links.Any(l => l.End == r.Start))
+            {
+                var wasUpdating = _updating;
+                _updating = true;
+                var f = Doc.GetRange(r.Start, r.Start + r.Length).CharacterFormat;
+                f.Underline = UnderlineType.None;
+                if (ToArgb(f.ForegroundColor) == LinkColor) f.ForegroundColor = ToColor(DefaultTextColor);
+                _updating = wasUpdating;
+            }
+            _lastText = text;
+        }
+        Block.Text = text;
+        Block.Spans = Block.IsRich ? ReadSpans(text.Length) : new List<TextSpan>();
+        Block.Align = Doc.GetRange(0, 0).ParagraphFormat.Alignment switch
+        {
+            ParagraphAlignment.Center => TextAlign.Center,
+            ParagraphAlignment.Right => TextAlign.Right,
+            ParagraphAlignment.Justify => TextAlign.Justify,
+            _ => TextAlign.Left,
+        };
+    }
+
+    private static (int Start, int Length)? InsertedRange(string oldText, string newText)
+    {
+        var max = Math.Min(oldText.Length, newText.Length);
+        var prefix = 0;
+        while (prefix < max && oldText[prefix] == newText[prefix]) prefix++;
+        var suffix = 0;
+        while (suffix < max - prefix && oldText[^(suffix + 1)] == newText[^(suffix + 1)]) suffix++;
+        var length = newText.Length - suffix - prefix;
+        return length > 0 ? (prefix, length) : null;
+    }
+
+    /// <summary>Formatting runs of the editor text, plus the tracked links.</summary>
+    private List<TextSpan> ReadSpans(int length)
+    {
+        var runs = new List<TextSpan>();
+        var r = Doc.GetRange(0, 0);
+        var pos = 0;
+        var guard = 0;
+        while (pos < length && guard++ < 100_000)
+        {
+            r.SetRange(pos, pos);
+            r.MoveEnd(TextRangeUnit.CharacterFormat, 1);
+            var end = Math.Clamp(r.EndPosition, pos + 1, length);
+            r.SetRange(pos, end);
+            var style = ReadStyle(r.CharacterFormat);
+            if (style is null)
+            {
+                // Mixed formatting (the run unit didn't split it): read character by character.
+                for (var i = pos; i < end; i++)
+                {
+                    r.SetRange(i, i + 1);
+                    runs.Add(new TextSpan(i, 1, ReadStyle(r.CharacterFormat) ?? TextStyle.Plain));
+                }
+            }
+            else runs.Add(new TextSpan(pos, end - pos, style));
+            pos = end;
+        }
+
+        // Links aren't stored in the editor (its hyperlinks add hidden text): lay the tracked ones over the runs.
+        // Their blue underline is the link's look, not underline formatting.
+        var spans = RichText.Normalize(runs, length);
+        foreach (var link in _links)
+            spans = RichText.Restyle(spans, length, link.Start, link.End, s => s with { Link = link.Style.Link, Underline = false });
+        return spans;
+    }
+
+    private TextStyle? ReadStyle(ITextCharacterFormat f)
+    {
+        var weight = f.Weight;
+        var italic = f.Italic;
+        var underline = f.Underline;
+        var strike = f.Strikethrough;
+        var size = f.Size;
+        if (weight == TextConstants.UndefinedInt32Value || italic == FormatEffect.Undefined || underline == UnderlineType.Undefined
+            || strike == FormatEffect.Undefined || size <= 0 || size == TextConstants.UndefinedFloatValue)
+            return null;
+        var fg = f.ForegroundColor;
+        var bg = f.BackgroundColor;
+        if (fg.Equals(TextConstants.UndefinedColor) || bg.Equals(TextConstants.UndefinedColor)) return null;
+        var (baseSize, _, baseItalic) = BaseStyle;
+        return new TextStyle
+        {
+            Bold = weight >= BoldWeight,
+            Italic = (italic == FormatEffect.On) != baseItalic,
+            Underline = underline != UnderlineType.None,
+            Strikethrough = strike == FormatEffect.On,
+            Color = TextPalette.MatchText(ToArgb(fg)),
+            Highlight = TextPalette.MatchHighlight(ToArgb(bg)),
+            Size = Math.Abs(size - baseSize) < 0.3 ? null : Math.Round(size * 2) / 2,
+        };
+    }
+
+    private TextSpan? LinkAt(int index) => _links.FirstOrDefault(l => index >= l.Start && index < l.End)
+        // The caret just after the last character of a link still counts as "in" it.
+        ?? _links.FirstOrDefault(l => index == l.End && index > 0);
+
+    private static async Task OpenLinkAsync(string link)
+    {
+        try
+        {
+            if (!link.Contains("://") && !link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) link = "https://" + link;
+            if (Uri.TryCreate(link, UriKind.Absolute, out var uri)) await Launcher.LaunchUriAsync(uri);
+        }
+        catch (Exception ex) { App.Log("Opening link failed: " + ex); }
+    }
+
+    private void Changed()
+    {
+        _host.BlockChanged(Block);
+        _host.FormatChanged(this);
+    }
+
+    // =====================================================================================  formatting commands (formatting bar)
+
+    public FormatState GetFormatState()
+    {
+        var rich = Block.IsRich;
+        var f = Doc.Selection.CharacterFormat;
+        var (_, _, baseItalic) = BaseStyle;
+        var size = f.Size;
+        var link = LinkAt(SelectionStart);
+        return new FormatState(
+            Block.Type, rich,
+            Bold: rich && f.Weight != TextConstants.UndefinedInt32Value && f.Weight >= BoldWeight,
+            Italic: rich && f.Italic != FormatEffect.Undefined && (f.Italic == FormatEffect.On) != baseItalic,
+            Underline: rich && f.Underline is not (UnderlineType.None or UnderlineType.Undefined) && link is null,
+            Size: size > 0 && size != TextConstants.UndefinedFloatValue ? Math.Round(size * 2) / 2 : null,
+            Link: link?.Style.Link,
+            Block.Align, Block.LineSpacing, SelectionLength > 0);
+    }
+
+    /// <summary>Formats the selection (or, with no selection, what you type next) and saves.</summary>
+    private void FormatSelection(Action<ITextCharacterFormat> change)
+    {
+        if (!Block.IsRich) return;
+        change(Doc.Selection.CharacterFormat);
+        SyncFromEditor();
+        Changed();
+    }
+
+    public void ToggleBold() => FormatSelection(f =>
+        f.Weight = f.Weight != TextConstants.UndefinedInt32Value && f.Weight >= BoldWeight ? BaseStyle.Weight : BoldWeight);
+
+    public void ToggleItalic() => FormatSelection(f =>
+        f.Italic = f.Italic == FormatEffect.On ? FormatEffect.Off : FormatEffect.On);
+
+    public void ToggleUnderline() => FormatSelection(f =>
+        f.Underline = f.Underline == UnderlineType.Single ? UnderlineType.None : UnderlineType.Single);
+
+    public void SetTextColor(uint? argb) => FormatSelection(f =>
+        f.ForegroundColor = ToColor(argb ?? (Block.Type == BlockType.Subtitle ? 0xFF80868Bu : DefaultTextColor)));
+
+    public void SetHighlight(uint? argb) => FormatSelection(f =>
+        f.BackgroundColor = argb is { } h ? ToColor(TextPalette.HighlightFor(h, IsDark)) : Microsoft.UI.Colors.Transparent);
+
+    public double CurrentFontSize
+    {
+        get
+        {
+            var size = Doc.GetRange(SelectionStart, Math.Min(SelectionStart + 1, Math.Max(SelectionStart, Block.Text.Length))).CharacterFormat.Size;
+            if (SelectionLength == 0) size = Doc.Selection.CharacterFormat.Size;
+            return size > 0 && size != TextConstants.UndefinedFloatValue ? size : BaseStyle.Size;
+        }
+    }
+
+    public void SetFontSize(double size) => FormatSelection(f => f.Size = (float)Math.Clamp(Math.Round(size * 2) / 2, 6, 96));
+
+    /// <summary>Links the selection to <paramref name="url"/> (null removes the link). With no selection: edits the link
+    /// under the caret, or inserts <paramref name="text"/> (or the address) as a new link.</summary>
+    public void SetLink(string? url, string? text = null)
+    {
+        if (!Block.IsRich) return;
+        SyncFromEditor();
+        url = string.IsNullOrWhiteSpace(url) ? null : url.Trim();
+        int start = SelectionStart, end = SelectionEnd;
+        if (start == end)
+        {
+            if (LinkAt(start) is { } existing)
+            {
+                start = existing.Start;
+                end = existing.End;
+            }
+            else if (url is not null)
+            {
+                var insert = string.IsNullOrWhiteSpace(text) ? url : text!;
+                _updating = true;
+                Doc.Selection.TypeText(insert);
+                _updating = false;
+                SyncFromEditor();
+                end = start + insert.Length;
+            }
+        }
+        if (end <= start) return;
+        Block.Spans = RichText.Restyle(Block.Spans, Block.Text.Length, start, end, s => s with { Link = url });
+        Render(end, end);
+        Changed();
+    }
+
+    /// <summary>Clears character formatting (links stay) from the selection, or from the whole block when nothing is selected.</summary>
+    public void ClearFormatting()
+    {
+        if (!Block.IsRich) return;
+        SyncFromEditor();
+        int start = SelectionStart, end = SelectionEnd;
+        var whole = start == end;
+        Block.Spans = RichText.Restyle(Block.Spans, Block.Text.Length, whole ? 0 : start, whole ? Block.Text.Length : end,
+            s => new TextStyle { Link = s.Link });
+        Render(start, end);
+        Changed();
+    }
+
+    public void SetAlign(TextAlign align)
+    {
+        Block.Align = align;
+        ApplyParagraphFormat();
+        Changed();
+    }
+
+    public void SetLineSpacing(double spacing)
+    {
+        Block.LineSpacing = spacing;
+        ApplyParagraphFormat();
+        Changed();
+    }
+
+    /// <summary>Puts the keyboard focus back in the text without moving the selection.</summary>
+    public void Refocus()
+    {
+        if (_box.Visibility == Visibility.Visible) _box.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Where character <paramref name="index"/> is, relative to the editor.</summary>
+    public Rect CharacterRect(int index)
+    {
+        try
+        {
+            Doc.GetRange(index, index).GetRect(PointOptions.ClientCoordinates, out var rect, out _);
+            // Some builds report physical pixels; bring an obviously oversized result back to DIPs.
+            var scale = XamlRoot?.RasterizationScale ?? 1;
+            if (scale > 1 && (rect.Left > _box.ActualWidth * 1.2 || rect.Top > _box.ActualHeight * 1.2))
+                rect = new Rect(rect.X / scale, rect.Y / scale, rect.Width / scale, rect.Height / scale);
+            return new Rect(rect.X + _box.Padding.Left, rect.Y + _box.Padding.Top, rect.Width, rect.Height);
+        }
+        catch { return new Rect(0, 0, 0, _box.ActualHeight); }
+    }
+
+    // =====================================================================================  block style
 
     public void ApplyStyle(int listNumber = 0)
     {
         var b = Block;
-        double size = 15;
-        var weight = FontWeights.Normal;
-        double top = 0;
-        switch (b.Type)
+        double top = b.Type switch
         {
-            case BlockType.Heading1: size = 28; weight = FontWeights.SemiBold; top = 14; break;
-            case BlockType.Heading2: size = 22; weight = FontWeights.SemiBold; top = 10; break;
-            case BlockType.Heading3: size = 18; weight = FontWeights.SemiBold; top = 6; break;
-        }
+            BlockType.Title => 16,
+            BlockType.Heading1 => 14,
+            BlockType.Heading2 => 10,
+            BlockType.Heading3 => 6,
+            _ => 0,
+        };
+        var (size, _, _) = BaseStyle;
+        // The control's font is the default for new text; the document formatting (ApplyFormatting) is what shows.
         _box.FontSize = size;
-        _box.FontWeight = weight;
-        _box.FontStyle = b.Type == BlockType.Quote ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
-        _box.FontFamily = b.Type is BlockType.Code or BlockType.Math ? new FontFamily("Cascadia Mono, Consolas") : new FontFamily("Segoe UI Variable Text, Segoe UI");
-        if (b.Type == BlockType.Math) _box.FontSize = 14;
+        var family = b.Type is BlockType.Code or BlockType.Math ? MonoFont : TextFont;
+        if (_box.FontFamily != family) _box.FontFamily = family;
+        _box.DisabledFormattingAccelerators = b.IsRich ? DisabledFormattingAccelerators.None : DisabledFormattingAccelerators.All;
         _box.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _box.Margin = new Thickness(b.Type == BlockType.Quote ? 12 : 0, 0, 0, 0);
         _box.PlaceholderText = b.Type switch
         {
+            BlockType.Title => "Title",
+            BlockType.Subtitle => "Subtitle",
             BlockType.Heading1 => "Heading 1",
             BlockType.Heading2 => "Heading 2",
             BlockType.Heading3 => "Heading 3",
@@ -172,6 +617,7 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.Opacity = b.Type == BlockType.Checklist && b.Checked ? 0.55 : 1;
         _quoteBar.Visibility = b.Type == BlockType.Quote ? Visibility.Visible : Visibility.Collapsed;
         Margin = new Thickness(0, top, 0, 0);
+        ApplyFormatting();
 
         var indent = b.IsList ? b.Indent * 24.0 : 0;
         _gutter.Margin = new Thickness(indent, 0, 0, 0);
@@ -226,26 +672,26 @@ public sealed class TextBlockView : Grid, IBlockView
             return;
         }
         _box.Focus(FocusState.Programmatic);
-        var pos = caret ?? (caretAtEnd ? _box.Text.Length : 0);
-        _box.Select(Math.Clamp(pos, 0, _box.Text.Length), 0);
+        var pos = Math.Clamp(caret ?? (caretAtEnd ? Block.Text.Length : 0), 0, Block.Text.Length);
+        Doc.Selection.SetRange(pos, pos);
     }
 
-    public void SetText(string text)
-    {
-        _updating = true;
-        _box.Text = text;
-        Block.Text = text;
-        _updating = false;
-    }
-
-    private void OnTextChanged(object sender, TextChangedEventArgs e)
+    private void OnTextChanged(object sender, RoutedEventArgs e)
     {
         if (_updating) return;
-        var text = _box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
-        Block.Text = text;
+        var before = Block.Text;
+        var spansBefore = Block.Spans;
+        SyncFromEditor();
+        var text = Block.Text;
+        if (text == before)
+        {
+            // A formatting-only change (Ctrl+B and friends), or the echo of a programmatic update.
+            if (!spansBefore.SequenceEqual(Block.Spans)) Changed();
+            return;
+        }
 
         // Markdown-style shortcuts typed at the very start of a paragraph.
-        if (Block.Type is BlockType.Paragraph or BlockType.Bullet or BlockType.Numbered && _box.SelectionStart <= 5)
+        if (Block.Type is BlockType.Paragraph or BlockType.Bullet or BlockType.Numbered && SelectionStart <= 5)
         {
             (string Prefix, BlockType Type)[] rules =
             {
@@ -258,7 +704,7 @@ public sealed class TextBlockView : Grid, IBlockView
                 if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 if (Block.Type == type) break;
                 if (Block.Type != BlockType.Paragraph && !(type == BlockType.Checklist && Block.Type == BlockType.Bullet)) break;
-                SetText(text[prefix.Length..]);
+                SetText(text[prefix.Length..], RichText.Slice(Block.Spans, prefix.Length, text.Length));
                 _host.ChangeType(this, type);
                 FocusText(false);
                 return;
@@ -283,16 +729,36 @@ public sealed class TextBlockView : Grid, IBlockView
                 return;
             }
         }
-        _host.BlockChanged(Block);
+        Changed();
         if (Block.Type == BlockType.Math) QueueMathRender();
         else if (Block.Type != BlockType.Code) UpdateSlashMenu();
+    }
+
+    /// <summary>Pastes plain text only, so pasted words take the formatting around the caret (not fonts from a web page).</summary>
+    private async void OnPaste(object sender, TextControlPasteEventArgs e)
+    {
+        e.Handled = true;
+        try
+        {
+            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            if (!content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text)) return;
+            var text = await content.GetTextAsync();
+            if (string.IsNullOrEmpty(text)) return;
+            if (!Block.IsRich || Block.Type == BlockType.Code) text = text.Replace("\t", "    ");
+            var selection = Doc.Selection;
+            selection.SetText(TextSetOptions.None, text.Replace("\r\n", "\v").Replace('\r', '\v').Replace('\n', '\v'));
+            selection.Collapse(false);
+        }
+        catch (Exception ex) { App.Log("Paste failed: " + ex); }
     }
 
     // =====================================================================================  "/" command menu
 
     private void UpdateSlashMenu()
     {
-        var trigger = SlashCommands.FindTrigger(_box.Text, _box.SelectionStart);
+        var text = Block.Text;
+        var caret = SelectionStart;
+        var trigger = SlashCommands.FindTrigger(text, caret);
         if (trigger < 0 || trigger == _dismissedSlash)
         {
             if (trigger < 0) _dismissedSlash = -1;
@@ -306,8 +772,8 @@ public sealed class TextBlockView : Grid, IBlockView
         }
         if (_slash.IsOpen && trigger != _slashIndex) _slash.Close();
         _slashIndex = trigger;
-        var query = _box.Text.Substring(trigger + 1, _box.SelectionStart - trigger - 1);
-        if (!_slash.Show(_box, trigger, query)) _slashIndex = -1;
+        var query = text.Substring(trigger + 1, caret - trigger - 1);
+        if (!_slash.Show(_box, CharacterRect(trigger), query)) _slashIndex = -1;
     }
 
     private void CloseSlashMenu()
@@ -319,12 +785,12 @@ public sealed class TextBlockView : Grid, IBlockView
     private void RunSlashCommand(SlashCommand cmd)
     {
         // Remove "/query" from the text first.
-        var text = _box.Text;
-        var start = Math.Clamp(_slashIndex < 0 ? SlashCommands.FindTrigger(text, _box.SelectionStart) : _slashIndex, 0, text.Length);
-        var end = Math.Clamp(_box.SelectionStart, start, text.Length);
+        var text = Block.Text;
+        var start = Math.Clamp(_slashIndex < 0 ? SlashCommands.FindTrigger(text, SelectionStart) : _slashIndex, 0, text.Length);
+        var end = Math.Clamp(SelectionStart, start, text.Length);
         _slashIndex = -1;
-        SetText((text[..start] + text[end..]).Replace("\r\n", "\n").Replace('\r', '\n'));
-        _box.Select(Math.Min(start, _box.Text.Length), 0);
+        SetText(text[..start] + text[end..], RichText.Concat(RichText.Slice(Block.Spans, 0, start), start, RichText.Slice(Block.Spans, end, text.Length)));
+        Doc.Selection.SetRange(start, start);
         _host.BlockChanged(Block);
 
         var now = DateTime.Now;
@@ -342,17 +808,16 @@ public sealed class TextBlockView : Grid, IBlockView
     /// <summary>Inserts <paramref name="value"/> at the caret (replacing any selection) and puts the caret after it.</summary>
     public void InsertAtCaret(string value)
     {
-        var text = _box.Text;
-        var start = Math.Clamp(_box.SelectionStart, 0, text.Length);
-        var end = Math.Clamp(start + _box.SelectionLength, start, text.Length);
-        SetText((text[..start] + value + text[end..]).Replace("\r\n", "\n").Replace('\r', '\n'));
-        _host.BlockChanged(Block);
-        FocusText(caret: start + value.Length);
+        Refocus();
+        Doc.Selection.TypeText(value.Replace("\r\n", "\v").Replace('\n', '\v'));
+        SyncFromEditor();
+        _lastText = Block.Text;
+        Changed();
     }
 
     private void ShowDatePicker()
     {
-        var caret = _box.SelectionStart;
+        var caret = SelectionStart;
         var calendar = new CalendarView { SelectionMode = CalendarViewSelectionMode.Single };
         var flyout = new Flyout { Content = calendar, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
         var picked = false;
@@ -361,18 +826,13 @@ public sealed class TextBlockView : Grid, IBlockView
             if (e.AddedDates.Count == 0) return;
             picked = true;
             flyout.Hide();
-            _box.Select(Math.Min(caret, _box.Text.Length), 0);
+            var at = Math.Min(caret, Block.Text.Length);
+            Doc.Selection.SetRange(at, at);
             InsertAtCaret(SlashCommands.FormatDate(e.AddedDates[0].Date));
         };
         flyout.Closed += (_, _) => { if (!picked) FocusText(caret: caret); };
-        Windows.Foundation.Point at;
-        try
-        {
-            var r = _box.GetRectFromCharacterIndex(Math.Clamp(caret, 0, Math.Max(0, _box.Text.Length - 1)), caret >= _box.Text.Length);
-            at = new Windows.Foundation.Point(r.Left, r.Bottom);
-        }
-        catch { at = new Windows.Foundation.Point(0, _box.ActualHeight); }
-        flyout.ShowAt(_box, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
+        var r = CharacterRect(caret);
+        flyout.ShowAt(_box, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = new Point(r.Left, r.Bottom) });
     }
 
     // =====================================================================================  math preview
@@ -553,8 +1013,8 @@ public sealed class TextBlockView : Grid, IBlockView
         var shift = IsDown(VirtualKey.Shift);
         var ctrl = IsDown(VirtualKey.Control);
         var alt = IsDown(VirtualKey.Menu);
-        var caret = _box.SelectionStart;
-        var text = _box.Text;
+        var caret = SelectionStart;
+        var text = Block.Text;
 
         if (_slash?.IsOpen == true)
         {
@@ -568,6 +1028,24 @@ public sealed class TextBlockView : Grid, IBlockView
                 case VirtualKey.Escape:
                     _dismissedSlash = _slashIndex;
                     CloseSlashMenu(); e.Handled = true; return;
+            }
+        }
+
+        // Google Docs style formatting shortcuts (Ctrl+B / I / U are handled by the editor itself).
+        if (ctrl && !alt && Block.IsRich)
+        {
+            switch ((int)e.Key)
+            {
+                case (int)VirtualKey.K when !shift: _host.EditLinkRequested(this); e.Handled = true; return;
+                case 220 when !shift: ClearFormatting(); e.Handled = true; return;                       // Ctrl+\
+                case 190 when shift: SetFontSize(CurrentFontSize + 1); e.Handled = true; return;          // Ctrl+Shift+.
+                case 188 when shift: SetFontSize(CurrentFontSize - 1); e.Handled = true; return;          // Ctrl+Shift+,
+                case (int)VirtualKey.L when shift: SetAlign(TextAlign.Left); e.Handled = true; return;
+                case (int)VirtualKey.E when shift: SetAlign(TextAlign.Center); e.Handled = true; return;
+                case (int)VirtualKey.R when shift: SetAlign(TextAlign.Right); e.Handled = true; return;
+                case (int)VirtualKey.J when shift: SetAlign(TextAlign.Justify); e.Handled = true; return;
+                case 221 when !shift && Block.IsList: Indent(1); e.Handled = true; return;               // Ctrl+]
+                case 219 when !shift && Block.IsList: Indent(-1); e.Handled = true; return;              // Ctrl+[
             }
         }
 
@@ -590,8 +1068,14 @@ public sealed class TextBlockView : Grid, IBlockView
                 e.Handled = true;
                 break;
 
-            case VirtualKey.Enter when !shift || Block.Type is BlockType.Heading1 or BlockType.Heading2 or BlockType.Heading3:
-                if (Block.Type == BlockType.Code && !ctrl) return; // Enter = newline inside code; Ctrl+Enter leaves it.
+            case VirtualKey.Enter when shift && Block.Type is not (BlockType.Heading1 or BlockType.Heading2 or BlockType.Heading3 or BlockType.Title or BlockType.Subtitle):
+            case VirtualKey.Enter when Block.Type == BlockType.Code && !ctrl:
+                // A line break inside the block (Enter in code, Shift+Enter elsewhere).
+                Doc.Selection.TypeText("\v");
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Enter:
                 if (Block.IsList && text.Length == 0)
                 {
                     // Enter on an empty list item ends the list.
@@ -600,26 +1084,24 @@ public sealed class TextBlockView : Grid, IBlockView
                     e.Handled = true;
                     return;
                 }
-                var end = caret + _box.SelectionLength;
-                _host.SplitBlock(this, text[..Math.Min(caret, text.Length)], text[Math.Min(end, text.Length)..]);
+                _host.SplitBlock(this, caret, SelectionEnd);
                 e.Handled = true;
                 break;
 
-            case VirtualKey.Back when caret == 0 && _box.SelectionLength == 0:
+            case VirtualKey.Back when caret == 0 && SelectionLength == 0:
                 if (Block.IsList && Block.Indent > 0) { Block.Indent--; _host.ChangeType(this, Block.Type); }
                 else if (Block.Type != BlockType.Paragraph) _host.ChangeType(this, BlockType.Paragraph);
                 else _host.MergeWithPrevious(this);
                 e.Handled = true;
                 break;
 
-            case VirtualKey.Delete when caret == text.Length && _box.SelectionLength == 0 && text.Length == 0:
+            case VirtualKey.Delete when caret == text.Length && SelectionLength == 0 && text.Length == 0:
                 _host.DeleteBlock(this);
                 e.Handled = true;
                 break;
 
             case VirtualKey.Tab when Block.IsList:
-                Block.Indent = Math.Clamp(Block.Indent + (shift ? -1 : 1), 0, 6);
-                _host.ChangeType(this, Block.Type);
+                Indent(shift ? -1 : 1);
                 e.Handled = true;
                 break;
 
@@ -643,27 +1125,38 @@ public sealed class TextBlockView : Grid, IBlockView
         }
     }
 
+    /// <summary>Indents or outdents a list item.</summary>
+    public void Indent(int delta)
+    {
+        if (!Block.IsList) return;
+        Block.Indent = Math.Clamp(Block.Indent + delta, 0, 6);
+        _host.ChangeType(this, Block.Type);
+        _host.FormatChanged(this);
+    }
+
     private bool IsOnFirstLine()
     {
-        if (_box.Text.Length == 0 || _box.SelectionStart == 0) return true;
+        if (Block.Text.Length == 0 || SelectionStart == 0) return true;
         try
         {
-            var first = _box.GetRectFromCharacterIndex(0, false);
-            var here = _box.GetRectFromCharacterIndex(Math.Min(_box.SelectionStart, _box.Text.Length - 1), _box.SelectionStart >= _box.Text.Length);
-            return here.Top <= first.Top + 2;
+            var r = Doc.Selection.GetClone();
+            r.Collapse(true);
+            r.StartOf(TextRangeUnit.Line, false);
+            return r.StartPosition <= 0;
         }
         catch { return false; }
     }
 
     private bool IsOnLastLine()
     {
-        var len = _box.Text.Length;
-        if (len == 0 || _box.SelectionStart >= len) return true;
+        var len = Block.Text.Length;
+        if (len == 0 || SelectionStart >= len) return true;
         try
         {
-            var last = _box.GetRectFromCharacterIndex(len - 1, true);
-            var here = _box.GetRectFromCharacterIndex(_box.SelectionStart, false);
-            return here.Top >= last.Top - 2;
+            var r = Doc.Selection.GetClone();
+            r.Collapse(true);
+            r.EndOf(TextRangeUnit.Line, false);
+            return r.EndPosition >= len;
         }
         catch { return false; }
     }

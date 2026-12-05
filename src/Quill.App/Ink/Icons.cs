@@ -45,6 +45,29 @@ public static class IconPaths
     public const string ArrowUpToLine = "M 5 3 h 14 M 18 13 l -6 -6 l -6 6 M 12 7 v 14";
     public const string Image = "M 5 3 H 19 A 2.0 2.0 0 0 1 21 5 V 19 A 2.0 2.0 0 0 1 19 21 H 5 A 2.0 2.0 0 0 1 3 19 V 5 A 2.0 2.0 0 0 1 5 3 Z M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z M 21 15 l -3.086 -3.086 a 2 2 0 0 0 -2.828 0 L 6 21";
     public const string SquareMousePointer = "M 12.034 12.681 a 0.498 0.498 0 0 1 0.647 -0.647 l 9 3.5 a 0.5 0.5 0 0 1 -0.033 0.943 l -3.444 1.068 a 1 1 0 0 0 -0.66 0.66 l -1.067 3.443 a 0.5 0.5 0 0 1 -0.943 0.033 z M 21 11 V 5 a 2 2 0 0 0 -2 -2 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 6";
+
+    // Formatting bar (lucide-static 1.88.0).
+    public const string Bold = "M 6 12 h 9 a 4 4 0 0 1 0 8 H 7 a 1 1 0 0 1 -1 -1 V 5 a 1 1 0 0 1 1 -1 h 7 a 4 4 0 0 1 0 8";
+    public const string Italic = "M 19 4 L 10 4 M 14 20 L 5 20 M 15 4 L 9 20";
+    public const string Underline = "M 6 4 v 6 a 6 6 0 0 0 12 0 V 4 M 4 20 L 20 20";
+    public const string TextColor = "M 4 20 h 16 M 6 16 l 6 -12 l 6 12 M 8 12 h 8";
+    public const string Link = "M 11 6 l 1.5 -1.5 a 5 5 0 0 1 8.415 3.51 A 5 5 0 0 1 19.5 11.5 L 18 13 M 13 18 l -1.5 1.5 a 5 5 0 0 1 -8.415 -3.51 A 5 5 0 0 1 4.5 12.5 L 6 11 M 9 15 l 6 -6";
+    public const string Picture = "M 5 3 H 19 A 2 2 0 0 1 21 5 V 19 A 2 2 0 0 1 19 21 H 5 A 2 2 0 0 1 3 19 V 5 A 2 2 0 0 1 5 3 Z M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z M 21 15 l -3.086 -3.086 a 2 2 0 0 0 -2.828 0 L 6 21";
+    public const string AlignLeft = "M 21 5 H 3 M 15 12 H 3 M 17 19 H 3";
+    public const string AlignCenter = "M 21 5 H 3 M 17 12 H 7 M 19 19 H 5";
+    public const string AlignRight = "M 21 5 H 3 M 21 12 H 9 M 21 19 H 7";
+    public const string AlignJustify = "M 3 5 h 18 M 3 12 h 18 M 3 19 h 18";
+    public const string LineSpacing = "M 3 5 h 8 M 3 12 h 8 M 3 19 h 8 M 15 8 l 3 -3 l 3 3 M 15 16 l 3 3 l 3 -3";
+    public const string ListChecks = "M 13 5 h 8 M 13 12 h 8 M 13 19 h 8 M 3 17 l 2 2 l 4 -4 M 3 7 l 2 2 l 4 -4";
+    public const string ListBullets = "M 3 5 h .01 M 3 12 h .01 M 3 19 h .01 M 8 5 h 13 M 8 12 h 13 M 8 19 h 13";
+    public const string ListOrdered = "M 11 5 h 10 M 11 12 h 10 M 11 19 h 10 M 4 4 h 1 v 5 M 4 9 h 2 M 6.5 20 H 3.4 c 0 -1 2.6 -1.925 2.6 -3.5 a 1.5 1.5 0 0 0 -2.6 -1.02";
+    public const string IndentDecrease = "M 21 5 H 11 M 21 12 H 11 M 21 19 H 11 M 7 8 l -4 4 l 4 4";
+    public const string IndentIncrease = "M 21 5 H 11 M 21 12 H 11 M 21 19 H 11 M 3 8 l 4 4 l -4 4";
+    public const string ClearFormatting = "M 4 7 V 4 h 16 v 3 M 5 20 h 6 M 13 4 L 8 20 M 15 15 l 5 5 M 20 15 l -5 5";
+    public const string Minus = "M 5 12 h 14";
+    public const string ChevronDown = "M 6 9 l 6 6 l 6 -6";
+    public const string ExternalLink = "M 15 3 h 6 v 6 M 10 14 L 21 3 M 18 13 v 6 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 V 8 a 2 2 0 0 1 2 -2 h 6";
+    public const string Unlink = "M 11 6 l 1.5 -1.5 a 5 5 0 0 1 8.415 3.51 A 5 5 0 0 1 19.5 11.5 L 18 13 M 13 18 l -1.5 1.5 a 5 5 0 0 1 -8.415 -3.51 A 5 5 0 0 1 4.5 12.5 L 6 11 M 17 20 v 2 M 2 7 h 2 M 20 17 h 2 M 7 2 v 2";
 }
 
 /// <summary>
