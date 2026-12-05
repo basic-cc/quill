@@ -32,7 +32,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Pan }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, BlockResize, Pan }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -42,6 +42,9 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Border _bottomSpacer;
     private readonly CanvasControl _overlay;
     private readonly Grid _inputLayer;
+    private readonly InkToolbar _toolbar;
+    private readonly Border _scrollStrip;
+    private readonly Grid _scrollContent;
     private readonly Grid _emptyState;
     private readonly DispatcherQueueTimer _saveTimer;
     private readonly DispatcherQueueTimer _recognizeTimer;
@@ -62,6 +65,28 @@ public sealed class PageEditor : Grid, IBlockHost
     private Point _lastPoint;
     private float _moveDx, _moveDy;
     private readonly List<(List<Stroke> Owner, Stroke Stroke, int Index, InkBlockView? View)> _erased = new();
+    private ShapeKind _shapeKind;
+    private bool _rectSelect;
+    private bool _liveAdaptive = true;
+    private bool _scrollLocked;
+
+    // A shape or line just drawn is selected with handles only: drag a handle to resize it, or keep drawing anywhere.
+    private bool _freshShape;
+    private const int LineEndHandle = 100; // _resizeHandle values 100/101: dragging a line's first/last point
+
+    // Pen barrel button: double-press (while hovering) swaps eraser and last tool.
+    private bool _barrelDown;
+    private long _lastBarrelPress;
+
+    // Resize handles on the selection
+    private int _resizeHandle;
+    private (float X, float Y) _resizeAnchor, _resizeGrab;
+    private Dictionary<object, (float X, float Y)> _resizeOffsets = new();
+    private List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> _resizeSnapshot = new();
+
+    // Pen dragging a drawing area's bottom grip
+    private InkBlockView? _resizingBlock;
+    private double _blockResizeStartY, _blockResizeStartHeight;
 
     // Lasso selection
     private readonly List<(List<Stroke> Owner, Stroke Stroke, InkBlockView? View)> _selection = new();
@@ -88,9 +113,13 @@ public sealed class PageEditor : Grid, IBlockHost
         })
             Resources[key] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
-        var toolbar = new InkToolbar(Tools, Undo, BuildMoreMenu()) { Margin = new Thickness(12, 8, 12, 8) };
-        toolbar.PasteRequested += () => _ = PasteAsync();
-        Children.Add(toolbar);
+        // The ink toolbar floats over the page (added to the viewport below, above the input layer).
+        _toolbar = new InkToolbar(Tools, Undo, BuildMoreMenu());
+        _toolbar.AddDrawingAreaRequested += () => InsertInkBlock();
+        _toolbar.AddDividerRequested += () => InsertBlock(BlockType.Divider);
+        _toolbar.ImportPdfRequested += () => _ = ImportPdfIntoPageAsync();
+        _toolbar.ImportMarkdownRequested += () => _ = ImportMarkdownIntoPageAsync();
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // no stray "Ctrl+Z" tooltip over the page
 
         var viewport = new Grid();
         SetRow(viewport, 1);
@@ -137,9 +166,10 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
         _column.SizeChanged += (_, _) => _overlay?.Invalidate();
 
+        _scrollContent = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) };
         _scroll = new ScrollViewer
         {
-            Content = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) },
+            Content = _scrollContent,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollMode = ScrollMode.Auto,
             // Pinch (touch / precision touchpad) and Ctrl+wheel zoom the whole page: text, ink and PDF pages.
@@ -165,7 +195,11 @@ public sealed class PageEditor : Grid, IBlockHost
 
         _inputLayer = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false };
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
-        _inputLayer.PointerMoved += (_, e) => ContinueInput(e);
+        _inputLayer.PointerMoved += (_, e) =>
+        {
+            if (_gesture == Gesture.None) TrackBarrel(e);
+            ContinueInput(e);
+        };
         _inputLayer.PointerReleased += (_, e) => EndInput(e);
         _inputLayer.PointerCanceled += (_, e) => EndInput(e);
         _inputLayer.PointerCaptureLost += (_, e) => EndInput(e);
@@ -200,6 +234,20 @@ public sealed class PageEditor : Grid, IBlockHost
         _zoomPill.Click += (_, _) => ZoomTo(1);
         viewport.Children.Add(_zoomPill);
 
+        // Optional slim strip on the right where the pen scrolls instead of writing (a "virtual trackpad").
+        var stripLines = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        for (int i = 0; i < 3; i++)
+            stripLines.Children.Add(new Border { Width = 18, Height = 2, CornerRadius = new CornerRadius(1), Background = InkToolbar.Res("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.5 });
+        _scrollStrip = new Border
+        {
+            Width = ScrollStripWidth, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 20, 64),
+            CornerRadius = new CornerRadius(ScrollStripWidth / 2), IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+            Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x30, 0x80, 0x80, 0x80)),
+            Child = stripLines,
+        };
+        viewport.Children.Add(_scrollStrip);
+        viewport.Children.Add(_toolbar);
+
         _emptyState = new Grid
         {
             Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
@@ -226,7 +274,10 @@ public sealed class PageEditor : Grid, IBlockHost
         _recognizeTimer.IsRepeating = false;
         _recognizeTimer.Tick += async (_, _) => await RecognizeQueuedAsync();
 
-        Tools.Changed += () => SetInputLayer(Tools.DrawWithMouseAndTouch);
+        Tools.Changed += OnToolsChanged;
+        OnToolsChanged();
+        ActualThemeChanged += (_, _) => ApplyInkTheme();
+        Loaded += (_, _) => ApplyInkTheme();
 
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => Undo.Undo());
         AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => Undo.Redo());
@@ -307,6 +358,33 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             v.SetResolutionScale(scale);
         }
+    }
+
+    /// <summary>Width of the pen scroll strip (also used by the toolbar to sit beside it).</summary>
+    public const double ScrollStripWidth = InkToolbar.ScrollStripWidth;
+
+    private void OnToolsChanged()
+    {
+        SetInputLayer(Tools.DrawWithMouseAndTouch);
+        _scrollStrip.Visibility = Tools.ScrollStrip ? Visibility.Visible : Visibility.Collapsed;
+        // Rightmost edge; a right-docked toolbar moves left of it. Bottom margin keeps it clear of the zoom pill.
+        _scrollStrip.Margin = new Thickness(0, 16, 20, 64);
+        // Leave room so the floating toolbar doesn't sit on top of the page's first lines.
+        _scrollContent.Padding = Tools.ToolbarDock switch
+        {
+            ToolbarDock.Top => new Thickness(16, 64, 16, 0),
+            ToolbarDock.Left => new Thickness(80, 0, 16, 0),
+            ToolbarDock.Right => new Thickness(16, 0, 80 + (Tools.ScrollStrip ? ScrollStripWidth + 12 : 0), 0),
+            _ => new Thickness(16, 0, 16, 0),
+        };
+    }
+
+    /// <summary>Dark mode shows dark ink inverted (stored colours, and so exports, stay as written).</summary>
+    private void ApplyInkTheme()
+    {
+        InkRenderer.DarkMode = ActualTheme == ElementTheme.Dark;
+        foreach (var v in _views.OfType<InkBlockView>()) v.Redraw();
+        _overlay.Invalidate();
     }
 
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers mods, Action action, bool onlyWithSelection = false)
@@ -395,14 +473,154 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private IBlockView CreateView(Block b) => b.Type switch
     {
-        BlockType.Ink => new InkBlockView(b, this),
+        BlockType.Ink => NewInkView(b),
         BlockType.Image => new ImageBlockView(b, this),
         BlockType.Divider => new DividerBlockView(b, this),
         _ => new TextBlockView(b, this),
     };
 
+    private InkBlockView NewInkView(Block b)
+    {
+        var v = new InkBlockView(b, this);
+        v.ClearRequested += ClearInk;
+        v.TrimRequested += TrimInk;
+        v.DeleteRequested += DeleteInk;
+        v.CombineRequested += CombineWithAbove;
+        v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
+        return v;
+    }
+
+    private void DeleteInk(InkBlockView ink)
+    {
+        var i = IndexOf(ink);
+        if (i < 0) return;
+        ClearSelection();
+        var block = ink.Block;
+        RemoveBlock(ink);
+        Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
+                  () => { if (ViewFor(block) is { } v) RemoveBlock(v); });
+    }
+
+    /// <summary>Two drawing areas in a row can't merge without a PDF page behind either of them.</summary>
+    private static bool CanCombine(IBlockView above, IBlockView below) =>
+        above is InkBlockView { Block.ImagePath: null } && below is InkBlockView { Block.ImagePath: null };
+
+    private void UpdateCombineBars()
+    {
+        for (int i = 0; i < _views.Count; i++)
+            if (_views[i] is InkBlockView ink) ink.ShowCombineBar(i > 0 && CanCombine(_views[i - 1], ink));
+    }
+
+    /// <summary>Moves this drawing area's ink to the bottom of the one above it and removes this one.</summary>
+    private void CombineWithAbove(InkBlockView lower)
+    {
+        var i = IndexOf(lower);
+        if (i <= 0 || !CanCombine(_views[i - 1], lower)) return;
+        ClearSelection();
+        var upperBlock = _views[i - 1].Block;
+        var lowerBlock = lower.Block;
+        var oldHeight = upperBlock.Height;
+        var dy = (float)oldHeight;
+        var moved = lowerBlock.Strokes.ToList(); // the lower block keeps its list, so undo can put it back
+
+        void Apply()
+        {
+            if (ViewFor(upperBlock) is not InkBlockView up || ViewFor(lowerBlock) is not { } low) return;
+            foreach (var st in moved) InkGeometry.Translate(st, 0, dy);
+            upperBlock.Strokes.AddRange(moved);
+            up.SetHeight(oldHeight + lowerBlock.Height);
+            RemoveBlock(low);
+            up.Redraw();
+            QueueRecognition(upperBlock);
+            MarkDirty();
+        }
+        void Revert()
+        {
+            if (ViewFor(upperBlock) is not InkBlockView up) return;
+            foreach (var st in moved) { upperBlock.Strokes.Remove(st); InkGeometry.Translate(st, 0, -dy); }
+            up.SetHeight(oldHeight);
+            up.Redraw();
+            InsertBlockAt(IndexOf(up) + 1, lowerBlock);
+            MarkDirty();
+        }
+        Apply();
+        Undo.Push(Revert, Apply);
+    }
+
+    /// <summary>Saves a drawing area as an image (ink in its real colours, cropped to the drawing).</summary>
+    private async Task ExportInkImageAsync(InkBlockView ink, string format)
+    {
+        if (App.Window is null) return;
+        var block = ink.Block;
+        var png = format == "png";
+        var name = (string.IsNullOrWhiteSpace(_page?.Title) ? "Drawing" : _page!.Title) + (png ? ".png" : ".jpg");
+        var path = await new Services.Dialogs(App.Window).PickSaveFileAsync(name, png ? "PNG image" : "JPEG image", png ? ".png" : ".jpg");
+        if (path is null) return;
+        try
+        {
+            var bgPath = block.ImagePath is null ? null : App.Library.ResolveAttachment(block.ImagePath);
+            var hasBg = bgPath is not null && File.Exists(bgPath);
+            var bgHeight = block.ImageWidth > 0 ? PageLayout.ContentWidth * block.ImageHeight / block.ImageWidth : 0;
+
+            // With a PDF page behind: the whole page. Otherwise: just the ink, with a small margin.
+            RectF crop;
+            if (hasBg || block.Strokes.Count == 0)
+                crop = new RectF(0, 0, (float)PageLayout.ContentWidth, (float)Math.Max(block.Height, bgHeight));
+            else
+            {
+                var b = InkGeometry.Bounds(block.Strokes).Inflate(16);
+                crop = new RectF(Math.Max(0, b.X), Math.Max(0, b.Y), b.Width, b.Height);
+            }
+
+            var device = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
+            using var target = new Microsoft.Graphics.Canvas.CanvasRenderTarget(device, Math.Max(1, crop.Width), Math.Max(1, crop.Height), 192);
+            using (var ds = target.CreateDrawingSession())
+            {
+                ds.Clear(png ? Microsoft.UI.Colors.Transparent : Microsoft.UI.Colors.White);
+                ds.Transform = Matrix3x2.CreateTranslation(-crop.X, -crop.Y);
+                if (hasBg)
+                {
+                    using var bmp = await Microsoft.Graphics.Canvas.CanvasBitmap.LoadAsync(device, bgPath!);
+                    ds.DrawImage(bmp, new Rect(0, 0, PageLayout.ContentWidth, bgHeight));
+                }
+                InkRenderer.DrawStrokes(ds, block.Strokes, adaptive: false);
+            }
+            await target.SaveAsync(path, png ? Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Png : Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Jpeg, 0.92f);
+            Message?.Invoke("Saved " + Path.GetFileName(path), InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            App.Log("Image export failed: " + ex);
+            Message?.Invoke("Couldn't save the image: " + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private void ClearInk(InkBlockView ink)
+    {
+        if (ink.Block.Strokes.Count == 0) return;
+        ClearSelection();
+        var old = ink.Block.Strokes.ToList();
+        ink.Block.Strokes.Clear();
+        ink.Redraw();
+        MarkDirty();
+        Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
+                  () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
+    }
+
+    /// <summary>Shrinks a drawing area to the trim margin below its lowest stroke.</summary>
+    private void TrimInk(InkBlockView ink)
+    {
+        var old = ink.Block.Height;
+        var trimmed = InkGeometry.TrimmedHeight(ink.Block.Strokes, Tools.TrimMargin);
+        if (Math.Abs(trimmed - old) < 1) return;
+        ink.SetHeight(trimmed);
+        MarkDirty();
+        Undo.Push(() => { ink.SetHeight(old); MarkDirty(); }, () => { ink.SetHeight(trimmed); MarkDirty(); });
+    }
+
     private void Renumber()
     {
+        UpdateCombineBars();
         var counters = new int[8];
         foreach (var v in _views)
         {
@@ -671,15 +889,8 @@ public sealed class PageEditor : Grid, IBlockHost
         if (view is InkBlockView ink)
         {
             Item(null, "Convert handwriting to text", "", () => _ = ConvertStrokesAsync(ink.Block.Strokes.Select(s => (ink.Block.Strokes, s, (InkBlockView?)ink)).ToList()));
-            Item(null, "Clear ink", "", () =>
-            {
-                var old = ink.Block.Strokes.ToList();
-                ink.Block.Strokes.Clear();
-                ink.Redraw();
-                MarkDirty();
-                Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
-                          () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
-            });
+            Item(null, "Clear ink", "", () => ClearInk(ink));
+            Item(null, "Trim empty space below", "\uE7A8", () => TrimInk(ink));
         }
         Item(null, "Add text below", "", () => InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true));
         Item(null, "Add drawing area below", "", () =>
@@ -718,7 +929,11 @@ public sealed class PageEditor : Grid, IBlockHost
     private void OnPagePointer(object sender, PointerRoutedEventArgs e)
     {
         if (_page is null) return;
-        if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen) SetInputLayer(true);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen)
+        {
+            SetInputLayer(true);
+            if (_gesture == Gesture.None) TrackBarrel(e);
+        }
         else if (_gesture == Gesture.None) SetInputLayer(false);
     }
 
@@ -731,10 +946,42 @@ public sealed class PageEditor : Grid, IBlockHost
             SetInputLayer(true);
             BeginInput(e);
         }
+        else
+        {
+            TryTouchSelect(e);
+        }
+    }
+
+    /// <summary>
+    /// Double-pressing the pen's barrel button while hovering swaps between the eraser and the last tool
+    /// (like double-tapping an Apple Pencil). Presses while the pen touches the page are ignored here.
+    /// </summary>
+    private void TrackBarrel(PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) return;
+        var pressed = e.GetCurrentPoint(this).Properties.IsBarrelButtonPressed;
+        if (pressed == _barrelDown) return;
+        _barrelDown = pressed;
+        if (!pressed || e.Pointer.IsInContact) return;
+        var now = Environment.TickCount64;
+        if (now - _lastBarrelPress < 450)
+        {
+            _lastBarrelPress = 0;
+            if (Tools.DoublePressSwapsEraser) Tools.SwapEraser();
+        }
+        else _lastBarrelPress = now;
     }
 
     private bool AcceptsDevice(PointerRoutedEventArgs e) =>
         e.Pointer.PointerDeviceType == PointerDeviceType.Pen || Tools.DrawWithMouseAndTouch;
+
+    private void Capture(PointerRoutedEventArgs e, PointerPoint pp)
+    {
+        _pointerId = e.Pointer.PointerId;
+        _inputLayer.CapturePointer(e.Pointer);
+        _lastPoint = pp.Position;
+        _live.Clear();
+    }
 
     private void BeginInput(PointerRoutedEventArgs e)
     {
@@ -747,17 +994,38 @@ public sealed class PageEditor : Grid, IBlockHost
         var pp = e.GetCurrentPoint(_column);
         var props = pp.Properties;
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !props.IsLeftButtonPressed) return;
-
-        _pointerId = e.Pointer.PointerId;
-        _inputLayer.CapturePointer(e.Pointer);
         var p = ToPoint(pp);
-        _lastPoint = pp.Position;
-        _live.Clear();
 
+        // Buttons and grips inside the page: the pen lands on this input layer, not on them, so route it by hand.
+        if (FooterActionAt(p) is { } footerAction)
+        {
+            footerAction();
+            e.Handled = true;
+            return;
+        }
+        if (ResizeGripAt(p) is { } gripView)
+        {
+            Capture(e, pp);
+            _gesture = Gesture.BlockResize;
+            _resizingBlock = gripView;
+            _blockResizeStartY = p.Y;
+            _blockResizeStartHeight = gripView.Block.Height;
+            e.Handled = true;
+            return;
+        }
+
+        Capture(e, pp);
+        var isPen = e.Pointer.PointerDeviceType == PointerDeviceType.Pen;
+        var barrel = isPen && props.IsBarrelButtonPressed;
         var erase = props.IsEraser || props.IsInverted || Tools.Tool == InkTool.Eraser;
-        var lasso = props.IsBarrelButtonPressed || Tools.Tool == InkTool.Lasso;
+        var lasso = Tools.Tool == InkTool.Lasso || (barrel && Tools.PenButton == PenButtonAction.Lasso);
+        var straight = barrel && Tools.PenButton == PenButtonAction.StraightLine;
 
-        if (Tools.Tool == InkTool.Pan && !erase)
+        if (isPen && IsInScrollStrip(e))
+        {
+            _gesture = Gesture.Pan;
+        }
+        else if (Tools.Tool == InkTool.Pan && !erase)
         {
             _gesture = Gesture.Pan;
         }
@@ -767,27 +1035,195 @@ public sealed class PageEditor : Grid, IBlockHost
             _erased.Clear();
             EraseAt(p);
         }
-        else if (_selection.Count > 0 && SelectionBounds().Inflate(10).Contains(p.X, p.Y))
+        else if (TryBeginSelectionEdit(p))
         {
-            _gesture = Gesture.MoveSelection;
-            _moveDx = _moveDy = 0;
+            // resize handle or move
         }
         else if (lasso)
         {
             ClearSelection();
             _gesture = Gesture.Lasso;
+            _rectSelect = Tools.LassoMode == LassoMode.Rectangle;
+            _shapeStart = p;
             _live.Add(p);
         }
         else
         {
             ClearSelection();
             _liveStroke = Tools.NewStroke();
-            _gesture = Tools.Tool is InkTool.Line or InkTool.Shape ? Gesture.Shape : Gesture.Stroke;
+            _liveAdaptive = !StartsOnLightBackground(p);
+            if (straight)
+            {
+                _liveStroke.Uniform = true;
+                _gesture = Gesture.Shape;
+                _shapeKind = ShapeKind.Line;
+            }
+            else if (Tools.Tool is InkTool.Line or InkTool.Shape)
+            {
+                _gesture = Gesture.Shape;
+                _shapeKind = Tools.Tool == InkTool.Line ? ShapeKind.Line : Tools.Shape;
+            }
+            else
+            {
+                _gesture = Gesture.Stroke;
+            }
             _shapeStart = p;
             _live.Add(p);
+            _toolbar.CollapseForWriting();
         }
         e.Handled = true;
         _overlay.Invalidate();
+    }
+
+    /// <summary>
+    /// Finger or mouse (when they don't draw): touching ink selects it, and touching the selection moves or
+    /// resizes it. Anywhere else they keep scrolling and selecting text as usual.
+    /// </summary>
+    private void TryTouchSelect(PointerRoutedEventArgs e)
+    {
+        var pp = e.GetCurrentPoint(_column);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pp.Properties.IsLeftButtonPressed) return;
+        var p = ToPoint(pp);
+        if (FooterActionAt(p) is not null || ResizeGripAt(p) is not null) return; // their own buttons handle mouse and touch
+
+        if (!TryBeginSelectionEdit(p))
+        {
+            var touch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch;
+            var hit = HitStroke(p, touch ? 12 : 6);
+            if (hit is null)
+            {
+                if (_selection.Count > 0) ClearSelection();
+                return;
+            }
+            SelectAround(hit.Value);
+            _gesture = Gesture.MoveSelection;
+            _moveDx = _moveDy = 0;
+        }
+
+        SetInputLayer(true);
+        Capture(e, pp);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
+        {
+            // Keep the finger from panning the page while it drags the selection.
+            _scroll.VerticalScrollMode = ScrollMode.Disabled;
+            _scroll.HorizontalScrollMode = ScrollMode.Disabled;
+            _scrollLocked = true;
+        }
+        e.Handled = true;
+        _overlay.Invalidate();
+    }
+
+    /// <summary>The selection is a single straight line: it gets a handle on each end instead of a frame.</summary>
+    private bool IsLineSelection => _selection.Count == 1 && _selection[0].Stroke.Points.Count == 2;
+
+    private (float X, float Y) OwnerOffset(List<Stroke> owner)
+    {
+        foreach (var o in InkOwners()) if (o.Owner == owner) return (o.Ox, o.Oy);
+        return (0, 0);
+    }
+
+    /// <summary>Handle positions (column coordinates) for the current selection.</summary>
+    private (float X, float Y)[] SelectionHandlePoints()
+    {
+        if (IsLineSelection)
+        {
+            var (owner, stroke, _) = _selection[0];
+            var (ox, oy) = OwnerOffset(owner);
+            return new[] { (stroke.Points[0].X + ox, stroke.Points[0].Y + oy), (stroke.Points[1].X + ox, stroke.Points[1].Y + oy) };
+        }
+        return InkRenderer.SelectionHandles(SelectionBounds());
+    }
+
+    /// <summary>Selects a shape or line that was just drawn, showing only its handles.</summary>
+    private void SelectFreshShape(Stroke stroke)
+    {
+        ClearSelection();
+        foreach (var (owner, view, _, _) in InkOwners())
+        {
+            if (!owner.Contains(stroke)) continue;
+            _selection.Add((owner, stroke, view));
+            _freshShape = true;
+            break;
+        }
+        _overlay.Invalidate();
+    }
+
+    /// <summary>Starts resizing (on a handle) or moving (inside the frame) the current selection.</summary>
+    private bool TryBeginSelectionEdit(StrokePoint p)
+    {
+        if (_selection.Count == 0) return false;
+        var handles = SelectionHandlePoints();
+        var line = IsLineSelection;
+        for (int i = 0; i < handles.Length; i++)
+        {
+            var (hx, hy) = handles[i];
+            if ((hx - p.X) * (hx - p.X) + (hy - p.Y) * (hy - p.Y) > 14 * 14) continue;
+            _gesture = Gesture.Resize;
+            _resizeOffsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+            _resizeSnapshot = _selection.Select(x => (x.Owner, x.Stroke, x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
+            if (line)
+            {
+                _resizeHandle = LineEndHandle + i;
+                return true;
+            }
+            _resizeHandle = i;
+            _resizeGrab = handles[i];
+            _resizeAnchor = handles[(i + 4) % 8];
+            return true;
+        }
+        if (_freshShape) return false; // a fresh shape only takes its handles; elsewhere the pen keeps drawing
+
+        var inside = line
+            ? InkGeometry.HitTest(_selection[0].Stroke, p.X - OwnerOffset(_selection[0].Owner).X, p.Y - OwnerOffset(_selection[0].Owner).Y, 10)
+            : InkRenderer.SelectionFrame(SelectionBounds()).Inflate(6).Contains(p.X, p.Y);
+        if (inside)
+        {
+            _gesture = Gesture.MoveSelection;
+            _moveDx = _moveDy = 0;
+            return true;
+        }
+        return false;
+    }
+
+    private bool IsInScrollStrip(PointerRoutedEventArgs e)
+    {
+        if (!Tools.ScrollStrip || _scrollStrip.ActualWidth <= 0) return false;
+        var pos = e.GetCurrentPoint(_scrollStrip).Position;
+        return pos.X >= -6 && pos.X <= _scrollStrip.ActualWidth + 6 && pos.Y >= 0 && pos.Y <= _scrollStrip.ActualHeight;
+    }
+
+    private Action? FooterActionAt(StrokePoint p)
+    {
+        foreach (var v in _views.OfType<InkBlockView>())
+        {
+            var r = BoundsInColumn(v);
+            if (p.Y < r.Top - 32 || p.Y > r.Bottom) continue; // the combine bar sits just above the area
+            if (v.FooterActionAt(new Point(p.X - r.Left, p.Y - r.Top)) is { } a) return a;
+        }
+        return null;
+    }
+
+    private InkBlockView? ResizeGripAt(StrokePoint p)
+    {
+        foreach (var v in _views.OfType<InkBlockView>())
+        {
+            var r = BoundsInColumn(v);
+            if (v.IsOnResizeGrip(new Point(p.X - r.Left, p.Y - r.Top))) return v;
+        }
+        return null;
+    }
+
+    /// <summary>Ink drawn on an imported PDF page keeps its real colour in dark mode (the page stays white).</summary>
+    private bool StartsOnLightBackground(StrokePoint p)
+    {
+        if (Tools.WriteOverText) return false;
+        foreach (var v in _views.OfType<InkBlockView>())
+        {
+            if (v.AdaptiveInk) continue;
+            var r = BoundsInColumn(v);
+            if (p.Y >= r.Top && p.Y <= r.Bottom) return true;
+        }
+        return false;
     }
 
     private void ContinueInput(PointerRoutedEventArgs e)
@@ -807,7 +1243,7 @@ public sealed class PageEditor : Grid, IBlockHost
                         break;
                     }
                 case Gesture.Lasso:
-                    _live.Add(p);
+                    if (!_rectSelect) _live.Add(p);
                     break;
                 case Gesture.Erase:
                     EraseAt(p);
@@ -816,12 +1252,25 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         var cur = e.GetCurrentPoint(_column);
         var cp = ToPoint(cur);
+
+        // Holding the pen button mid-stroke turns the stroke into a straight line from where it started.
+        if (_gesture == Gesture.Stroke && _liveStroke is not null && e.Pointer.PointerDeviceType == PointerDeviceType.Pen
+            && cur.Properties.IsBarrelButtonPressed && Tools.PenButton == PenButtonAction.StraightLine)
+        {
+            _gesture = Gesture.Shape;
+            _shapeKind = ShapeKind.Line;
+            _liveStroke.Uniform = true;
+        }
+
         switch (_gesture)
         {
             case Gesture.Shape:
                 _live.Clear();
-                var kind = Tools.Tool == InkTool.Line ? ShapeKind.Line : Tools.Shape;
-                _live.AddRange(InkGeometry.Shape(kind, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
+                _live.AddRange(InkGeometry.Shape(_shapeKind, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
+                break;
+            case Gesture.Lasso when _rectSelect:
+                _live.Clear();
+                _live.AddRange(InkGeometry.Shape(ShapeKind.Rectangle, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
                 break;
             case Gesture.MoveSelection:
                 {
@@ -832,6 +1281,12 @@ public sealed class PageEditor : Grid, IBlockHost
                     foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
                     break;
                 }
+            case Gesture.Resize:
+                ApplyResize(cp);
+                break;
+            case Gesture.BlockResize:
+                _resizingBlock?.ResizeTo(_blockResizeStartHeight + (cp.Y - _blockResizeStartY));
+                break;
             case Gesture.Pan:
                 {
                     // Column coordinates move with the scroll, so use the viewport to measure the drag.
@@ -849,12 +1304,62 @@ public sealed class PageEditor : Grid, IBlockHost
         _overlay.Invalidate();
     }
 
+    /// <summary>Scales the selection from the handle opposite the one being dragged (corners keep proportions).</summary>
+    private void ApplyResize(StrokePoint p)
+    {
+        if (_resizeHandle >= LineEndHandle)
+        {
+            // Drag one end of a straight line; the other end stays put.
+            var (owner, stroke, pts, _, view) = _resizeSnapshot[0];
+            var (lox, loy) = _resizeOffsets.TryGetValue(owner, out var lo) ? lo : (0f, 0f);
+            var moved = new List<StrokePoint>(pts);
+            var idx = _resizeHandle - LineEndHandle;
+            moved[idx] = moved[idx] with { X = p.X - lox, Y = p.Y - loy };
+            stroke.Points = moved;
+            view?.Redraw();
+            return;
+        }
+        var (ax, ay) = _resizeAnchor;
+        var (gx, gy) = _resizeGrab;
+        float sx = 1, sy = 1;
+        if (_resizeHandle % 2 == 0)
+        {
+            var v0 = new Vector2(gx - ax, gy - ay);
+            var v = new Vector2(p.X - ax, p.Y - ay);
+            sx = sy = v0.LengthSquared() > 1 ? Vector2.Dot(v, v0) / v0.LengthSquared() : 1;
+        }
+        else if (_resizeHandle is 1 or 5)
+        {
+            sy = Math.Abs(gy - ay) > 1 ? (p.Y - ay) / (gy - ay) : 1;
+        }
+        else
+        {
+            sx = Math.Abs(gx - ax) > 1 ? (p.X - ax) / (gx - ax) : 1;
+        }
+        sx = Math.Clamp(sx, 0.05f, 20f);
+        sy = Math.Clamp(sy, 0.05f, 20f);
+        var widthScale = MathF.Sqrt(sx * sy);
+        foreach (var (owner, stroke, pts, width, _) in _resizeSnapshot)
+        {
+            var (ox, oy) = _resizeOffsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            InkGeometry.ScaleFrom(stroke, pts, ax - ox, ay - oy, sx, sy);
+            stroke.Width = Math.Max(0.3f, width * widthScale);
+        }
+        foreach (var v in _resizeSnapshot.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
+    }
+
     private void EndInput(PointerRoutedEventArgs e)
     {
         if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
         var gesture = _gesture;
         _gesture = Gesture.None;
         _inputLayer.ReleasePointerCapture(e.Pointer);
+        if (_scrollLocked)
+        {
+            _scroll.VerticalScrollMode = ScrollMode.Auto;
+            _scroll.HorizontalScrollMode = ScrollMode.Auto;
+            _scrollLocked = false;
+        }
 
         switch (gesture)
         {
@@ -864,6 +1369,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 {
                     _liveStroke.Points = gesture == Gesture.Stroke ? InkGeometry.Simplify(_live, 0.5f) : new List<StrokePoint>(_live);
                     CommitStroke(_liveStroke);
+                    if (gesture == Gesture.Shape && _live.Count >= 2) SelectFreshShape(_liveStroke);
                 }
                 break;
             case Gesture.Erase:
@@ -882,8 +1388,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 if (_selection.Count > 0)
                 {
                     var last = _live[^1];
-                    var pos = _column.TransformToVisual(_inputLayer).TransformPoint(new Point(last.X, last.Y));
-                    ShowSelectionMenu(pos);
+                    ShowSelectionMenu(ColumnToInputLayer(last.X, last.Y));
                 }
                 break;
             case Gesture.MoveSelection:
@@ -897,6 +1402,37 @@ public sealed class PageEditor : Grid, IBlockHost
                     foreach (var v in moved.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
                     MarkDirty();
                 }
+                else
+                {
+                    // A tap on the selection (or on ink with a finger or mouse) opens its menu.
+                    var b = SelectionBounds();
+                    ShowSelectionMenu(ColumnToInputLayer(b.Right, b.Bottom + InkRenderer.SelectionPad));
+                }
+                break;
+            case Gesture.Resize:
+                {
+                    var before = _resizeSnapshot;
+                    var after = before.Select(x => (x.Owner, x.Stroke, Points: x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
+                    void Apply(List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> state)
+                    {
+                        foreach (var x in state) { x.Stroke.Points = new List<StrokePoint>(x.Points); x.Stroke.Width = x.Width; }
+                        RedrawAll(state.Select(x => x.View));
+                    }
+                    Undo.Push(() => Apply(before), () => Apply(after));
+                    foreach (var v in after.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
+                    _resizeSnapshot = new();
+                    MarkDirty();
+                    break;
+                }
+            case Gesture.BlockResize:
+                if (_resizingBlock is { } block)
+                {
+                    double oldH = _blockResizeStartHeight, newH = block.Block.Height;
+                    block.CommitResize();
+                    if (Math.Abs(oldH - newH) > 0.5)
+                        Undo.Push(() => { block.SetHeight(oldH); MarkDirty(); }, () => { block.SetHeight(newH); MarkDirty(); });
+                }
+                _resizingBlock = null;
                 break;
         }
         _live.Clear();
@@ -904,6 +1440,9 @@ public sealed class PageEditor : Grid, IBlockHost
         _overlay.Invalidate();
         if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) SetInputLayer(false);
     }
+
+    private Point ColumnToInputLayer(float x, float y) =>
+        _column.TransformToVisual(_inputLayer).TransformPoint(new Point(x, y));
 
     private static StrokePoint ToPoint(PointerPoint pp)
     {
@@ -1046,6 +1585,31 @@ public sealed class PageEditor : Grid, IBlockHost
         foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
     }
 
+    private (List<Stroke> Owner, Stroke Stroke, InkBlockView? View)? HitStroke(StrokePoint p, float radius)
+    {
+        foreach (var (owner, view, ox, oy) in InkOwners())
+            for (int i = owner.Count - 1; i >= 0; i--)
+                if (InkGeometry.HitTest(owner[i], p.X - ox, p.Y - oy, radius)) return (owner, owner[i], view);
+        return null;
+    }
+
+    /// <summary>Selects a touched stroke plus the strokes crossing it (so a tap picks up a whole letter or word piece).</summary>
+    private void SelectAround((List<Stroke> Owner, Stroke Stroke, InkBlockView? View) hit)
+    {
+        ClearSelection();
+        var b = InkGeometry.Bounds(hit.Stroke).Inflate(4);
+        foreach (var s in hit.Owner)
+        {
+            var o = InkGeometry.Bounds(s);
+            var overlaps = s == hit.Stroke || (o.X <= b.Right && o.Right >= b.X && o.Y <= b.Bottom && o.Bottom >= b.Y);
+            if (!overlaps) continue;
+            _selection.Add((hit.Owner, s, hit.View));
+            hit.View?.Selected.Add(s);
+        }
+        hit.View?.Redraw();
+        _overlay.Invalidate();
+    }
+
     public void SelectAllInk()
     {
         ClearSelection();
@@ -1061,6 +1625,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     public void ClearSelection()
     {
+        _freshShape = false;
         if (_selection.Count == 0) return;
         foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct())
         {
@@ -1084,28 +1649,83 @@ public sealed class PageEditor : Grid, IBlockHost
         return r;
     }
 
+    private static readonly uint[] ExtraSelectionColors = { 0xFF1E9E4A, 0xFFF08C1E, 0xFF9C27B0, 0xFF5F6368 };
+
+    /// <summary>
+    /// The menu on selected ink: convert, copy, cut, delete and colour. (Drag the eight handles around the
+    /// selection to resize it, or drag inside it to move it.)
+    /// </summary>
     private void ShowSelectionMenu(Point at)
     {
-        var menu = new MenuFlyout();
-        void Item(string text, string glyph, Action a)
+        var flyout = new Flyout();
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        void Action(string icon, string text, Action a)
         {
-            var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            it.Click += (_, _) => a();
-            menu.Items.Add(it);
+            var b = new Button
+            {
+                Content = new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new Icon(icon, 18) { HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock { Text = text, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center },
+                    },
+                },
+                MinWidth = 62, Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            };
+            b.Click += (_, _) => { flyout.Hide(); a(); };
+            actions.Children.Add(b);
         }
-        Item("Convert to text", "", () => _ = ConvertSelectionToTextAsync());
-        Item("Copy", "", CopySelection);
-        Item("Cut", "", () => { CopySelection(); DeleteSelection(); });
-        Item("Delete", "", DeleteSelection);
-        var colors = new MenuFlyoutSubItem { Text = "Colour", Icon = new FontIcon { Glyph = "" } };
-        foreach (var (name, c) in new[] { ("Black", 0xFF000000u), ("Blue", 0xFF1F5FE0u), ("Red", 0xFFE02020u), ("Green", 0xFF1E9E4Au) })
+        Action(IconPaths.Type, "To text", () => _ = ConvertSelectionToTextAsync());
+        Action(IconPaths.Copy, "Copy", CopySelection);
+        Action(IconPaths.Scissors, "Cut", () => { CopySelection(); DeleteSelection(); });
+        Action(IconPaths.Trash, "Delete", DeleteSelection);
+
+        var colors = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(6, 8, 6, 2) };
+        foreach (var c in Tools.PenPresets.Concat(ExtraSelectionColors).Distinct())
         {
-            var it = new MenuFlyoutItem { Text = name };
-            it.Click += (_, _) => RecolorSelection(c);
-            colors.Items.Add(it);
+            var color = c;
+            var sw = new Button
+            {
+                Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(InkRenderer.ToColor(InkRenderer.DisplayColor(color) | 0xFF000000)),
+                BorderBrush = InkToolbar.Res("ControlStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            };
+            ToolTipService.SetToolTip(sw, "Recolour the selection");
+            sw.Click += (_, _) => { RecolorSelection(color); flyout.Hide(); };
+            colors.Children.Add(sw);
         }
-        menu.Items.Add(colors);
-        menu.ShowAt(_inputLayer, new FlyoutShowOptions { Position = at, ShowMode = FlyoutShowMode.Standard });
+
+        var picker = new ColorPicker
+        {
+            IsAlphaEnabled = false, IsMoreButtonVisible = false, IsColorChannelTextInputVisible = false, IsHexInputVisible = true,
+            Visibility = Visibility.Collapsed,
+        };
+        var apply = new Button
+        {
+            Content = "Apply colour", HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed,
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+        };
+        apply.Click += (_, _) =>
+        {
+            var col = picker.Color;
+            RecolorSelection(InkColors.Join(255, col.R, col.G, col.B));
+            flyout.Hide();
+        };
+        var more = new Button
+        {
+            Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            Content = new Icon(IconPaths.Palette, 16), BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+        ToolTipService.SetToolTip(more, "Another colour");
+        more.Click += (_, _) => { picker.Visibility = Visibility.Visible; apply.Visibility = Visibility.Visible; };
+        colors.Children.Add(more);
+
+        flyout.Content = new StackPanel { Children = { actions, colors, picker, apply }, Spacing = 4 };
+        flyout.ShowAt(_inputLayer, new FlyoutShowOptions { Position = at, ShowMode = FlyoutShowMode.Standard });
     }
 
     private void RecolorSelection(uint color)
@@ -1313,8 +1933,8 @@ public sealed class PageEditor : Grid, IBlockHost
             if (_selection.Any(x => x.Stroke == s))
             {
                 var halo = s.Clone();
-                halo.Color = 0x551F5FE0; halo.Width += 6; halo.Uniform = true; halo.Tool = StrokeTool.Pen;
-                InkRenderer.DrawStroke(ds, halo, offset);
+                halo.Color = 0x551F5FE0; halo.Width += 6; halo.Uniform = true; halo.Fill = 0; halo.Tool = StrokeTool.Pen;
+                InkRenderer.DrawStroke(ds, halo, offset, adaptive: false);
             }
             InkRenderer.DrawStroke(ds, s, offset);
         }
@@ -1329,44 +1949,157 @@ public sealed class PageEditor : Grid, IBlockHost
             {
                 var tmp = _liveStroke.Clone();
                 tmp.Points = new List<StrokePoint>(_live);
-                InkRenderer.DrawStroke(ds, tmp, offset);
+                InkRenderer.DrawStroke(ds, tmp, offset, adaptive: _liveAdaptive);
             }
         }
 
         if (_selection.Count > 0)
-            InkRenderer.DrawSelection(ds, SelectionBounds(), offset);
+        {
+            if (IsLineSelection) InkRenderer.DrawHandles(ds, SelectionHandlePoints(), offset);
+            else InkRenderer.DrawSelection(ds, SelectionBounds(), offset, frame: !_freshShape);
+        }
     }
 
     // =====================================================================================  menus
 
-    private MenuFlyout BuildMoreMenu()
+    /// <summary>
+    /// The toolbar's … panel. It's a flyout of switches rather than a menu, so flipping a setting doesn't close it.
+    /// </summary>
+    private Flyout BuildMoreMenu()
     {
-        var menu = new MenuFlyout();
-        var writeOver = new ToggleMenuFlyoutItem { Text = "Write over text", IsChecked = Tools.WriteOverText };
-        writeOver.Click += (_, _) => Tools.SetWriteOverText(writeOver.IsChecked);
-        var mouse = new ToggleMenuFlyoutItem { Text = "Draw with mouse and touch", IsChecked = Tools.DrawWithMouseAndTouch };
-        mouse.Click += (_, _) => Tools.SetDrawWithMouseAndTouch(mouse.IsChecked);
-        menu.Opening += (_, _) =>
-        {
-            writeOver.IsChecked = Tools.WriteOverText;
-            mouse.IsChecked = Tools.DrawWithMouseAndTouch;
-        };
-        menu.Items.Add(writeOver);
-        menu.Items.Add(mouse);
-        menu.Items.Add(new MenuFlyoutSeparator());
+        var flyout = new Flyout();
+        var panel = new StackPanel { Spacing = 2, Width = 340 };
+        var refresh = new List<Action>();
 
-        void Item(string text, string glyph, Action a)
+        void Header(string text) => panel.Children.Add(new TextBlock
         {
-            var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            it.Click += (_, _) => a();
-            menu.Items.Add(it);
+            Text = text, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Opacity = 0.7,
+            Margin = new Thickness(4, panel.Children.Count == 0 ? 0 : 10, 4, 2),
+        });
+
+        Grid Row(string text, FrameworkElement control)
+        {
+            var g = new Grid { ColumnSpacing = 12, Padding = new Thickness(4, 2, 0, 2), MinHeight = 36 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            control.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(control, 1);
+            g.Children.Add(control);
+            panel.Children.Add(g);
+            return g;
         }
-        Item("Convert selection to text", "", () => _ = ConvertSelectionToTextAsync());
-        Item("Select all ink", "", SelectAllInk);
-        Item("Delete selection", "", DeleteSelection);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        Item("Insert drawing area", "", () => InsertInkBlock());
-        Item("Insert divider", "", () => InsertBlock(BlockType.Divider));
-        return menu;
+
+        void Toggle(string text, Func<bool> get, Action<bool> set)
+        {
+            var ts = new ToggleSwitch { IsOn = get(), OnContent = "", OffContent = "", MinWidth = 0, Width = 52 };
+            ts.Toggled += (_, _) => { if (ts.IsOn != get()) set(ts.IsOn); };
+            refresh.Add(() => ts.IsOn = get());
+            Row(text, ts);
+        }
+
+        void Choice(string text, string[] options, Func<int> get, Action<int> set)
+        {
+            var cb = new ComboBox { ItemsSource = options, SelectedIndex = get(), Width = 150 };
+            cb.SelectionChanged += (_, _) => { if (cb.SelectedIndex >= 0 && cb.SelectedIndex != get()) set(cb.SelectedIndex); };
+            refresh.Add(() => cb.SelectedIndex = get());
+            Row(text, cb);
+        }
+
+        void Command(string icon, string text, Action a)
+        {
+            var b = new Button
+            {
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 12,
+                    Children = { new Icon(icon, 16), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } },
+                },
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+                Padding = new Thickness(6, 7, 6, 7), CornerRadius = new CornerRadius(6),
+            };
+            b.Click += (_, _) => { flyout.Hide(); a(); };
+            panel.Children.Add(b);
+        }
+
+        Header("Writing");
+        Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
+        Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
+        Toggle("Pen scroll strip on the right", () => Tools.ScrollStrip, Tools.SetScrollStrip);
+
+        Header("Pen button");
+        Choice("Hold while writing", new[] { "Straight line", "Lasso select" },
+            () => Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
+            i => Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine));
+        Toggle("Double-press to swap eraser and last tool", () => Tools.DoublePressSwapsEraser, Tools.SetDoublePressSwapsEraser);
+
+        Header("Toolbar and drawing areas");
+        Choice("Toolbar while writing", new[] { "Stay open", "Shrink to tool" },
+            () => Tools.ToolbarAutoCollapse ? 1 : 0,
+            i => { Tools.SetToolbarAutoCollapse(i == 1); if (i == 0) _toolbar.SetCollapsed(false); });
+        Choice("Trim margin", new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
+            () => Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
+            i => Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }));
+
+        panel.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 4), Background = InkToolbar.Res("DividerStrokeColorDefaultBrush") });
+        Command(IconPaths.Type, "Convert selection to text", () => _ = ConvertSelectionToTextAsync());
+        Command(IconPaths.Lasso, "Select all ink", SelectAllInk);
+        Command(IconPaths.Trash, "Delete selection", DeleteSelection);
+        Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
+        Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
+
+        flyout.Content = new ScrollViewer { Content = panel, MaxHeight = 640, Padding = new Thickness(0, 0, 8, 0) };
+        flyout.Opening += (_, _) => { foreach (var r in refresh) r(); };
+        return flyout;
+    }
+
+    // =====================================================================================  importing into this page
+
+    private int InsertionIndex() => _focused is null ? _views.Count : IndexOf(_focused) + 1;
+
+    /// <summary>Adds the pages of a PDF to this page as drawing areas (you pick which pages first).</summary>
+    private async Task ImportPdfIntoPageAsync()
+    {
+        if (_page is null || App.Window is null) return;
+        var files = await new Services.Dialogs(App.Window).PickOpenFilesAsync(false, ".pdf");
+        if (files.Count == 0) return;
+        try
+        {
+            var pages = await Services.PdfPagePicker.PickAsync(files[0], XamlRoot);
+            if (pages is null || pages.Count == 0) return;
+            Message?.Invoke("Importing PDF…", InfoBarSeverity.Informational);
+            var blocks = await Services.PdfImporter.RenderPagesAsync(files[0], pages);
+            var at = InsertionIndex();
+            foreach (var b in blocks) InsertBlockAt(at++, b);
+            Message?.Invoke($"Added {blocks.Count} PDF page(s) to this page. Write on them with your pen.", InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            App.Log("PDF import into page failed: " + ex);
+            Message?.Invoke("Couldn't import that PDF: " + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>Adds the contents of Markdown files to this page.</summary>
+    private async Task ImportMarkdownIntoPageAsync()
+    {
+        if (_page is null || App.Window is null) return;
+        var files = await new Services.Dialogs(App.Window).PickOpenFilesAsync(true, ".md", ".markdown", ".txt");
+        if (files.Count == 0) return;
+        var importer = new Core.Import.MarkdownImporter(App.Library);
+        var at = InsertionIndex();
+        foreach (var f in files)
+        {
+            try
+            {
+                var parsed = importer.Parse(await File.ReadAllTextAsync(f), Path.GetFileNameWithoutExtension(f), Path.GetDirectoryName(f));
+                foreach (var b in parsed.Blocks) InsertBlockAt(at++, b);
+            }
+            catch (Exception ex)
+            {
+                Message?.Invoke($"Couldn't import {Path.GetFileName(f)}: {ex.Message}", InfoBarSeverity.Error);
+            }
+        }
     }
 }
