@@ -11,22 +11,44 @@ namespace Quill.App.Services;
 /// </summary>
 public static class PdfImporter
 {
-    private const uint RenderWidth = 1600; // px; 2x the 800 DIP page column for crisp output
+    private const uint RenderWidth = 2400; // px; 3x the 800 DIP page column so pages stay sharp when zoomed in
 
-    public static async Task<Page> ImportAsync(string path, string sectionId, IProgress<(int Done, int Total)>? progress = null)
+    /// <summary>
+    /// Imports <paramref name="pages"/> (0-based; all pages when null) of the PDF at <paramref name="path"/> as a new
+    /// page in <paramref name="sectionId"/> and saves it.
+    /// </summary>
+    public static async Task<Page> ImportAsync(string path, string sectionId, IReadOnlyList<uint>? pages = null, IProgress<(int Done, int Total)>? progress = null)
     {
-        var file = await StorageFile.GetFileFromPathAsync(path);
-        var pdf = await PdfDocument.LoadFromFileAsync(file);
         var page = new Page
         {
             SectionId = sectionId,
             Title = Path.GetFileNameWithoutExtension(path),
             SortOrder = App.Library.Store.GetPages(sectionId).Select(p => p.SortOrder).DefaultIfEmpty(-1).Max() + 1,
         };
-
-        for (uint i = 0; i < pdf.PageCount; i++)
+        foreach (var b in await RenderPagesAsync(path, pages, progress))
         {
-            using var pdfPage = pdf.GetPage(i);
+            b.PageId = page.Id;
+            page.Blocks.Add(b);
+        }
+        if (page.Blocks.Count == 0) page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Paragraph });
+        App.Library.Store.SavePage(page);
+        return page;
+    }
+
+    /// <summary>
+    /// Renders PDF pages into drawing-area blocks (page image as background), e.g. to add them to an existing note.
+    /// <paramref name="pages"/> are 0-based indexes; null means every page.
+    /// </summary>
+    public static async Task<List<Block>> RenderPagesAsync(string path, IReadOnlyList<uint>? pages = null, IProgress<(int Done, int Total)>? progress = null)
+    {
+        var file = await StorageFile.GetFileFromPathAsync(path);
+        var pdf = await PdfDocument.LoadFromFileAsync(file);
+        var indexes = (pages ?? Enumerable.Range(0, (int)pdf.PageCount).Select(i => (uint)i).ToList())
+            .Where(i => i < pdf.PageCount).ToList();
+        var blocks = new List<Block>();
+        for (int n = 0; n < indexes.Count; n++)
+        {
+            using var pdfPage = pdf.GetPage(indexes[n]);
             using var stream = new InMemoryRandomAccessStream();
             await pdfPage.RenderToStreamAsync(stream, new PdfPageRenderOptions
             {
@@ -43,20 +65,16 @@ public static class PdfImporter
             var rel = App.Library.SaveAttachment(bytes, ".png");
             var w = pdfPage.Size.Width;
             var h = pdfPage.Size.Height;
-            var displayHeight = Core.Export.PageLayout.ContentWidth * h / Math.Max(1, w);
-            page.Blocks.Add(new Block
+            blocks.Add(new Block
             {
-                PageId = page.Id,
                 Type = BlockType.Ink,
                 ImagePath = rel,
                 ImageWidth = RenderWidth,
                 ImageHeight = RenderWidth * h / Math.Max(1, w),
-                Height = displayHeight,
+                Height = Core.Export.PageLayout.ContentWidth * h / Math.Max(1, w),
             });
-            progress?.Report(((int)i + 1, (int)pdf.PageCount));
+            progress?.Report((n + 1, indexes.Count));
         }
-        if (page.Blocks.Count == 0) page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Paragraph });
-        App.Library.Store.SavePage(page);
-        return page;
+        return blocks;
     }
 }

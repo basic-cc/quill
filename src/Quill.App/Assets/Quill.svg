@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5B8CFF"/>
+      <stop offset="1" stop-color="#3B3FD0"/>
+    </linearGradient>
+    <linearGradient id="vane" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E4ECFF"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/>
+      <stop offset=".5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#shine)"/>
+  <!-- ink line -->
+  <path d="M58 200 C 92 188, 118 214, 150 202 S 196 190, 206 196" fill="none" stroke="#A9C3FF" stroke-width="10" stroke-linecap="round" opacity=".9"/>
+  <!-- feather vane -->
+  <path d="M70 184 C 78 128, 132 70, 206 46 C 200 92, 170 140, 92 178 Z" fill="url(#vane)"/>
+  <!-- barb notches -->
+  <path d="M206 46 L 176 84 L 196 80 Z M 190 104 L 160 118 L 178 122 Z M 160 142 L 132 146 L 146 154 Z" fill="#4E6FEA" opacity=".55"/>
+  <!-- shaft -->
+  <path d="M60 196 L 196 58" stroke="#3F4FD8" stroke-width="5" stroke-linecap="round"/>
+  <!-- nib -->
+  <path d="M52 206 L 62 186 L 72 196 Z" fill="#FFFFFF"/>
+</svg>
