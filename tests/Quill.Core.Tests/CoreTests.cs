@@ -323,3 +323,22 @@ public class MathTests
         Assert.Contains("/Image", System.Text.Encoding.Latin1.GetString(bytes));
     }
 }
+
+public class PageRangeTests
+{
+    [Theory]
+    [InlineData("1-3, 5", 10, new[] { 0, 1, 2, 4 })]
+    [InlineData("8-", 10, new[] { 7, 8, 9 })]
+    [InlineData("-2", 10, new[] { 0, 1 })]
+    [InlineData("3 1 2 2", 10, new[] { 0, 1, 2 })]
+    [InlineData("5-3", 10, new[] { 2, 3, 4 })]
+    [InlineData("9-20", 10, new[] { 8, 9 })]
+    [InlineData("", 10, new int[0])]
+    public void Parses(string text, int count, int[] expected) => Assert.Equal(expected, PageRanges.Parse(text, count));
+
+    [Fact]
+    public void RejectsJunk() => Assert.Null(PageRanges.Parse("1-x", 10));
+
+    [Fact]
+    public void FormatsCompactly() => Assert.Equal("1-3, 5, 7-8", PageRanges.Format(new[] { 0, 1, 2, 4, 6, 7 }));
+}
