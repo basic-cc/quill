@@ -43,9 +43,12 @@ public sealed class MarkdownExporter
                     foreach (var line in b.Text.Replace("\r", "").Split('\n')) sb.Append("> ").AppendLine(line);
                     break;
                 case BlockType.Code:
-                    sb.AppendLine("```").AppendLine(b.Text.Replace("\r", "")).AppendLine("```");
+                    sb.Append("```").AppendLine(b.Language ?? "").AppendLine(b.Text.Replace("\r", "")).AppendLine("```");
                     break;
                 case BlockType.Divider: sb.AppendLine("---"); break;
+                case BlockType.Math:
+                    sb.AppendLine("$$").AppendLine(b.Text.Replace("\r", "").Trim()).AppendLine("$$");
+                    break;
                 case BlockType.Ink:
                     {
                         inkIndex++;
