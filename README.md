@@ -1,115 +1,107 @@
+<!-- App icon goes here once it lands in the repo: <img src="docs/assets/icon.png" width="72" alt=""> -->
+
 # Quill
 
-A Windows notebook built for the pen. You type by default, and the moment the pen touches the page it writes ink.
-It sits somewhere between Apple Notes on the iPad, Google Docs and OneNote, with more structure than OneNote:
+**Actually good stylus and text hybrid notetaking.**
 
-**Notebooks → Sections → Pages → Blocks** (text, headings, lists, checklists, quotes, code, dividers, images and drawing areas).
+Type. Pick up the pen. Write. No mode switch, no canvas to open, no separate ink layer. Windows, local-only.
 
-Built with WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D for ink rendering and SQLite for storage. Local only.
+## Download
 
-## Run it
+| | |
+| --- | --- |
+| **[Quill-x64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-x64.exe)** | Intel / AMD. Most Surface Pro models. **Use this if unsure.** |
+| [Quill-ARM64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-ARM64.exe) | Snapdragon. Surface Pro 11 and later, Surface Laptop 7. |
 
-You need Windows 10 (1809) or later.
+One file. No installer, no runtime, no account. Download it and run it. Windows 10 1809 or later.
 
-### Option A: Visual Studio 2022/2026
+Not sure which? **Settings → System → About → System type.** "x64-based processor" means x64. "ARM-based processor" means ARM64.
 
-1. Install Visual Studio with the **.NET desktop development** workload and the **WinUI application development** (Windows App SDK) component.
-   Make sure the **.NET 10 SDK** is installed (`dotnet --list-sdks`).
-2. Open `Quill.sln`.
-3. Pick the platform in the toolbar: **x64** for Intel/AMD Surfaces, **ARM64** for Snapdragon Surfaces (Surface Pro 11 and later).
-4. Make sure **Quill.App** is the startup project (right-click it, then *Set as Startup Project*) and press **F5**.
+Windows SmartScreen will warn about an unsigned app the first time: **More info → Run anyway.**
+To keep it in the Start menu, move `Quill.exe` somewhere permanent (for example `%LOCALAPPDATA%\Programs\Quill`) and pin it.
+All releases and checksums: [Releases](https://github.com/basic-cc/quill/releases).
 
-### Option B: command line
+---
+
+![Quill](docs/assets/screenshot-placeholder.svg)
+
+## What it is
+
+- **Text and ink on the same page.** You type by default. When the pen touches the page, it writes. Below a block, between blocks, or over text.
+- **Ink that grows.** Drawing areas open where the pen lands and extend as you write.
+- **Real pen support.** Pressure, eraser end, barrel-button lasso. Fingers scroll, they don't scribble.
+- **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
+- **Structure.** Notebooks, sections, pages. Blocks for text, headings, lists, checklists, quotes, code, images and drawings.
+- **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate.
+- **Local.** One SQLite file on your disk. No sync service, no telemetry. Daily zip backups, point them at any folder.
+
+## Pen
+
+| Action | Result |
+| --- | --- |
+| Pen down below or between blocks | New drawing area, already writing |
+| Pen down on text | Drawing area below that block. **… → Write over text** annotates on top instead |
+| Eraser end | Erases strokes |
+| Barrel button + circle | Lasso. Convert to text, copy, cut, delete, recolour, move |
+| Finger or mouse | Scroll and select. **… → Draw with mouse and touch** to change |
+
+Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, line, shapes, lasso, colours, move, paste.
+
+## Keyboard
+
+| Keys | Result |
+| --- | --- |
+| `#` `##` `###` + space | Heading 1 / 2 / 3 |
+| `-` + space | Bullet list |
+| `1.` + space | Numbered list |
+| `[]` + space | Checklist |
+| `>` + space | Quote |
+| ```` ``` ```` | Code block |
+| `---` | Divider |
+| `Enter` | New block |
+| `Tab` / `Shift+Tab` | Indent / outdent list item |
+| `Ctrl+Enter` | Toggle checklist item |
+| `Ctrl+Alt+1` `2` `3` | Heading 1 / 2 / 3 |
+| `Ctrl+Alt+0` | Body text |
+
+Markdown shortcuts work at the start of a block.
+
+## Your data
+
+Notes live in `%LOCALAPPDATA%\Quill\` (`quill.db` plus `attachments\`). Replacing or deleting `Quill.exe` never touches them.
+Backups go to `Documents\Quill Backups` daily, 14 kept. Change folder, frequency and count in **Library → Backup settings**.
+Restoring backs up the current state first.
+
+Handwriting recognition uses the Windows recogniser. If Convert to text fails, add a handwriting language under
+**Settings → Time & language → Language & region → your language → Language options → Handwriting**.
+
+More detail: [docs/guide.md](docs/guide.md).
+
+## Build from source
+
+Requires Windows, the .NET 10 SDK, and Visual Studio 2022/2026 with the **WinUI application development** workload (or just the SDK for the command line).
 
 ```powershell
+git clone https://github.com/basic-cc/quill
+cd quill
 dotnet run --project src/Quill.App -p:Platform=x64      # or -p:Platform=ARM64
 ```
 
-### Option C: install the latest build and keep it updated (recommended)
-
-Every push to `main` is built by GitHub Actions. The updater downloads the newest successful build for your
-machine (ARM64 or x64), installs it to `%LOCALAPPDATA%\Programs\Quill`, adds a Start menu shortcut and launches it.
-Your notes (in `%LOCALAPPDATA%\Quill`) are never touched.
-
-One-time setup in PowerShell (the repo is private, so the GitHub CLI handles sign-in):
+In Visual Studio: open `Quill.sln`, pick **x64** or **ARM64**, set **Quill.App** as startup project, press F5.
 
 ```powershell
-winget install --id GitHub.cli
-gh auth login            # choose GitHub.com, HTTPS, sign in with a browser
+dotnet test tests/Quill.Core.Tests   # core tests, any OS
 ```
 
-First install, from any PowerShell window:
+Single-file release build, same as CI:
 
 ```powershell
-gh api repos/basic-cc/quill/contents/scripts/update-quill.ps1 -H "Accept: application/vnd.github.raw" > "$env:TEMP\update-quill.ps1"
-powershell -ExecutionPolicy Bypass -File "$env:TEMP\update-quill.ps1" -RegisterAtSignIn
+dotnet publish src/Quill.App -c Release -p:Platform=x64 -p:SelfContained=true -p:PublishSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -o out
 ```
 
-(Or download `Quill-ARM64`/`Quill-x64` from the latest run under **Actions → Build**, unzip, and double-click **Update Quill.cmd**.)
+Stack: WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D, SQLite. Layout and release process: [docs/development.md](docs/development.md).
 
-After that you never need to do anything:
+## License
 
-- `-RegisterAtSignIn` (above) checks for a new build every time you sign in to Windows. Remove it with `-UnregisterAtSignIn`.
-- Quill itself checks every few hours and shows **Update available → Update and restart**.
-- You can always double-click **Update Quill.cmd** in `%LOCALAPPDATA%\Programs\Quill` to update on demand
-  (`-Force` reinstalls, `-NoLaunch` doesn't start Quill afterwards).
-
-## Using it
-
-| You do | Quill does |
-| --- | --- |
-| Type | Text goes into the current block. Enter makes a new block. |
-| Put the pen down below or between blocks | A drawing area opens right there and you're writing. It grows as you write. |
-| Put the pen down on text | A drawing area opens just below that block. (Turn on **… → Write over text** to annotate on top of the text instead.) |
-| Flip the pen (eraser end) | Erases whole strokes. |
-| Hold the pen's barrel button and circle ink | Lasso select. Then **Convert to text**, copy, cut, delete, recolour, or drag to move. |
-| Finger or mouse | Scrolls and selects (no accidental ink). **… → Draw with mouse and touch** if you want them to draw. |
-
-**Toolbar:** undo, redo · pen (tap again for ballpoint / fountain / pencil and thickness) · highlighter · eraser · straight line ·
-shapes (rectangle, ellipse, triangle, arrow) · lasso · black / blue / red + custom colour · move (pen scrolls) · paste · more.
-
-**Markdown shortcuts** at the start of a block: `# `, `## `, `### ` headings · `- ` bullets · `1. ` numbers · `[] ` checklist ·
-`> ` quote · ```` ``` ```` code · `---` divider. Tab / Shift+Tab indent list items. Ctrl+Enter ticks a checklist item.
-Ctrl+Alt+1/2/3/0 set heading 1/2/3/text.
-
-**Search** (top left) covers page titles, text, and handwriting (Quill recognises your ink in the background so you can search it).
-
-**Library menu** (… at the bottom left; also right-click any notebook/section/page):
-
-- Export a page, section or whole notebook to **PDF** (vector text and ink) or **Markdown** (ink saved as SVG next to the `.md`).
-- Import **Markdown** files, or a **PDF** to annotate (each PDF page becomes a drawing area with the page behind your ink).
-- **Backups:** daily zip snapshots to `Documents\Quill Backups` by default (keeps 14). Change the folder, frequency or count in
-  *Backup settings*; pointing it at a OneDrive/Dropbox folder gives you an off-device copy. *Restore from backup* backs up your
-  current notes first, so a restore can be undone.
-
-Handwriting recognition uses Windows' built-in recogniser. If Convert to text says it couldn't read your writing, add a
-handwriting language under **Settings → Time & language → Language & region → (your language) → Language options → Handwriting**.
-
-## Where your data lives
-
-`%LOCALAPPDATA%\Quill\` holds `quill.db` (SQLite) and `attachments\` (images, imported PDF pages).
-Set the `QUILL_DATA` environment variable to use another folder (handy for testing).
-
-## Project layout
-
-```
-src/Quill.Core     Models, SQLite store + full-text search, ink geometry, PDF/Markdown export, Markdown import, backups.
-                   Plain .NET 10, no Windows dependencies, fully unit tested.
-src/Quill.App      WinUI 3 app. The UI is written in C# (no .xaml pages).
-  Editor/          PageEditor (block stream + pen routing), TextBlockView, InkBlockView, image/divider blocks
-  Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
-  Services/        Dialogs/pickers, PDF import
-tests/             xUnit tests for Quill.Core
-```
-
-`dotnet test tests/Quill.Core.Tests` runs the core tests on any OS. The app also compiles on Linux/macOS
-(`dotnet build src/Quill.App`) as a type check, but only runs on Windows.
-
-## Roadmap
-
-- [x] Phase 1: notebook tree, text blocks, ink blocks + toolbar, search, autosave
-- [x] Phase 2: PDF and Markdown export
-- [x] Phase 3: scheduled zip backups with restore
-- [x] Phase 4: Markdown and PDF import
-- [ ] Phase 5: inline bold/italic/links, drag to reorder blocks and pages, tags, templates, dark-mode paper, partial (pixel) eraser,
-      tables, page thumbnails
+Copyright © 2026 basic-cc. All rights reserved. The source is published for reference; no license to copy, modify or redistribute it is granted.
