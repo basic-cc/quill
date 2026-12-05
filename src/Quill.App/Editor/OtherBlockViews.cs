@@ -116,6 +116,19 @@ public sealed class InkBlockView : Grid, IBlockView
         ApplyHeight();
     }
 
+    /// <summary>Renders the ink at <paramref name="scale"/> times the normal resolution (used while zoomed in).</summary>
+    public void SetResolutionScale(float scale)
+    {
+        // Keep the backing surface within GPU texture limits.
+        var raster = XamlRoot?.RasterizationScale ?? 1.0;
+        var largest = Math.Max(PageLayout.ContentWidth, Math.Max(1, ActualHeight)) * raster;
+        var cap = (float)Math.Max(1, 8192 / largest);
+        var target = Math.Clamp(scale, 0.25f, Math.Min(4f, cap));
+        if (Math.Abs(_canvas.DpiScale - target) < 0.01f) return;
+        try { _canvas.DpiScale = target; }
+        catch (Exception ex) { App.Log("DpiScale failed: " + ex.Message); }
+    }
+
     private double BackgroundHeight =>
         Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;
 

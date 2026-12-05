@@ -46,6 +46,8 @@ public sealed class App : Application, IXamlMetadataProvider
         Backups = new BackupService(Library);
 
         Window = new MainWindow();
+        try { Window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Quill.ico")); }
+        catch (Exception ex) { Log("Couldn't set window icon: " + ex.Message); }
         Window.Activate();
     }
 

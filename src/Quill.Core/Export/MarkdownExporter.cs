@@ -46,6 +46,9 @@ public sealed class MarkdownExporter
                     sb.AppendLine("```").AppendLine(b.Text.Replace("\r", "")).AppendLine("```");
                     break;
                 case BlockType.Divider: sb.AppendLine("---"); break;
+                case BlockType.Math:
+                    sb.AppendLine("$$").AppendLine(b.Text.Replace("\r", "").Trim()).AppendLine("$$");
+                    break;
                 case BlockType.Ink:
                     {
                         inkIndex++;

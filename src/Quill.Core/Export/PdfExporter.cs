@@ -185,6 +185,9 @@ public sealed class PdfExporter
                     G.DrawLine(new XPen(XColors.LightGray, 0.8), Margin, _y + 7, Margin + ContentW, _y + 7);
                     _y += 14;
                     break;
+                case BlockType.Math:
+                    WriteMath(b);
+                    break;
                 case BlockType.Ink:
                     WriteInk(b);
                     break;
@@ -279,6 +282,27 @@ public sealed class PdfExporter
             }
             bg?.Dispose();
             _y += 6;
+        }
+
+        private void WriteMath(Block b)
+        {
+            Equations.MathImage? math = null;
+            try { math = Equations.MathRenderer.Render(b.Text, 20, 0xFF000000, 4); }
+            catch { /* fall back to the LaTeX source below */ }
+            if (math is null || math.Png.Length == 0)
+            {
+                if (!string.IsNullOrWhiteSpace(b.Text)) WriteWrapped(b.Text, Mono, XBrushes.Black, Margin, ContentW, 1.3);
+                return;
+            }
+            using var stream = new MemoryStream(math.Png);
+            using var img = XImage.FromStream(stream);
+            var w = math.Width * InkScale;
+            var h = math.Height * InkScale;
+            if (w > ContentW) { h *= ContentW / w; w = ContentW; }
+            _y += 4;
+            Ensure(h);
+            G.DrawImage(img, Margin + (ContentW - w) / 2, _y, w, h);
+            _y += h + 6;
         }
 
         private void WriteImage(Block b)

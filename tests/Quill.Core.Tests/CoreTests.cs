@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using Quill.Core;
 using Quill.Core.Backup;
+using Quill.Core.Commands;
+using Quill.Core.Equations;
 using Quill.Core.Export;
 using Quill.Core.Import;
 using Quill.Core.Ink;
@@ -418,4 +420,121 @@ public class InkTests
         var ell = InkGeometry.Shape(ShapeKind.Ellipse, 0, 0, 10, 10);
         Assert.True(ell.Count > 30);
     }
+}
+
+public class SlashCommandTests
+{
+    [Fact]
+    public void EmptyQueryListsEverything() => Assert.Equal(SlashCommands.All.Count, SlashCommands.Filter("").Count);
+
+    [Theory]
+    [InlineData("h1", "Heading 1")]
+    [InlineData("head", "Heading 1")]
+    [InlineData("latex", "Math equation")]
+    [InlineData("math", "Math equation")]
+    [InlineData("code", "Code")]
+    [InlineData("todo", "Checklist")]
+    [InlineData("cal", "Date")]
+    [InlineData("draw", "Drawing area")]
+    [InlineData("div", "Divider")]
+    public void FilterRanksTheObviousMatchFirst(string query, string expected) =>
+        Assert.Equal(expected, SlashCommands.Filter(query)[0].Title);
+
+    [Fact]
+    public void FilterReturnsNothingForGibberish() => Assert.Empty(SlashCommands.Filter("zzqx"));
+
+    [Theory]
+    [InlineData("/", 1, 0)]
+    [InlineData("/hea", 4, 0)]
+    [InlineData("see /code", 9, 4)]
+    [InlineData("and/or", 6, -1)]        // a slash inside a word is not a command
+    [InlineData("/ x", 3, -1)]           // "/ " closes the menu
+    [InlineData("/heading 1", 10, 0)]    // spaces inside the query are fine
+    [InlineData("/a\nb", 4, -1)]
+    [InlineData("hello", 5, -1)]
+    public void FindTrigger(string text, int caret, int expected) =>
+        Assert.Equal(expected, SlashCommands.FindTrigger(text, caret));
+}
+
+public class MathTests
+{
+    [Fact]
+    public void RendersLatexToPng()
+    {
+        var img = MathRenderer.Render(@"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", 20, 0xFF000000, 2);
+        Assert.NotNull(img);
+        Assert.Null(img!.Error);
+        Assert.True(img.Width > 60 && img.Height > 20, $"{img.Width}x{img.Height}");
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, img.Png.Take(4).ToArray());
+    }
+
+    [Fact]
+    public void ReportsSyntaxErrorsButStillRenders()
+    {
+        var img = MathRenderer.Render(@"\frac{1}{", 20);
+        Assert.NotNull(img);
+        Assert.False(string.IsNullOrEmpty(img!.Error));
+        Assert.True(img.Png.Length > 0);
+    }
+
+    [Fact]
+    public void EmptyInputRendersNothing() => Assert.Null(MathRenderer.Render("  "));
+
+    [Fact]
+    public void MathRoundTripsThroughMarkdown()
+    {
+        using var t = new TempLibrary();
+        var page = new Page { Title = "Eq" };
+        page.Blocks.Add(new Block { Type = BlockType.Math, Text = @"E = mc^2" });
+        page.Blocks.Add(new Block { Type = BlockType.Math, Text = "a\n+ b" });
+        var md = new MarkdownExporter(t.Library).ToMarkdown(page);
+        Assert.Contains("$$\nE = mc^2\n$$", md.Replace("\r", ""));
+
+        var back = new MarkdownImporter(t.Library).Parse(md, "x");
+        var maths = back.Blocks.Where(b => b.Type == BlockType.Math).ToList();
+        Assert.Equal(2, maths.Count);
+        Assert.Equal("E = mc^2", maths[0].Text);
+        Assert.Equal("a\n+ b", maths[1].Text.Replace("\r", ""));
+
+        var inline = new MarkdownImporter(t.Library).Parse("$$ \\alpha + \\beta $$", "x");
+        Assert.Equal(BlockType.Math, inline.Blocks[0].Type);
+        Assert.Equal(@"\alpha + \beta", inline.Blocks[0].Text);
+    }
+
+    [Fact]
+    public void PdfExportIncludesMath()
+    {
+        using var t = new TempLibrary();
+        var nb = t.Library.Store.CreateNotebook("N");
+        var sec = t.Library.Store.CreateSection(nb.Id, "S");
+        var page = t.Library.Store.CreatePage(sec.Id, "Math");
+        page.Blocks.Clear();
+        page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Math, Text = @"\int_0^1 x^2\,dx = \frac{1}{3}" });
+        t.Library.Store.SavePage(page);
+        var file = Path.Combine(t.Root, "math.pdf");
+        new PdfExporter(t.Library).ExportPage(t.Library.Store.LoadPage(page.Id)!, file);
+        var bytes = File.ReadAllBytes(file);
+        Assert.True(bytes.Length > 1000);
+        // The equation is embedded as an image XObject.
+        Assert.Contains("/Image", System.Text.Encoding.Latin1.GetString(bytes));
+    }
+}
+
+public class PageRangeTests
+{
+    [Theory]
+    [InlineData("1-3, 5", 10, new[] { 0, 1, 2, 4 })]
+    [InlineData("8-", 10, new[] { 7, 8, 9 })]
+    [InlineData("-2", 10, new[] { 0, 1 })]
+    [InlineData("3 1 2 2", 10, new[] { 0, 1, 2 })]
+    [InlineData("5-3", 10, new[] { 2, 3, 4 })]
+    [InlineData("9-20", 10, new[] { 8, 9 })]
+    [InlineData("", 10, new int[0])]
+    public void Parses(string text, int count, int[] expected) => Assert.Equal(expected, PageRanges.Parse(text, count));
+
+    [Fact]
+    public void RejectsJunk() => Assert.Null(PageRanges.Parse("1-x", 10));
+
+    [Fact]
+    public void FormatsCompactly() => Assert.Equal("1-3, 5, 7-8", PageRanges.Format(new[] { 0, 1, 2, 4, 6, 7 }));
 }
