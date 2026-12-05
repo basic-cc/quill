@@ -6,7 +6,7 @@
 src/Quill.Core     Models, folder/file store + SQLite full-text search, ink geometry, PDF/Markdown export,
                    Markdown import, backups. Plain .NET 10, no Windows dependencies, unit tested.
 src/Quill.App      WinUI 3 app. UI written in C# (no .xaml pages).
-  Editor/          PageEditor (block stream + pen routing), text, ink, image and divider blocks
+  Editor/          PageEditor (block stream + pen routing), formatting bar, rich text, ink, image and divider blocks
   Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
   Services/        Dialogs and pickers, PDF import, update check
 tests/             xUnit tests for Quill.Core

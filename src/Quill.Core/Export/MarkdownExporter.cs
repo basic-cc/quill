@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using Quill.Core.Model;
+using Quill.Core.Text;
 
 namespace Quill.Core.Export;
 
@@ -67,14 +68,15 @@ public sealed class MarkdownExporter
 
             switch (b.Type)
             {
-                case BlockType.Heading1: sb.Append("## ").AppendLine(OneLine(b.Text)); break;
-                case BlockType.Heading2: sb.Append("### ").AppendLine(OneLine(b.Text)); break;
-                case BlockType.Heading3: sb.Append("#### ").AppendLine(OneLine(b.Text)); break;
-                case BlockType.Bullet: sb.Append(indent).Append("- ").AppendLine(OneLine(b.Text)); break;
-                case BlockType.Numbered: sb.Append(indent).Append(++number).Append(". ").AppendLine(OneLine(b.Text)); break;
-                case BlockType.Checklist: sb.Append(indent).Append(b.Checked ? "- [x] " : "- [ ] ").AppendLine(OneLine(b.Text)); break;
+                case BlockType.Title: sb.Append("# ").AppendLine(OneLine(Inline(b))); break;
+                case BlockType.Heading1: sb.Append("## ").AppendLine(OneLine(Inline(b))); break;
+                case BlockType.Heading2: sb.Append("### ").AppendLine(OneLine(Inline(b))); break;
+                case BlockType.Heading3: sb.Append("#### ").AppendLine(OneLine(Inline(b))); break;
+                case BlockType.Bullet: sb.Append(indent).Append("- ").AppendLine(OneLine(Inline(b))); break;
+                case BlockType.Numbered: sb.Append(indent).Append(++number).Append(". ").AppendLine(OneLine(Inline(b))); break;
+                case BlockType.Checklist: sb.Append(indent).Append(b.Checked ? "- [x] " : "- [ ] ").AppendLine(OneLine(Inline(b))); break;
                 case BlockType.Quote:
-                    foreach (var line in b.Text.Replace("\r", "").Split('\n')) sb.Append("> ").AppendLine(line);
+                    foreach (var line in Inline(b).Replace("\r", "").Split('\n')) sb.Append("> ").AppendLine(line);
                     break;
                 case BlockType.Code:
                     sb.Append("```").AppendLine(b.Language ?? "").AppendLine(b.Text.Replace("\r", "")).AppendLine("```");
@@ -91,8 +93,8 @@ public sealed class MarkdownExporter
                     if (b.ImagePath is not null && Picture(b.ImagePath, assetsDir, assetsRelative) is { } link)
                         sb.Append("![").Append(OneLine(b.Text)).Append("](").Append(link).AppendLine(")");
                     break;
-                default:
-                    sb.AppendLine(b.Text.Replace("\r", "").Replace("\n", "  \n"));
+                default: // paragraphs and subtitles
+                    sb.AppendLine(Inline(b).Replace("\r", "").Replace("\n", "  \n"));
                     break;
             }
             previous = b.Type;
@@ -220,6 +222,9 @@ public sealed class MarkdownExporter
 
     private static bool EndsWithBlankLine(StringBuilder sb) =>
         sb.Length >= 2 && sb[^1] == '\n' && (sb[^2] == '\n' || (sb.Length >= 3 && sb[^2] == '\r' && sb[^3] == '\n'));
+
+    /// <summary>Block text with bold, italic, strikethrough and links as Markdown.</summary>
+    private static string Inline(Block b) => RichText.ToMarkdown(b.Text, b.Spans);
 
     private static string OneLine(string s) => s.Replace("\r", "").Replace('\n', ' ').Trim();
 
