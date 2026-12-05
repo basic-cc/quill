@@ -1,0 +1,87 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+
+namespace Quill.App.Ink;
+
+/// <summary>Outline icon paths used by the ink toolbar (24x24 viewBox, drawn with a 2px round stroke).</summary>
+public static class IconPaths
+{
+    // Generated from lucide-static (ISC licence, see THIRD-PARTY-NOTICES.md). 24x24 viewBox, stroke width 2.
+    public const string Undo = "M 9 14 L 4 9 l 5 -5 M 4 9 h 10.5 a 5.5 5.5 0 0 1 5.5 5.5 a 5.5 5.5 0 0 1 -5.5 5.5 H 11";
+    public const string Redo = "M 15 14 l 5 -5 l -5 -5 M 20 9 H 9.5 A 5.5 5.5 0 0 0 4 14.5 A 5.5 5.5 0 0 0 9.5 20 H 13";
+    public const string Plus = "M 5 12 h 14 M 12 5 v 14";
+    public const string Pen = "M 13 21 h 8 M 21.174 6.812 a 1 1 0 0 0 -3.986 -3.987 L 3.842 16.174 a 2 2 0 0 0 -0.5 0.83 l -1.321 4.352 a 0.5 0.5 0 0 0 0.623 0.622 l 4.353 -1.32 a 2 2 0 0 0 0.83 -0.497 z";
+    public const string Highlighter = "M 9 11 l -6 6 v 3 h 9 l 3 -3 M 22 12 l -4.6 4.6 a 2 2 0 0 1 -2.8 0 l -5.2 -5.2 a 2 2 0 0 1 0 -2.8 L 14 4";
+    public const string Eraser = "M 21 21 H 8 a 2 2 0 0 1 -1.42 -0.587 l -3.994 -3.999 a 2 2 0 0 1 0 -2.828 l 10 -10 a 2 2 0 0 1 2.829 0 l 5.999 6 a 2 2 0 0 1 0 2.828 L 12.834 21 M 5.082 11.09 l 8.828 8.828";
+    public const string Square = "M 5 3 H 19 A 2.0 2.0 0 0 1 21 5 V 19 A 2.0 2.0 0 0 1 19 21 H 5 A 2.0 2.0 0 0 1 3 19 V 5 A 2.0 2.0 0 0 1 5 3 Z";
+    public const string Circle = "M 2 12 A 10 10 0 1 0 22 12 A 10 10 0 1 0 2 12 Z";
+    public const string Triangle = "M 13.73 4 a 2 2 0 0 0 -3.46 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z";
+    public const string Arrow = "M 13 5 h 6 v 6 M 19 5 L 5 19";
+    public const string Lasso = "M 3.704 14.467 a 10 8 0 1 1 3.115 2.375 M 7 22 a 5 5 0 0 1 -2 -3.994 M 3 16 A 2 2 0 1 0 7 16 A 2 2 0 1 0 3 16 Z";
+    public const string RectSelect = "M 5 3 a 2 2 0 0 0 -2 2 M 19 3 a 2 2 0 0 1 2 2 M 21 19 a 2 2 0 0 1 -2 2 M 5 21 a 2 2 0 0 1 -2 -2 M 9 3 h 1 M 9 21 h 1 M 14 3 h 1 M 14 21 h 1 M 3 9 v 1 M 21 9 v 1 M 3 14 v 1 M 21 14 v 1";
+    public const string Hand = "M 18 11 V 6 a 2 2 0 0 0 -2 -2 a 2 2 0 0 0 -2 2 M 14 10 V 4 a 2 2 0 0 0 -2 -2 a 2 2 0 0 0 -2 2 v 2 M 10 10.5 V 6 a 2 2 0 0 0 -2 -2 a 2 2 0 0 0 -2 2 v 8 M 18 8 a 2 2 0 1 1 4 0 v 6 a 8 8 0 0 1 -8 8 h -2 c -2.8 0 -4.5 -0.86 -5.99 -2.34 l -3.6 -3.6 a 2 2 0 0 1 2.83 -2.82 L 7 15";
+    public const string More = "M 11 12 A 1 1 0 1 0 13 12 A 1 1 0 1 0 11 12 Z M 18 12 A 1 1 0 1 0 20 12 A 1 1 0 1 0 18 12 Z M 4 12 A 1 1 0 1 0 6 12 A 1 1 0 1 0 4 12 Z";
+    public const string Trash = "M 10 11 v 6 M 14 11 v 6 M 19 6 v 14 a 2 2 0 0 1 -2 2 H 7 a 2 2 0 0 1 -2 -2 V 6 M 3 6 h 18 M 8 6 V 4 a 2 2 0 0 1 2 -2 h 4 a 2 2 0 0 1 2 2 v 2";
+    public const string Trim = "M 10 12 H 8 M 12 22 v -6 M 12 8 V 2 M 15 19 l -3 -3 l -3 3 M 15 5 l -3 3 l -3 -3 M 16 12 h -2 M 22 12 h -2 M 4 12 H 2";
+    public const string Palette = "M 12 22 a 1 1 0 0 1 0 -20 a 10 9 0 0 1 10 9 a 5 5 0 0 1 -5 5 h -2.25 a 1.75 1.75 0 0 0 -1.4 2.8 l 0.3 0.4 a 1.75 1.75 0 0 1 -1.4 2.8 z M 13 6.5 A 0.5 0.5 0 1 0 14 6.5 A 0.5 0.5 0 1 0 13 6.5 Z M 17 10.5 A 0.5 0.5 0 1 0 18 10.5 A 0.5 0.5 0 1 0 17 10.5 Z M 6 12.5 A 0.5 0.5 0 1 0 7 12.5 A 0.5 0.5 0 1 0 6 12.5 Z M 8 7.5 A 0.5 0.5 0 1 0 9 7.5 A 0.5 0.5 0 1 0 8 7.5 Z";
+    public const string Divider = "M 16 16 l -4 4 l -4 -4 M 3 12 h 18 M 8 8 l 4 -4 l 4 4";
+    public const string DrawingArea = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 18.375 2.625 a 1 1 0 0 1 3 3 l -9.013 9.014 a 2 2 0 0 1 -0.853 0.505 l -2.873 0.84 a 0.5 0.5 0 0 1 -0.62 -0.62 l 0.84 -2.873 a 2 2 0 0 1 0.506 -0.852 z";
+    public const string FileText = "M 6 22 a 2 2 0 0 1 -2 -2 V 4 a 2 2 0 0 1 2 -2 h 8 a 2.4 2.4 0 0 1 1.704 0.706 l 3.588 3.588 A 2.4 2.4 0 0 1 20 8 v 12 a 2 2 0 0 1 -2 2 z M 14 2 v 5 a 1 1 0 0 0 1 1 h 5 M 10 9 H 8 M 16 13 H 8 M 16 17 H 8";
+    public const string FilePdf = "M 14 2 v 5 a 1 1 0 0 0 1 1 h 5 M 4 11 V 4 a 2 2 0 0 1 2 -2 h 8 a 2.4 2.4 0 0 1 1.706 0.706 l 3.588 3.588 A 2.4 2.4 0 0 1 20 8 v 12 a 2 2 0 0 1 -2 2 H 6 a 2 2 0 0 1 -2 -2 v -1 M 4 15 h 8 M 9 18 l 3 -3 l -3 -3";
+    public const string Pipette = "M 12 9 l -8.414 8.414 A 2 2 0 0 0 3 18.828 v 1.344 a 2 2 0 0 1 -0.586 1.414 A 2 2 0 0 1 3.828 21 h 1.344 a 2 2 0 0 0 1.414 -0.586 L 15 12 M 18 9 l 0.4 0.4 a 1 1 0 1 1 -3 3 l -3.8 -3.8 a 1 1 0 1 1 3 -3 l 0.4 0.4 l 3.4 -3.4 a 1 1 0 1 1 3 3 z M 2 22 l 0.414 -0.414";
+    public const string Copy = "M 10 8 H 20 A 2.0 2.0 0 0 1 22 10 V 20 A 2.0 2.0 0 0 1 20 22 H 10 A 2.0 2.0 0 0 1 8 20 V 10 A 2.0 2.0 0 0 1 10 8 Z M 4 16 c -1.1 0 -2 -0.9 -2 -2 V 4 c 0 -1.1 0.9 -2 2 -2 h 10 c 1.1 0 2 0.9 2 2";
+    public const string Scissors = "M 3 6 A 3 3 0 1 0 9 6 A 3 3 0 1 0 3 6 Z M 8.12 8.12 L 12 12 M 20 4 L 8.12 15.88 M 3 18 A 3 3 0 1 0 9 18 A 3 3 0 1 0 3 18 Z M 14.8 14.8 L 20 20";
+    public const string Type = "M 12 4 v 16 M 4 7 V 5 a 1 1 0 0 1 1 -1 h 14 a 1 1 0 0 1 1 1 v 2 M 9 20 h 6";
+    public const string Scaling = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 14 15 H 9 v -5 M 16 3 h 5 v 5 M 21 3 L 9 15";
+    public const string ChevronUp = "M 18 15 l -6 -6 l -6 6";
+    public const string Line = "M 5 19 L 19 5";
+}
+
+/// <summary>
+/// A stroked outline icon. Its colour follows the inherited Foreground (so it dims when its button is disabled
+/// and follows the theme), unless <see cref="Tint"/> is set.
+/// </summary>
+public sealed class Icon : UserControl
+{
+    private readonly Microsoft.UI.Xaml.Shapes.Path _path;
+    private Brush? _tint;
+
+    public Icon(string data, double size = 20)
+    {
+        Width = size;
+        Height = size;
+        IsTabStop = false;
+        _path = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            StrokeThickness = 2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            Width = 24,
+            Height = 24,
+        };
+        SetData(data);
+        Content = new Viewbox { Child = new Canvas { Width = 24, Height = 24, Children = { _path } }, Stretch = Stretch.Uniform };
+        RegisterPropertyChangedCallback(ForegroundProperty, (_, _) => UpdateStroke());
+        Loaded += (_, _) => UpdateStroke();
+        UpdateStroke();
+    }
+
+    public void SetData(string data)
+    {
+        // Geometries can't be shared between paths, so each icon parses its own (they're tiny).
+        _path.Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data);
+    }
+
+    /// <summary>Fixed colour for the icon (null: follow Foreground).</summary>
+    public Brush? Tint
+    {
+        get => _tint;
+        set { _tint = value; UpdateStroke(); }
+    }
+
+    private void UpdateStroke() => _path.Stroke = _tint ?? Foreground;
+}

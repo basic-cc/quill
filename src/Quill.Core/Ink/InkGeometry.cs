@@ -124,6 +124,24 @@ public static class InkGeometry
         }
     }
 
+    /// <summary>
+    /// Sets <paramref name="target"/>'s points to <paramref name="source"/> scaled by (sx, sy) around (ax, ay).
+    /// Used by the selection's resize handles (source is the snapshot taken when the drag began).
+    /// </summary>
+    public static void ScaleFrom(Stroke target, IReadOnlyList<StrokePoint> source, float ax, float ay, float sx, float sy)
+    {
+        var pts = new List<StrokePoint>(source.Count);
+        foreach (var p in source) pts.Add(p with { X = ax + (p.X - ax) * sx, Y = ay + (p.Y - ay) * sy });
+        target.Points = pts;
+    }
+
+    /// <summary>Height a drawing area is trimmed to: <paramref name="margin"/> below the lowest stroke, never below <paramref name="minimum"/>.</summary>
+    public static double TrimmedHeight(IEnumerable<Stroke> strokes, double margin, double minimum = 80)
+    {
+        var any = strokes.Any(s => s.Points.Count > 0);
+        return any ? Math.Max(minimum, MaxY(strokes) + margin) : minimum;
+    }
+
     /// <summary>Builds the point list for a shape dragged from (x1,y1) to (x2,y2).</summary>
     public static List<StrokePoint> Shape(ShapeKind kind, float x1, float y1, float x2, float y2)
     {

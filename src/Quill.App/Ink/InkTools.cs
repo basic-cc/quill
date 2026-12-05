@@ -16,6 +16,13 @@ public enum InkTool
     Pan,
 }
 
+public enum LassoMode { Freeform, Rectangle }
+
+/// <summary>What holding the pen's barrel button does while writing.</summary>
+public enum PenButtonAction { StraightLine, Lasso }
+
+public enum ToolbarDock { Top, Bottom, Left, Right }
+
 /// <summary>Current toolbar state. Persisted in the settings table so it survives restarts.</summary>
 public sealed class InkToolState
 {
@@ -36,6 +43,10 @@ public sealed class InkToolState
     public float HighlighterWidth { get; private set; } = 14f;
     public uint HighlighterColor { get; private set; } = 0xFFFFE600;
     public ShapeKind Shape { get; private set; } = ShapeKind.Rectangle;
+    public LassoMode LassoMode { get; private set; } = LassoMode.Freeform;
+
+    /// <summary>The tool to go back to when the eraser is swapped out (double-press of the pen button).</summary>
+    public InkTool PreviousTool { get; private set; } = InkTool.Pen;
 
     /// <summary>Pen writes on top of typed text (annotation layer) instead of opening a drawing area. Off by default.</summary>
     public bool WriteOverText { get; private set; }
@@ -43,18 +54,55 @@ public sealed class InkToolState
     /// <summary>Lets mouse and touch draw too (handy without a pen). Off by default: they scroll and select.</summary>
     public bool DrawWithMouseAndTouch { get; private set; }
 
-    public static readonly uint[] PenPresets = { 0xFF000000, 0xFF1F5FE0, 0xFFE02020 };
-    public static readonly uint[] HighlighterPresets = { 0xFFFFE600, 0xFF5BE35B, 0xFFFF7AD9 };
+    public PenButtonAction PenButton { get; private set; } = PenButtonAction.StraightLine;
 
+    /// <summary>Double-pressing the pen's barrel button (while hovering) swaps between the eraser and the last tool.</summary>
+    public bool DoublePressSwapsEraser { get; private set; } = true;
+
+    public ToolbarDock ToolbarDock { get; private set; } = ToolbarDock.Top;
+
+    /// <summary>The floating toolbar shrinks to a preview of the current tool while you write.</summary>
+    public bool ToolbarAutoCollapse { get; private set; }
+
+    /// <summary>Shows a slim strip at the right of the page where the pen scrolls instead of writing.</summary>
+    public bool ScrollStrip { get; private set; }
+
+    /// <summary>Space (DIPs) kept below the last stroke when a drawing area is trimmed.</summary>
+    public float TrimMargin { get; private set; } = 48;
+
+    public static readonly uint[] DefaultPenPresets = { 0xFF000000, 0xFF1F5FE0, 0xFFE02020 };
+    public static readonly uint[] DefaultHighlighterPresets = { 0xFFFFE600, 0xFF5BE35B, 0xFFFF7AD9 };
+
+    /// <summary>The three pen colours on the toolbar (each can be changed by tapping it again).</summary>
+    public uint[] PenPresets { get; } = (uint[])DefaultPenPresets.Clone();
+    public uint[] HighlighterPresets { get; } = (uint[])DefaultHighlighterPresets.Clone();
+
+    public uint[] ActivePresets => Tool == InkTool.Highlighter ? HighlighterPresets : PenPresets;
     public uint ActiveColor => Tool == InkTool.Highlighter ? HighlighterColor : PenColor;
 
-    public void SetTool(InkTool tool) { Tool = tool; Save(); }
-    public void SetPenStyle(StrokeTool style) { PenStyle = style; Tool = InkTool.Pen; Save(); }
+    public void SetTool(InkTool tool)
+    {
+        if (tool != Tool && Tool is not (InkTool.Eraser or InkTool.Pan)) PreviousTool = Tool;
+        Tool = tool;
+        Save();
+    }
+
+    /// <summary>Eraser ⇄ last tool (Apple Pencil style double-tap).</summary>
+    public void SwapEraser() => SetTool(Tool == InkTool.Eraser ? PreviousTool : InkTool.Eraser);
+
+    public void SetPenStyle(StrokeTool style) { PenStyle = style; SetTool(InkTool.Pen); }
     public void SetPenWidth(float w) { PenWidth = w; Save(); }
     public void SetHighlighterWidth(float w) { HighlighterWidth = w; Save(); }
-    public void SetShape(ShapeKind s) { Shape = s; Tool = InkTool.Shape; Save(); }
+    public void SetShape(ShapeKind s) { Shape = s; SetTool(InkTool.Shape); }
+    public void SetLassoMode(LassoMode m) { LassoMode = m; SetTool(InkTool.Lasso); }
     public void SetWriteOverText(bool v) { WriteOverText = v; Save(); }
     public void SetDrawWithMouseAndTouch(bool v) { DrawWithMouseAndTouch = v; Save(); }
+    public void SetPenButton(PenButtonAction a) { PenButton = a; Save(); }
+    public void SetDoublePressSwapsEraser(bool v) { DoublePressSwapsEraser = v; Save(); }
+    public void SetToolbarDock(ToolbarDock d) { ToolbarDock = d; Save(); }
+    public void SetToolbarAutoCollapse(bool v) { ToolbarAutoCollapse = v; Save(); }
+    public void SetScrollStrip(bool v) { ScrollStrip = v; Save(); }
+    public void SetTrimMargin(float v) { TrimMargin = v; Save(); }
 
     public void SetColor(uint argb)
     {
@@ -65,6 +113,15 @@ public sealed class InkToolState
             if (Tool is InkTool.Eraser or InkTool.Lasso or InkTool.Pan) Tool = InkTool.Pen;
         }
         Save();
+    }
+
+    /// <summary>Replaces one of the three colour presets for the active tool and selects it.</summary>
+    public void SetPreset(int index, uint argb)
+    {
+        var presets = ActivePresets;
+        if (index < 0 || index >= presets.Length) return;
+        presets[index] = argb;
+        SetColor(argb);
     }
 
     /// <summary>A new stroke with the current settings for the active tool.</summary>
@@ -85,13 +142,37 @@ public sealed class InkToolState
         if (float.TryParse(Get("hlWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var hw)) HighlighterWidth = hw;
         if (uint.TryParse(Get("hlColor"), out var hc)) HighlighterColor = hc;
         if (Enum.TryParse<ShapeKind>(Get("shape"), out var sh)) Shape = sh;
+        if (Enum.TryParse<LassoMode>(Get("lassoMode"), out var lm)) LassoMode = lm;
+        if (Enum.TryParse<PenButtonAction>(Get("penButton"), out var pb)) PenButton = pb;
+        if (Enum.TryParse<ToolbarDock>(Get("toolbarDock"), out var td)) ToolbarDock = td;
+        if (float.TryParse(Get("trimMargin"), NumberStyles.Float, CultureInfo.InvariantCulture, out var tm)) TrimMargin = tm;
+        LoadPresets(Get("penPresets"), PenPresets);
+        LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
+        DoublePressSwapsEraser = Get("doublePressEraser") != "0";
+        ToolbarAutoCollapse = Get("toolbarAutoCollapse") == "1";
+        ScrollStrip = Get("scrollStrip") == "1";
     }
+
+    private static void LoadPresets(string? value, uint[] into)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        var parts = value.Split(',');
+        for (int i = 0; i < into.Length && i < parts.Length; i++)
+            if (uint.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var c)) into[i] = c;
+    }
+
+    private readonly Dictionary<string, string> _written = new();
 
     private void Save()
     {
-        void Set(string k, string v) => _store.SetSetting("ink." + k, v);
+        void Set(string k, string v)
+        {
+            if (_written.TryGetValue(k, out var old) && old == v) return; // only write what changed
+            _written[k] = v;
+            _store.SetSetting("ink." + k, v);
+        }
         Set("tool", Tool.ToString());
         Set("penStyle", PenStyle.ToString());
         Set("penWidth", PenWidth.ToString(CultureInfo.InvariantCulture));
@@ -99,8 +180,17 @@ public sealed class InkToolState
         Set("hlWidth", HighlighterWidth.ToString(CultureInfo.InvariantCulture));
         Set("hlColor", HighlighterColor.ToString(CultureInfo.InvariantCulture));
         Set("shape", Shape.ToString());
+        Set("lassoMode", LassoMode.ToString());
+        Set("penButton", PenButton.ToString());
+        Set("toolbarDock", ToolbarDock.ToString());
+        Set("trimMargin", TrimMargin.ToString(CultureInfo.InvariantCulture));
+        Set("penPresets", string.Join(",", PenPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
+        Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");
+        Set("doublePressEraser", DoublePressSwapsEraser ? "1" : "0");
+        Set("toolbarAutoCollapse", ToolbarAutoCollapse ? "1" : "0");
+        Set("scrollStrip", ScrollStrip ? "1" : "0");
         Changed?.Invoke();
     }
 }
