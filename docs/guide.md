@@ -49,4 +49,4 @@ Uses the built-in Windows recogniser. If *Convert to text* can't read your writi
 
 ## Updating
 
-Download the newest exe from [Releases](https://github.com/basic-cc/quill/releases/latest) and replace the old one. Notes are stored separately and are not affected.
+Run the newest installer from [Releases](https://github.com/basic-cc/quill/releases/latest). It upgrades in place. Notes are stored separately and are not affected.
