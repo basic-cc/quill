@@ -2,8 +2,8 @@
 
 ## Lucide icons
 
-The ink toolbar's outline icons (`src/Quill.App/Ink/Icons.cs`) are path data from [Lucide](https://lucide.dev)
-(lucide-static 1.87.0).
+The ink toolbar's and formatting bar's outline icons (`src/Quill.App/Ink/Icons.cs`) are path data from
+[Lucide](https://lucide.dev) (lucide-static 1.87.0 and 1.88.0).
 
 ISC License
 

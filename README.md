@@ -32,6 +32,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 - **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines, double-press it for the eraser. Fingers scroll, they don't scribble.
 - **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
 - **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
+- **Formatting bar.** A slim bar above the page for paragraph styles (Normal text, Title, Subtitle, Headings), font size, bold, italic, underline, text colour, highlight, links, images, alignment, line spacing, lists, indent and clear formatting.
 - **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
 - **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
@@ -67,10 +68,19 @@ Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, lin
 | `Ctrl+Enter` | Toggle checklist item |
 | `Ctrl+Alt+1` `2` `3` | Heading 1 / 2 / 3 |
 | `Ctrl+Alt+0` | Body text |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / italic / underline |
+| `Ctrl+K` | Insert or edit a link (`Ctrl`+click opens it) |
+| `Ctrl+Shift+.` / `Ctrl+Shift+,` | Bigger / smaller text |
+| `Ctrl+Shift+L` `E` `R` `J` | Align left / center / right / justify |
+| `Ctrl+Shift+7` `8` `9` | Numbered list / bullet list / checklist |
+| `Ctrl+[` / `Ctrl+]` | Outdent / indent list item |
+| `Ctrl+\` | Clear formatting |
 | `/` | Command menu: headings, lists, checklist, quote, code, math, divider, drawing area, date, today, time |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 
 Markdown shortcuts work at the start of a block. `/` works at the start of a block or after a space; keep typing to filter (`/h2`, `/latex`, `/todo`), Enter to pick, Esc to dismiss.
+
+Formatting exports to Markdown as `**bold**`, `*italic*`, `~~strikethrough~~` and `[links](…)`, and Markdown imports keep them. Colours, highlights, sizes and underline stay in Quill (PDF export is plain text for now).
 
 Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter adds a line, click it to edit. Equations export to Markdown as `$$…$$` and to PDF as typeset images.
 
