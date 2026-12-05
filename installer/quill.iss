@@ -1,6 +1,6 @@
 ; Inno Setup script for Quill. Built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=1.2.3 /DArch=x64 /DSourceDir=..\out\x64 installer\quill.iss
-; Per-user install, no admin prompt. Notes in %LOCALAPPDATA%\Quill are never touched.
+; Per-user install, no admin prompt. Notes (Documents\Quill) and settings (%LOCALAPPDATA%\Quill) are never touched.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
