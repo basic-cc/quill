@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Quill.App.Ink;
 using Quill.Core.Model;
 using Quill.Core.Text;
@@ -199,7 +200,22 @@ public sealed class FormatBar : UserControl
             },
         };
         ActualThemeChanged += (_, _) => Update(_state);
+        OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) };
         Update(null);
+    }
+
+    public bool IsHiddenForPen { get; private set; }
+
+    /// <summary>
+    /// Fades the bar out while the pen is in use (and back in for typing). It keeps its space, so the page never
+    /// jumps under the pen.
+    /// </summary>
+    public void SetHiddenForPen(bool hidden)
+    {
+        if (IsHiddenForPen == hidden) return;
+        IsHiddenForPen = hidden;
+        Opacity = hidden ? 0 : 1;
+        IsHitTestVisible = !hidden;
     }
 
     // =====================================================================================  state
