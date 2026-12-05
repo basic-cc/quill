@@ -1,8 +1,13 @@
 using System.Diagnostics;
+using Microsoft.UI;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Quill.App.Controls;
 using Quill.App.Editor;
 using Quill.App.Ink;
 using Quill.App.Services;
@@ -10,21 +15,9 @@ using Quill.Core.Backup;
 using Quill.Core.Export;
 using Quill.Core.Import;
 using Quill.Core.Model;
+using Windows.Foundation;
 
 namespace Quill.App;
-
-public enum NavKind { Notebook, Section, Page }
-
-/// <summary>A node in the sidebar tree. The tree shows <see cref="ToString"/>.</summary>
-public sealed record NavItem(NavKind Kind, string Id, string Title)
-{
-    public override string ToString() => Kind switch
-    {
-        NavKind.Notebook => "📓  " + Title,
-        NavKind.Section => "📁  " + Title,
-        _ => string.IsNullOrWhiteSpace(Title) ? "Untitled page" : Title,
-    };
-}
 
 public sealed record SearchHit(SearchResult Result)
 {
@@ -38,21 +31,40 @@ public sealed record SearchHit(SearchResult Result)
 
 public sealed class MainWindow : Window
 {
-    private readonly TreeView _tree = new() { SelectionMode = TreeViewSelectionMode.Single, CanDragItems = false, CanReorderItems = false };
-    private readonly Dictionary<string, TreeViewNode> _nodes = new();
-    private readonly HashSet<string> _collapsed = new();
+    public const string WelcomeTitle = "Welcome to Quill";
+    private const string HomeSetting = "home.pageId";
+    private const string LaunchSetting = "launch.open";
+    private const string SidebarSetting = "ui.sidebarOpen";
+    private const string ThemeSetting = "app.theme";
+
+    private enum View { Editor, Explorer, Settings }
+
+    private readonly Grid _root = new();
+    private readonly TitleBar _titleBar;
+    private readonly Button _popOutButton;
+    private readonly Grid _sidebar;
+    private readonly NavTree _tree = new();
+    private readonly Grid _homeRow;
+    private readonly TextBlock _homeLabel = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly AutoSuggestBox _search;
     private readonly InfoBar _info = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0) };
     private readonly InfoBar _updateBar = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0), Severity = InfoBarSeverity.Informational, Title = "Update available" };
     private DispatcherQueueTimer? _updateTimer;
     private readonly PageEditor _editor;
+    private readonly ExplorerView _explorer;
+    private readonly SettingsView _settings = new();
     private readonly Dialogs _dialogs;
     private readonly DispatcherQueueTimer _backupTimer;
     private readonly DispatcherQueueTimer _infoTimer;
+    private readonly DispatcherQueueTimer _newClickTimer;
+    private readonly MenuFlyout _newMenu = new() { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
+    private readonly Button _newButton;
     private string? _currentSectionId;
+    private string? _currentNotebookId;
     private bool _backupRunning;
     private FileSystemWatcher? _watcher;
     private DispatcherQueueTimer? _rescanTimer;
+    private View _view = View.Editor;
 
     public MainWindow()
     {
@@ -62,87 +74,158 @@ public sealed class MainWindow : Window
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1500, 980));
 
         _editor = new PageEditor(new InkToolState(App.Library.Store));
-        _editor.TitleChanged += p => UpdateNode(p.Id, NavKind.Page, p.Title);
+        _editor.TitleChanged += p => { _tree.UpdateTitle(p.Id, p.Title); UpdateHomeLabel(); };
         _editor.Message += ShowMessage;
+
+        _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
+        _explorer.PageOpened += item => { OpenPage(item.Id); ShowView(View.Editor); };
+        _explorer.ItemContextRequested += ShowContextMenu;
+        _explorer.OpenLocationRequested += OpenLocation;
+        _explorer.OpenLibraryFolderRequested += () => OpenPath(App.Library.RootPath);
+        _explorer.CloseRequested += () => ShowView(View.Editor);
+        _explorer.FolderChanged += folder =>
+        {
+            if (folder?.Kind == NavKind.Section) { _currentSectionId = folder.Id; _currentNotebookId = App.Library.Store.GetSection(folder.Id)?.NotebookId; }
+            else if (folder?.Kind == NavKind.Notebook) _currentNotebookId = folder.Id;
+        };
+
+        _settings.Visibility = Visibility.Collapsed;
+        _settings.CloseRequested += () => ShowView(View.Editor);
+        RegisterSettings();
+
+        // ---------------- title bar: modern caption buttons, sidebar toggle and the pop-out explorer arrow
+        _popOutButton = new Button
+        {
+            Content = new FontIcon { Glyph = "", FontSize = 14 },
+            Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 4, 0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(_popOutButton, "Pop out the notebook explorer");
+        _popOutButton.Click += (_, _) => ShowView(_view == View.Explorer ? View.Editor : View.Explorer);
+
+        _titleBar = new TitleBar
+        {
+            Title = "Quill",
+            IsPaneToggleButtonVisible = true,
+            IsBackButtonVisible = false,
+            LeftHeader = _popOutButton,
+            Height = 48,
+        };
+        _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(_titleBar);
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         // ---------------- sidebar
         _search = new AutoSuggestBox
         {
             PlaceholderText = "Search notes and handwriting",
             QueryIcon = new SymbolIcon(Symbol.Find),
-            Margin = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(12, 4, 12, 8),
         };
         _search.TextChanged += OnSearchTextChanged;
         _search.QuerySubmitted += OnSearchSubmitted;
 
-        _tree.ItemInvoked += OnTreeItemInvoked;
-        _tree.Expanding += (_, e) => { if (e.Node.Content is NavItem n) _collapsed.Remove(n.Id); };
-        _tree.Collapsed += (_, e) => { if (e.Node.Content is NavItem n) _collapsed.Add(n.Id); };
-        _tree.ContextRequested += OnTreeContextRequested;
+        _homeRow = BuildHomeRow();
 
-        var newPage = new Button
+        _tree.ItemInvoked += OnTreeItemInvoked;
+        _tree.ItemContextRequested += ShowContextMenu;
+        _tree.OpenLocationRequested += OpenLocation;
+        _tree.CollapsedChanged += SaveCollapsed;
+        _tree.Collapsed.UnionWith((App.Library.Store.GetSetting("ui.collapsed") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
+
+        // One "New" button: double-click makes a page, a single click offers page / notebook / folder.
+        _newButton = new Button
         {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "New page" } } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "New" } } },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        newPage.Click += async (_, _) => await NewPageAsync();
+        ToolTipService.SetToolTip(_newButton, "New page (double-click), notebook or folder");
+        AddItem(_newMenu, "New page", "", async () => await NewPageAsync()).KeyboardAcceleratorTextOverride = "Double-click";
+        AddItem(_newMenu, "New notebook", "", async () => await NewNotebookAsync());
+        AddItem(_newMenu, "New folder", "", async () => await NewSectionAsync(null));
+        var dq = DispatcherQueue.GetForCurrentThread();
+        _newClickTimer = dq.CreateTimer();
+        _newClickTimer.Interval = TimeSpan.FromMilliseconds(260);
+        _newClickTimer.IsRepeating = false;
+        _newClickTimer.Tick += (_, _) => _newMenu.ShowAt(_newButton);
+        _newButton.Click += async (_, _) =>
+        {
+            if (_newClickTimer.IsRunning)
+            {
+                _newClickTimer.Stop();
+                _newMenu.Hide();
+                await NewPageAsync();
+            }
+            else _newClickTimer.Start();
+        };
 
-        var newMenu = new MenuFlyout();
-        AddItem(newMenu, "New notebook", "", async () => await NewNotebookAsync());
-        AddItem(newMenu, "New section", "", async () => await NewSectionAsync(null));
-        var newButton = new DropDownButton { Content = new FontIcon { Glyph = "", FontSize = 14 }, Flyout = newMenu };
-        ToolTipService.SetToolTip(newButton, "New notebook or section");
-
-        var libraryButton = new DropDownButton { Content = new FontIcon { Glyph = "", FontSize = 14 }, Flyout = BuildLibraryMenu() };
+        var libraryButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Flyout = BuildLibraryMenu(), Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(libraryButton, "Import, export and backups");
+
+        var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
+        ToolTipService.SetToolTip(settingsButton, "Settings");
+        settingsButton.Click += (_, _) => ShowView(_view == View.Settings ? View.Editor : View.Settings);
 
         var commands = new Grid { Margin = new Thickness(12, 8, 12, 12), ColumnSpacing = 6 };
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        commands.Children.Add(newPage);
-        commands.Children.Add(newButton); Grid.SetColumn(newButton, 1);
-        commands.Children.Add(libraryButton); Grid.SetColumn(libraryButton, 2);
+        commands.Children.Add(_newButton);
+        commands.Children.Add(libraryButton); Grid.SetColumn(libraryButton, 1);
+        commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 2);
 
-        var appTitle = new TextBlock
+        _sidebar = new Grid
         {
-            Text = "Quill", Margin = new Thickness(16, 14, 12, 0),
-            Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
-        };
-
-        var sidebar = new Grid
-        {
+            Width = 290,
             Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"],
             BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            BorderThickness = new Thickness(0, 0, 1, 0),
+            BorderThickness = new Thickness(0, 1, 1, 0),
+            CornerRadius = new CornerRadius(0, 8, 0, 0),
+            RenderTransform = new TranslateTransform(),
         };
-        sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sidebar.Children.Add(appTitle);
-        sidebar.Children.Add(_search); Grid.SetRow(_search, 1);
-        var treeScroll = new ScrollViewer { Content = _tree, Padding = new Thickness(4, 0, 4, 0) };
-        sidebar.Children.Add(treeScroll); Grid.SetRow(treeScroll, 2);
-        sidebar.Children.Add(commands); Grid.SetRow(commands, 3);
+        _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _search.Margin = new Thickness(12, 12, 12, 6);
+        _sidebar.Children.Add(_search);
+        _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
+        var treeScroll = new ScrollViewer { Content = _tree };
+        _sidebar.Children.Add(treeScroll); Grid.SetRow(treeScroll, 2);
+        _sidebar.Children.Add(commands); Grid.SetRow(commands, 3);
 
         // ---------------- content
+        var host = new Grid();
+        host.Children.Add(_editor);
+        host.Children.Add(_explorer);
+        host.Children.Add(_settings);
         var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var bars = new StackPanel { Children = { _updateBar, _info } };
         content.Children.Add(bars);
-        content.Children.Add(_editor); Grid.SetRow(_editor, 1);
+        content.Children.Add(host); Grid.SetRow(host, 1);
 
-        var root = new Grid();
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(290) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.Children.Add(sidebar);
-        root.Children.Add(content); Grid.SetColumn(content, 1);
-        Content = root;
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.Children.Add(_sidebar);
+        body.Children.Add(content); Grid.SetColumn(content, 1);
 
-        var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _root.Children.Add(_titleBar);
+        _root.Children.Add(body); Grid.SetRow(body, 1);
+        Content = _root;
+
+        ApplyTheme(App.Library.Store.GetSetting(ThemeSetting));
+        _root.ActualThemeChanged += (_, _) => UpdateCaptionButtonColors();
+        UpdateCaptionButtonColors();
+        if (App.Library.Store.GetSetting(SidebarSetting) == "0") SetSidebarOpen(false, animate: false);
+
         _infoTimer = dq.CreateTimer();
         _infoTimer.Interval = TimeSpan.FromSeconds(7);
         _infoTimer.IsRepeating = false;
@@ -165,8 +248,9 @@ public sealed class MainWindow : Window
         };
 
         SeedIfEmpty();
+        EnsureHomePage();
         BuildTree();
-        OpenFirstPage();
+        OpenStartPage();
         WatchLibraryFolder(dq);
 
         if (App.Library.Migration is { } m)
@@ -174,6 +258,499 @@ public sealed class MainWindow : Window
                         $"Moved {m.Pages} page(s); the old database is kept at {m.OldDatabaseKeptAt}.", InfoBarSeverity.Informational);
         if (App.Library.Store.UnreadableFiles.Count > 0)
             ShowMessage($"Couldn't read {App.Library.Store.UnreadableFiles.Count} page file(s), e.g. {App.Library.Store.UnreadableFiles[0]}. They were left as they are.", InfoBarSeverity.Warning);
+    }
+
+    // =====================================================================================  shell: views, sidebar, theme
+
+    private void ShowView(View view)
+    {
+        if (view != View.Editor) _editor.Save();
+        _view = view;
+        _editor.Visibility = view == View.Editor ? Visibility.Visible : Visibility.Collapsed;
+        _explorer.Visibility = view == View.Explorer ? Visibility.Visible : Visibility.Collapsed;
+        _settings.Visibility = view == View.Settings ? Visibility.Visible : Visibility.Collapsed;
+        ((FontIcon)_popOutButton.Content).Glyph = view == View.Explorer ? "" : "";
+        ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? "Back to the page" : "Pop out the notebook explorer");
+
+        FrameworkElement shown = view switch { View.Explorer => _explorer, View.Settings => _settings, _ => _editor };
+        if (view == View.Explorer)
+        {
+            NavItem? folder = null;
+            if (_currentSectionId is not null && App.Library.Store.GetSection(_currentSectionId) is { } s)
+                folder = new NavItem(NavKind.Section, s.Id, s.Title);
+            _explorer.Show(folder);
+        }
+        if (view == View.Settings) _settings.Refresh();
+        Animate(shown, fromX: 0, fromY: 24);
+    }
+
+    private void SetSidebarOpen(bool open, bool animate = true)
+    {
+        _sidebar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
+        if (open && animate) Animate(_sidebar, fromX: -48, fromY: 0);
+    }
+
+    /// <summary>A short slide-and-fade in, like Windows 11's own panes.</summary>
+    private static void Animate(FrameworkElement element, double fromX, double fromY)
+    {
+        if (element.RenderTransform is not TranslateTransform t) element.RenderTransform = t = new TranslateTransform();
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var sb = new Storyboard();
+        void Add(DependencyObject target, string property, double from, double to)
+        {
+            var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(220), EasingFunction = ease };
+            Storyboard.SetTarget(a, target);
+            Storyboard.SetTargetProperty(a, property);
+            sb.Children.Add(a);
+        }
+        Add(t, "X", fromX, 0);
+        Add(t, "Y", fromY, 0);
+        Add(element, "Opacity", 0, 1);
+        sb.Begin();
+    }
+
+    private void ApplyTheme(string? theme)
+    {
+        _root.RequestedTheme = theme switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
+        UpdateCaptionButtonColors();
+    }
+
+    /// <summary>Minimize / maximize / close drawn by Windows over our title bar, coloured to match the app theme.</summary>
+    private void UpdateCaptionButtonColors()
+    {
+        var tb = AppWindow.TitleBar;
+        var dark = _root.ActualTheme == ElementTheme.Dark;
+        var fg = dark ? Colors.White : Colors.Black;
+        tb.ButtonBackgroundColor = Colors.Transparent;
+        tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+        tb.ButtonForegroundColor = fg;
+        tb.ButtonHoverForegroundColor = fg;
+        tb.ButtonPressedForegroundColor = fg;
+        tb.ButtonInactiveForegroundColor = dark ? Windows.UI.Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x80, 0, 0, 0);
+        tb.ButtonHoverBackgroundColor = dark ? Windows.UI.Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0F, 0, 0, 0);
+        tb.ButtonPressedBackgroundColor = dark ? Windows.UI.Color.FromArgb(0x0B, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0A, 0, 0, 0);
+    }
+
+    // =====================================================================================  settings page
+
+    private void RegisterSettings()
+    {
+        var store = App.Library.Store;
+
+        SettingsView.Register("General", 0, () => SettingsView.Group(
+            SettingsView.Choice("When Quill opens", "Show your landing page, or pick up where you left off.",
+                new[] { "Landing page", "Last page I had open" },
+                () => store.GetSetting(LaunchSetting) == "last" ? 1 : 0,
+                i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), ""),
+            SettingsView.ActionCard("Landing page", $"Currently \"{HomeTitle()}\". Edit or rename it like any page, or right-click another page and choose Set as landing page.",
+                "Open", () => { GoHome(); ShowView(View.Editor); }, ""),
+            SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
+                () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
+                i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "")));
+
+        SettingsView.Register("Pen and ink", 20, () => SettingsView.Group(
+            SettingsView.Toggle("Draw with mouse and touch", "Off: mouse and finger scroll and select, only the pen writes.",
+                () => _editor.Tools.DrawWithMouseAndTouch, v => _editor.Tools.SetDrawWithMouseAndTouch(v), ""),
+            SettingsView.Toggle("Write over text", "Off: putting the pen on text opens a drawing area below it. On: ink goes on top of the text.",
+                () => _editor.Tools.WriteOverText, v => _editor.Tools.SetWriteOverText(v), "")));
+
+        SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
+            SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quill file. Changes you make in File Explorer show up here.",
+                "Open in File Explorer", () => OpenPath(App.Library.RootPath), ""),
+            SettingsView.ActionCard("Settings and search index", App.Library.DataPath + "\nNot needed to read your notes; rebuilt if deleted.",
+                "Open", () => OpenPath(App.Library.DataPath), "")));
+
+        SettingsView.Register("Backups", 60, () =>
+        {
+            var b = App.Backups;
+            var interval = b.IntervalHours switch { 0 => "Off", 1 => "Every hour", 6 => "Every 6 hours", 24 => "Daily", 168 => "Weekly", var h => $"Every {h} hours" };
+            var last = b.LastBackup is { } d ? $"last one {d.LocalDateTime:ddd d MMM, h:mm tt}" : "none yet";
+            return SettingsView.Group(
+                SettingsView.ActionCard("Automatic backups", $"{interval} to {b.BackupFolder}, keeping {b.KeepCount} ({last}).", "Change…",
+                    async () => { await BackupSettingsAsync(); _settings.Refresh(); }, ""),
+                SettingsView.ActionCard("Back up now", null, "Back up", async () => { await BackupNowAsync(); _settings.Refresh(); }, ""),
+                SettingsView.ActionCard("Restore from a backup", "Your current notes are backed up first, so a restore can be undone.", "Restore…",
+                    async () => await RestoreAsync(), ""));
+        });
+
+        SettingsView.Register("About", 100, () => SettingsView.Group(
+            SettingsView.Card("Quill", UpdateChecker.InstalledVersion is { } v ? $"Build {v[..Math.Min(7, v.Length)]}" : "Developer build", null, "")));
+    }
+
+    // =====================================================================================  messages
+
+    public void ShowMessage(string text, InfoBarSeverity severity = InfoBarSeverity.Success)
+    {
+        _info.Message = text;
+        _info.Severity = severity;
+        _info.IsOpen = true;
+        _infoTimer.Stop();
+        if (severity != InfoBarSeverity.Error) _infoTimer.Start();
+    }
+
+    private static MenuFlyoutItem AddItem(MenuFlyout menu, string text, string glyph, Action action)
+    {
+        var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+        it.Click += (_, _) => action();
+        menu.Items.Add(it);
+        return it;
+    }
+
+    private void OpenPath(string path)
+    {
+        try { ShellFiles.OpenLocation(path); }
+        catch (Exception ex) { ShowMessage("Couldn't open it: " + ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private void OpenLocation(NavItem item)
+    {
+        _editor.Save();
+        var path = App.Library.Store.GetPath(item.Id);
+        if (path is null) { ShowMessage("That isn't on disk any more.", InfoBarSeverity.Warning); return; }
+        OpenPath(path);
+    }
+
+    // =====================================================================================  landing page
+
+    private string? HomeId =>
+        App.Library.Store.GetSetting(HomeSetting) is { Length: > 0 } id && App.Library.Store.GetPageHeader(id) is not null ? id : null;
+
+    private string HomeTitle() =>
+        HomeId is { } id ? App.Library.Store.GetPageHeader(id)!.DisplayTitle : WelcomeTitle;
+
+    /// <summary>Makes sure there is a landing page: the welcome page, or a fresh one if it was deleted.</summary>
+    private string EnsureHomePage()
+    {
+        if (HomeId is { } existing) return existing;
+        var store = App.Library.Store;
+        var welcome = store.GetNotebooks()
+            .SelectMany(nb => store.GetSections(nb.Id))
+            .SelectMany(s => store.GetPages(s.Id))
+            .FirstOrDefault(p => p.Title == WelcomeTitle);
+        var id = welcome?.Id ?? CreateWelcomePage(EnsureSection()).Id;
+        store.SetSetting(HomeSetting, id);
+        return id;
+    }
+
+    private void SetHomePage(string pageId)
+    {
+        App.Library.Store.SetSetting(HomeSetting, pageId);
+        UpdateHomeLabel();
+        ShowMessage($"\"{HomeTitle()}\" is now your landing page.");
+    }
+
+    private void GoHome() => OpenPage(EnsureHomePage());
+
+    private Grid BuildHomeRow()
+    {
+        var row = new Grid
+        {
+            Height = 36, Margin = new Thickness(6, 0, 6, 6), Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(Colors.Transparent), ColumnSpacing = 10,
+        };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new FontIcon { Glyph = "", FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(_homeLabel, 1);
+        row.Children.Add(_homeLabel);
+        ToolTipService.SetToolTip(row, "Your landing page");
+        row.PointerEntered += (_, _) => row.Background = (Brush)Application.Current.Resources["SubtleFillColorTertiaryBrush"];
+        row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Colors.Transparent);
+        row.Tapped += (_, _) => { GoHome(); ShowView(View.Editor); };
+        row.ContextRequested += (_, e) =>
+        {
+            var id = EnsureHomePage();
+            ShowContextMenu(new NavItem(NavKind.Page, id, HomeTitle()), row, e.TryGetPosition(row, out var pt) ? pt : null);
+            e.Handled = true;
+        };
+        return row;
+    }
+
+    private void UpdateHomeLabel() => _homeLabel.Text = HomeTitle();
+
+    private static Page CreateWelcomePage(string sectionId)
+    {
+        var store = App.Library.Store;
+        var page = store.CreatePage(sectionId, WelcomeTitle);
+        page.Blocks.Clear();
+        void Add(BlockType t, string text) => page.Blocks.Add(new Block { PageId = page.Id, Type = t, Text = text });
+        Add(BlockType.Paragraph, "This is your landing page. Quill opens here, and the Home button at the top of the sidebar brings you back. Make it yours: rename it, write your to-dos or pin your favourite notes here.");
+        Add(BlockType.Paragraph, "Type anywhere to write text. Pick up your pen to write by hand: it opens a drawing area right where you write.");
+        Add(BlockType.Heading2, "Shortcuts");
+        Add(BlockType.Bullet, "Start a line with # , ## or ### for headings, - for bullets, 1. for numbers, [] for a checklist, > for a quote, ``` for code, --- for a divider.");
+        Add(BlockType.Bullet, "Flip the pen to erase. Hold the pen button to lasso, then choose Convert to text.");
+        Add(BlockType.Bullet, "Click New for a notebook or folder; double-click it for a new page straight away.");
+        Add(BlockType.Bullet, "Your notebooks are real folders in Documents\\Quill. Right-click anything and choose Open file location.");
+        Add(BlockType.Checklist, "Try ticking this box");
+        page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Ink, Height = 260 });
+        store.SavePage(page);
+        return page;
+    }
+
+    // =====================================================================================  tree
+
+    private void SeedIfEmpty()
+    {
+        var store = App.Library.Store;
+        if (store.GetNotebooks().Count > 0) return;
+        var nb = store.CreateNotebook("My Notebook");
+        var sec = store.CreateSection(nb.Id, "Quick Notes");
+        var page = CreateWelcomePage(sec.Id);
+        store.SetSetting(HomeSetting, page.Id);
+    }
+
+    private void BuildTree()
+    {
+        var store = App.Library.Store;
+        var roots = new List<NavNode>();
+        foreach (var nb in store.GetNotebooks())
+        {
+            var nbNode = new NavNode(new NavItem(NavKind.Notebook, nb.Id, nb.Title, nb.Color));
+            roots.Add(nbNode);
+            foreach (var s in store.GetSections(nb.Id))
+            {
+                var sNode = new NavNode(new NavItem(NavKind.Section, s.Id, s.Title));
+                nbNode.Children.Add(sNode);
+                foreach (var p in store.GetPages(s.Id))
+                    sNode.Children.Add(new NavNode(new NavItem(NavKind.Page, p.Id, p.Title)));
+            }
+        }
+        _tree.SetItems(roots);
+        if (_editor.Page is { } open) _tree.SelectedId = open.Id;
+        UpdateHomeLabel();
+        if (_view == View.Explorer) _explorer.Refresh();
+    }
+
+    private void SaveCollapsed() => App.Library.Store.SetSetting("ui.collapsed", string.Join(",", _tree.Collapsed));
+
+    private void OnTreeItemInvoked(NavItem item)
+    {
+        switch (item.Kind)
+        {
+            case NavKind.Page:
+                OpenPage(item.Id);
+                ShowView(View.Editor);
+                break;
+            case NavKind.Section:
+                _currentSectionId = item.Id;
+                _currentNotebookId = App.Library.Store.GetSection(item.Id)?.NotebookId;
+                if (_view == View.Explorer) _explorer.Show(item);
+                break;
+            default:
+                _currentNotebookId = item.Id;
+                if (_view == View.Explorer) _explorer.Show(item);
+                break;
+        }
+    }
+
+    private void OpenPage(string id)
+    {
+        if (_editor.Page?.Id == id) { _tree.Reveal(id); return; }
+        _editor.Save();
+        var page = App.Library.Store.LoadPage(id);
+        if (page is null) return;
+        _currentSectionId = page.SectionId;
+        _currentNotebookId = App.Library.Store.GetSection(page.SectionId)?.NotebookId;
+        _editor.LoadPage(page);
+        _tree.Reveal(id);
+        App.Library.Store.SetSetting("lastPage", id);
+    }
+
+    private void OpenStartPage()
+    {
+        var store = App.Library.Store;
+        if (store.GetSetting(LaunchSetting) == "last" && store.GetSetting("lastPage") is { } last && store.GetPageHeader(last) is not null)
+        {
+            OpenPage(last);
+            return;
+        }
+        if (HomeId is { } home) { OpenPage(home); return; }
+        OpenFirstPage();
+    }
+
+    private void OpenFirstPage()
+    {
+        var store = App.Library.Store;
+        var last = store.GetSetting("lastPage");
+        if (last is not null && store.GetPageHeader(last) is not null) { OpenPage(last); return; }
+        if (HomeId is { } home) { OpenPage(home); return; }
+        foreach (var nb in store.GetNotebooks())
+            foreach (var s in store.GetSections(nb.Id))
+                foreach (var p in store.GetPages(s.Id))
+                {
+                    OpenPage(p.Id);
+                    return;
+                }
+        _editor.LoadPage(null);
+    }
+
+    private void ShowContextMenu(NavItem item, FrameworkElement anchor, Point? position)
+    {
+        var menu = new MenuFlyout();
+        switch (item.Kind)
+        {
+            case NavKind.Notebook:
+                AddItem(menu, "New folder", "", async () => await NewSectionAsync(item.Id));
+                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "", () => OpenLocation(item));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem(menu, "Export notebook as PDF…", "", async () => await ExportPdfAsync(item));
+                AddItem(menu, "Export notebook as Markdown…", "", async () => await ExportMarkdownAsync(item));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem(menu, "Delete notebook", "", async () => await DeleteAsync(item));
+                break;
+            case NavKind.Section:
+                AddItem(menu, "New page", "", async () => { _currentSectionId = item.Id; await NewPageAsync(); });
+                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "", () => OpenLocation(item));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem(menu, "Import Markdown here…", "", async () => { _currentSectionId = item.Id; await ImportMarkdownAsync(); });
+                AddItem(menu, "Import PDF here…", "", async () => { _currentSectionId = item.Id; await ImportPdfAsync(); });
+                AddItem(menu, "Export folder as PDF…", "", async () => await ExportPdfAsync(item));
+                AddItem(menu, "Export folder as Markdown…", "", async () => await ExportMarkdownAsync(item));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem(menu, "Delete folder", "", async () => await DeleteAsync(item));
+                break;
+            default:
+                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "", () => OpenLocation(item));
+                if (HomeId != item.Id) AddItem(menu, "Set as landing page", "", () => SetHomePage(item.Id));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
+                AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem(menu, "Delete page", "", async () => await DeleteAsync(item));
+                break;
+        }
+        if (position is { } pt) menu.ShowAt(anchor, new FlyoutShowOptions { Position = pt });
+        else menu.ShowAt(anchor);
+    }
+
+    // =====================================================================================  create / rename / delete
+
+    private string EnsureSection()
+    {
+        var store = App.Library.Store;
+        if (_currentSectionId is not null && store.GetSection(_currentSectionId) is not null) return _currentSectionId;
+        var nb = (_currentNotebookId is not null ? store.GetNotebook(_currentNotebookId) : null)
+                 ?? store.GetNotebooks().FirstOrDefault() ?? store.CreateNotebook("My Notebook");
+        var sec = store.GetSections(nb.Id).FirstOrDefault() ?? store.CreateSection(nb.Id, "Quick Notes");
+        _currentSectionId = sec.Id;
+        return sec.Id;
+    }
+
+    private async Task NewPageAsync()
+    {
+        var sectionId = EnsureSection();
+        _editor.Save();
+        var page = App.Library.Store.CreatePage(sectionId);
+        BuildTree();
+        OpenPage(page.Id);
+        ShowView(View.Editor);
+        _editor.FocusTitleIfEmpty();
+        await Task.CompletedTask;
+    }
+
+    private async Task NewNotebookAsync()
+    {
+        var name = await _dialogs.PromptAsync("New notebook", "", "Create", "Notebook name");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var nb = App.Library.Store.CreateNotebook(name);
+        var sec = App.Library.Store.CreateSection(nb.Id, "General");
+        _currentSectionId = sec.Id;
+        _currentNotebookId = nb.Id;
+        await NewPageAsync();
+    }
+
+    private async Task NewSectionAsync(string? notebookId)
+    {
+        var store = App.Library.Store;
+        notebookId ??= _currentNotebookId is not null && store.GetNotebook(_currentNotebookId) is not null ? _currentNotebookId : null;
+        notebookId ??= _currentSectionId is not null ? store.GetSection(_currentSectionId)?.NotebookId : null;
+        notebookId ??= (store.GetNotebooks().FirstOrDefault() ?? store.CreateNotebook("My Notebook")).Id;
+        var name = await _dialogs.PromptAsync("New folder", "", "Create", "Folder name");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var sec = store.CreateSection(notebookId, name);
+        _currentSectionId = sec.Id;
+        _currentNotebookId = notebookId;
+        await NewPageAsync();
+    }
+
+    private async Task RenameAsync(NavItem item)
+    {
+        var name = await _dialogs.PromptAsync("Rename", item.Title, "Rename");
+        if (name is null) return;
+        var store = App.Library.Store;
+        try
+        {
+            switch (item.Kind)
+            {
+                case NavKind.Notebook:
+                    var nb = store.GetNotebook(item.Id)!;
+                    nb.Title = name;
+                    store.SaveNotebook(nb);
+                    break;
+                case NavKind.Section:
+                    var s = store.GetSection(item.Id)!;
+                    s.Title = name;
+                    store.SaveSection(s);
+                    break;
+                case NavKind.Page:
+                    if (_editor.Page?.Id == item.Id)
+                    {
+                        _editor.Page.Title = name;
+                        _editor.MarkDirty();
+                        _editor.Save();
+                        _editor.LoadPage(App.Library.Store.LoadPage(item.Id));
+                    }
+                    else if (store.GetPageHeader(item.Id) is { } p)
+                    {
+                        p.Title = name;
+                        store.SavePageHeader(p);
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("Couldn't rename it: " + ex.Message, InfoBarSeverity.Error);
+        }
+        BuildTree();
+    }
+
+    private async Task DeleteAsync(NavItem item)
+    {
+        var what = item.Kind switch
+        {
+            NavKind.Notebook => "this notebook and all its folders and pages",
+            NavKind.Section => "this folder and all its pages",
+            _ => "this page",
+        };
+        if (!await _dialogs.ConfirmAsync($"Delete \"{item.DisplayTitle}\"?", $"This moves {what} to the Recycle Bin.", "Delete"))
+            return;
+        var store = App.Library.Store;
+        var openPage = _editor.Page;
+        bool affectsOpen = openPage is not null && (item.Id == openPage.Id || item.Id == openPage.SectionId ||
+            (item.Kind == NavKind.Notebook && store.GetSection(openPage.SectionId)?.NotebookId == item.Id));
+        if (affectsOpen) _editor.LoadPage(null);
+        try
+        {
+            switch (item.Kind)
+            {
+                case NavKind.Notebook: store.DeleteNotebook(item.Id); break;
+                case NavKind.Section: store.DeleteSection(item.Id); break;
+                default: store.DeletePage(item.Id); break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("Couldn't delete it: " + ex.Message, InfoBarSeverity.Error);
+        }
+        if (_currentSectionId == item.Id) _currentSectionId = null;
+        if (_currentNotebookId == item.Id) _currentNotebookId = null;
+        BuildTree();
+        if (affectsOpen) OpenFirstPage();
     }
 
     // =====================================================================================  library folder
@@ -212,6 +789,7 @@ public sealed class MainWindow : Window
     private void RescanLibrary()
     {
         bool changed;
+        _editor.Save(); // so the files on disk match what's on screen before we compare
         try { changed = App.Library.Store.Rescan(); }
         catch (Exception ex) { App.Log("Rescan failed: " + ex); return; }
         if (!changed) return;
@@ -238,39 +816,6 @@ public sealed class MainWindow : Window
             }
         }
         BuildTree();
-    }
-
-    private void OpenLocation(NavItem item)
-    {
-        _editor.Save();
-        var path = App.Library.Store.GetPath(item.Id);
-        try
-        {
-            if (path is null) throw new FileNotFoundException();
-            ShellFiles.OpenLocation(path);
-        }
-        catch (Exception ex)
-        {
-            ShowMessage("Couldn't open the file location: " + ex.Message, InfoBarSeverity.Error);
-        }
-    }
-
-    // =====================================================================================  messages
-
-    public void ShowMessage(string text, InfoBarSeverity severity = InfoBarSeverity.Success)
-    {
-        _info.Message = text;
-        _info.Severity = severity;
-        _info.IsOpen = true;
-        _infoTimer.Stop();
-        if (severity != InfoBarSeverity.Error) _infoTimer.Start();
-    }
-
-    private static void AddItem(MenuFlyout menu, string text, string glyph, Action action)
-    {
-        var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-        it.Click += (_, _) => action();
-        menu.Items.Add(it);
     }
 
     // =====================================================================================  updates
@@ -308,274 +853,6 @@ public sealed class MainWindow : Window
         _updateTimer.Tick += (_, _) => Check();
         _updateTimer.Start();
         dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Check);
-    }
-
-    // =====================================================================================  tree
-
-    private void SeedIfEmpty()
-    {
-        var store = App.Library.Store;
-        if (store.GetNotebooks().Count > 0) return;
-        var nb = store.CreateNotebook("My Notebook");
-        var sec = store.CreateSection(nb.Id, "Quick Notes");
-        var page = store.CreatePage(sec.Id, "Welcome to Quill");
-        page.Blocks.Clear();
-        void Add(BlockType t, string text) => page.Blocks.Add(new Block { PageId = page.Id, Type = t, Text = text });
-        Add(BlockType.Paragraph, "Type anywhere to write text. Pick up your pen to write by hand: it opens a drawing area right where you write.");
-        Add(BlockType.Heading2, "Shortcuts");
-        Add(BlockType.Bullet, "Start a line with # , ## or ### for headings, - for bullets, 1. for numbers, [] for a checklist, > for a quote, ``` for code, --- for a divider.");
-        Add(BlockType.Bullet, "Flip the pen to erase. Hold the pen button to lasso, then choose Convert to text.");
-        Add(BlockType.Bullet, "Turn on More (…) > Write over text to annotate on top of typed text.");
-        Add(BlockType.Bullet, "Use the … menu at the bottom left to export to PDF or Markdown, import Markdown or PDFs, and manage backups.");
-        Add(BlockType.Checklist, "Try ticking this box");
-        page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Ink, Height = 260 });
-        store.SavePage(page);
-    }
-
-    private void BuildTree()
-    {
-        var store = App.Library.Store;
-        var selectedId = (_tree.SelectedNode?.Content as NavItem)?.Id;
-        _tree.RootNodes.Clear();
-        _nodes.Clear();
-        foreach (var nb in store.GetNotebooks())
-        {
-            var nbNode = Node(new NavItem(NavKind.Notebook, nb.Id, nb.Title));
-            _tree.RootNodes.Add(nbNode);
-            foreach (var s in store.GetSections(nb.Id))
-            {
-                var sNode = Node(new NavItem(NavKind.Section, s.Id, s.Title));
-                nbNode.Children.Add(sNode);
-                foreach (var p in store.GetPages(s.Id))
-                    sNode.Children.Add(Node(new NavItem(NavKind.Page, p.Id, p.Title)));
-            }
-        }
-        if (selectedId is not null && _nodes.TryGetValue(selectedId, out var sel)) _tree.SelectedNode = sel;
-    }
-
-    private TreeViewNode Node(NavItem item)
-    {
-        var n = new TreeViewNode { Content = item, IsExpanded = item.Kind != NavKind.Page && !_collapsed.Contains(item.Id) };
-        _nodes[item.Id] = n;
-        return n;
-    }
-
-    private void UpdateNode(string id, NavKind kind, string title)
-    {
-        if (_nodes.TryGetValue(id, out var node)) node.Content = new NavItem(kind, id, title);
-    }
-
-    private void SelectNode(string id)
-    {
-        if (!_nodes.TryGetValue(id, out var node)) return;
-        for (var p = node.Parent; p is not null; p = p.Parent) p.IsExpanded = true;
-        _tree.SelectedNode = node;
-    }
-
-    private void OnTreeItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
-    {
-        var node = args.InvokedItem as TreeViewNode ?? _tree.SelectedNode;
-        if (node?.Content is not NavItem item) return;
-        switch (item.Kind)
-        {
-            case NavKind.Page:
-                OpenPage(item.Id);
-                break;
-            case NavKind.Section:
-                _currentSectionId = item.Id;
-                node.IsExpanded = !node.IsExpanded;
-                break;
-            default:
-                node.IsExpanded = !node.IsExpanded;
-                break;
-        }
-    }
-
-    private void OpenPage(string id)
-    {
-        if (_editor.Page?.Id == id) return;
-        _editor.Save();
-        var page = App.Library.Store.LoadPage(id);
-        if (page is null) return;
-        _currentSectionId = page.SectionId;
-        _editor.LoadPage(page);
-        SelectNode(id);
-        App.Library.Store.SetSetting("lastPage", id);
-    }
-
-    private void OpenFirstPage()
-    {
-        var store = App.Library.Store;
-        var last = store.GetSetting("lastPage");
-        if (last is not null && store.LoadPage(last) is not null) { OpenPage(last); return; }
-        foreach (var nb in store.GetNotebooks())
-            foreach (var s in store.GetSections(nb.Id))
-                foreach (var p in store.GetPages(s.Id))
-                {
-                    OpenPage(p.Id);
-                    return;
-                }
-        _editor.LoadPage(null);
-    }
-
-    private void OnTreeContextRequested(UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs e)
-    {
-        DependencyObject? el = e.OriginalSource as DependencyObject;
-        while (el is not null and not TreeViewItem) el = VisualTreeHelper.GetParent(el);
-        if (el is not TreeViewItem container) return;
-        var node = _tree.NodeFromContainer(container);
-        if (node?.Content is not NavItem item) return;
-
-        var menu = new MenuFlyout();
-        switch (item.Kind)
-        {
-            case NavKind.Notebook:
-                AddItem(menu, "New section", "", async () => await NewSectionAsync(item.Id));
-                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
-                AddItem(menu, "Open file location", "\uE8DA", () => OpenLocation(item));
-                menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Export notebook as PDF…", "", async () => await ExportPdfAsync(item));
-                AddItem(menu, "Export notebook as Markdown…", "", async () => await ExportMarkdownAsync(item));
-                menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Delete notebook", "", async () => await DeleteAsync(item));
-                break;
-            case NavKind.Section:
-                AddItem(menu, "New page", "", async () => { _currentSectionId = item.Id; await NewPageAsync(); });
-                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
-                AddItem(menu, "Open file location", "\uE8DA", () => OpenLocation(item));
-                menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Import Markdown here…", "", async () => { _currentSectionId = item.Id; await ImportMarkdownAsync(); });
-                AddItem(menu, "Import PDF here…", "", async () => { _currentSectionId = item.Id; await ImportPdfAsync(); });
-                AddItem(menu, "Export section as PDF…", "", async () => await ExportPdfAsync(item));
-                AddItem(menu, "Export section as Markdown…", "", async () => await ExportMarkdownAsync(item));
-                menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Delete section", "", async () => await DeleteAsync(item));
-                break;
-            default:
-                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
-                AddItem(menu, "Open file location", "\uE8DA", () => OpenLocation(item));
-                AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
-                AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
-                menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Delete page", "", async () => await DeleteAsync(item));
-                break;
-        }
-        if (e.TryGetPosition(container, out var pt)) menu.ShowAt(container, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = pt });
-        else menu.ShowAt(container);
-        e.Handled = true;
-    }
-
-    // =====================================================================================  create / rename / delete
-
-    private string EnsureSection()
-    {
-        var store = App.Library.Store;
-        if (_currentSectionId is not null && store.GetSection(_currentSectionId) is not null) return _currentSectionId;
-        var nb = store.GetNotebooks().FirstOrDefault() ?? store.CreateNotebook("My Notebook");
-        var sec = store.GetSections(nb.Id).FirstOrDefault() ?? store.CreateSection(nb.Id, "Quick Notes");
-        _currentSectionId = sec.Id;
-        return sec.Id;
-    }
-
-    private async Task NewPageAsync()
-    {
-        var sectionId = EnsureSection();
-        _editor.Save();
-        var page = App.Library.Store.CreatePage(sectionId);
-        BuildTree();
-        OpenPage(page.Id);
-        _editor.FocusTitleIfEmpty();
-        await Task.CompletedTask;
-    }
-
-    private async Task NewNotebookAsync()
-    {
-        var name = await _dialogs.PromptAsync("New notebook", "", "Create", "Notebook name");
-        if (string.IsNullOrWhiteSpace(name)) return;
-        var nb = App.Library.Store.CreateNotebook(name);
-        var sec = App.Library.Store.CreateSection(nb.Id, "General");
-        _currentSectionId = sec.Id;
-        await NewPageAsync();
-    }
-
-    private async Task NewSectionAsync(string? notebookId)
-    {
-        var store = App.Library.Store;
-        notebookId ??= _currentSectionId is not null ? store.GetSection(_currentSectionId)?.NotebookId : null;
-        notebookId ??= (store.GetNotebooks().FirstOrDefault() ?? store.CreateNotebook("My Notebook")).Id;
-        var name = await _dialogs.PromptAsync("New section", "", "Create", "Section name");
-        if (string.IsNullOrWhiteSpace(name)) return;
-        var sec = store.CreateSection(notebookId, name);
-        _currentSectionId = sec.Id;
-        await NewPageAsync();
-    }
-
-    private async Task RenameAsync(NavItem item)
-    {
-        var name = await _dialogs.PromptAsync("Rename", item.Title, "Rename");
-        if (name is null) return;
-        var store = App.Library.Store;
-        switch (item.Kind)
-        {
-            case NavKind.Notebook:
-                var nb = store.GetNotebooks().First(n => n.Id == item.Id);
-                nb.Title = name;
-                store.SaveNotebook(nb);
-                break;
-            case NavKind.Section:
-                var s = store.GetSection(item.Id)!;
-                s.Title = name;
-                store.SaveSection(s);
-                break;
-            case NavKind.Page:
-                if (_editor.Page?.Id == item.Id)
-                {
-                    _editor.Page.Title = name;
-                    _editor.MarkDirty();
-                    _editor.Save();
-                    _editor.LoadPage(App.Library.Store.LoadPage(item.Id));
-                }
-                else if (store.LoadPage(item.Id) is { } p)
-                {
-                    p.Title = name;
-                    store.SavePageHeader(p);
-                }
-                break;
-        }
-        UpdateNode(item.Id, item.Kind, name);
-    }
-
-    private async Task DeleteAsync(NavItem item)
-    {
-        var what = item.Kind switch
-        {
-            NavKind.Notebook => "this notebook and all its sections and pages",
-            NavKind.Section => "this section and all its pages",
-            _ => "this page",
-        };
-        if (!await _dialogs.ConfirmAsync($"Delete \"{item}\"?", $"This moves {what} to the Recycle Bin.", "Delete"))
-            return;
-        var store = App.Library.Store;
-        var openPage = _editor.Page;
-        bool affectsOpen = openPage is not null && (item.Id == openPage.Id || item.Id == openPage.SectionId ||
-            (item.Kind == NavKind.Notebook && store.GetSection(openPage.SectionId)?.NotebookId == item.Id));
-        if (affectsOpen) _editor.LoadPage(null);
-        try
-        {
-            switch (item.Kind)
-            {
-                case NavKind.Notebook: store.DeleteNotebook(item.Id); break;
-                case NavKind.Section: store.DeleteSection(item.Id); break;
-                default: store.DeletePage(item.Id); break;
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowMessage("Couldn't delete it: " + ex.Message, InfoBarSeverity.Error);
-        }
-        if (_currentSectionId == item.Id) _currentSectionId = null;
-        BuildTree();
-        if (affectsOpen) OpenFirstPage();
     }
 
     // =====================================================================================  search
@@ -666,7 +943,7 @@ public sealed class MainWindow : Window
     private async Task ExportPdfAsync(NavItem item)
     {
         _editor.Save();
-        var file = await _dialogs.PickSaveFileAsync(MarkdownExporter.SafeFileName(item.Title), "PDF document", ".pdf");
+        var file = await _dialogs.PickSaveFileAsync(MarkdownExporter.SafeFileName(item.DisplayTitle), "PDF document", ".pdf");
         if (file is null) return;
         try
         {
@@ -676,7 +953,7 @@ public sealed class MainWindow : Window
             {
                 switch (item.Kind)
                 {
-                    case NavKind.Notebook: exporter.ExportNotebook(store.GetNotebooks().First(n => n.Id == item.Id), file); break;
+                    case NavKind.Notebook: exporter.ExportNotebook(store.GetNotebook(item.Id)!, file); break;
                     case NavKind.Section: exporter.ExportSection(store.GetSection(item.Id)!, file); break;
                     default: exporter.ExportPage(store.LoadPage(item.Id)!, file); break;
                 }
@@ -702,7 +979,7 @@ public sealed class MainWindow : Window
             var exporter = new MarkdownExporter(App.Library);
             var result = await Task.Run(() => item.Kind switch
             {
-                NavKind.Notebook => exporter.ExportNotebook(store.GetNotebooks().First(n => n.Id == item.Id), folder),
+                NavKind.Notebook => exporter.ExportNotebook(store.GetNotebook(item.Id)!, folder),
                 NavKind.Section => exporter.ExportSection(store.GetSection(item.Id)!, folder),
                 _ => exporter.ExportPage(store.LoadPage(item.Id)!, folder),
             });
