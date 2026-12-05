@@ -80,6 +80,28 @@ public sealed partial class MarkdownImporter
                 continue;
             }
 
+            if (line.Trim().StartsWith("$$"))
+            {
+                // Display math: "$$ x^2 $$" on one line, or "$$" ... "$$" fences.
+                FlushParagraph();
+                var t = line.Trim();
+                if (t.Length > 4 && t.EndsWith("$$"))
+                {
+                    Add(page, BlockType.Math, t[2..^2].Trim());
+                    continue;
+                }
+                var math = new StringBuilder(t[2..].Trim());
+                for (i++; i < lines.Length && !lines[i].TrimEnd().EndsWith("$$"); i++)
+                    math.Append(math.Length > 0 ? "\n" : "").Append(lines[i]);
+                if (i < lines.Length)
+                {
+                    var tail = lines[i].TrimEnd()[..^2].Trim();
+                    if (tail.Length > 0) math.Append(math.Length > 0 ? "\n" : "").Append(tail);
+                }
+                Add(page, BlockType.Math, math.ToString().Trim());
+                continue;
+            }
+
             if (line.TrimStart().StartsWith("<!--"))
             {
                 // Comments (including our own handwriting notes) are skipped, possibly spanning lines.

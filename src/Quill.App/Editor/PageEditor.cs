@@ -142,9 +142,16 @@ public sealed class PageEditor : Grid, IBlockHost
             Content = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) },
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollMode = ScrollMode.Auto,
-            ZoomMode = ZoomMode.Disabled,
+            // Pinch (touch / precision touchpad) and Ctrl+wheel zoom the whole page: text, ink and PDF pages.
+            ZoomMode = ZoomMode.Enabled,
+            MinZoomFactor = MinZoom,
+            MaxZoomFactor = MaxZoom,
         };
-        _scroll.ViewChanged += (_, _) => _overlay?.Invalidate();
+        _scroll.ViewChanged += (_, e) =>
+        {
+            _overlay?.Invalidate();
+            if (!e.IsIntermediate) OnZoomSettled();
+        };
         viewport.Children.Add(_scroll);
 
         // Pen detection: watch every pointer event (even ones text boxes already handled).
@@ -169,9 +176,29 @@ public sealed class PageEditor : Grid, IBlockHost
         _inputLayer.PointerWheelChanged += (_, e) =>
         {
             var delta = e.GetCurrentPoint(_inputLayer).Properties.MouseWheelDelta;
+            if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
+            {
+                ZoomBy(delta > 0 ? 1.1 : 1 / 1.1, e.GetCurrentPoint(_scroll).Position);
+                e.Handled = true;
+                return;
+            }
             _scroll.ChangeView(null, _scroll.VerticalOffset - delta, null, true);
         };
         viewport.Children.Add(_inputLayer);
+
+        _zoomPill = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 24, 20),
+            Padding = new Thickness(12, 4, 12, 4),
+            CornerRadius = new CornerRadius(14),
+            Visibility = Visibility.Collapsed,
+            Content = "100%",
+        };
+        ToolTipService.SetToolTip(_zoomPill, "Reset zoom (Ctrl+0)");
+        _zoomPill.Click += (_, _) => ZoomTo(1);
+        viewport.Children.Add(_zoomPill);
 
         _emptyState = new Grid
         {
@@ -209,8 +236,77 @@ public sealed class PageEditor : Grid, IBlockHost
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, CopySelection, onlyWithSelection: true);
         AddAccelerator(VirtualKey.X, VirtualKeyModifiers.Control, () => { CopySelection(); DeleteSelection(); }, onlyWithSelection: true);
         AddAccelerator(VirtualKey.V, VirtualKeyModifiers.Control, () => _ = PasteAsync());
+        AddZoomAccelerator((VirtualKey)187, () => ZoomBy(1.25));   // Ctrl+= / Ctrl++
+        AddZoomAccelerator(VirtualKey.Add, () => ZoomBy(1.25));
+        AddZoomAccelerator((VirtualKey)189, () => ZoomBy(1 / 1.25)); // Ctrl+-
+        AddZoomAccelerator(VirtualKey.Subtract, () => ZoomBy(1 / 1.25));
+        AddZoomAccelerator(VirtualKey.Number0, () => ZoomTo(1));
+        AddZoomAccelerator(VirtualKey.NumberPad0, () => ZoomTo(1));
 
         Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
+    }
+
+    // =====================================================================================  zoom
+
+    private const float MinZoom = 0.5f;
+    private const float MaxZoom = 4f;
+    private readonly Button _zoomPill;
+
+    public float ZoomFactor => _scroll.ZoomFactor;
+
+    private void AddZoomAccelerator(VirtualKey key, Action action)
+    {
+        // Works even while typing in a text box (unlike the ink shortcuts).
+        var acc = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Control };
+        acc.Invoked += (_, args) => { if (_page is null) return; action(); args.Handled = true; };
+        KeyboardAccelerators.Add(acc);
+    }
+
+    /// <summary>Zooms by <paramref name="factor"/>, keeping the point <paramref name="anchor"/> (viewport coordinates; default: centre) still.</summary>
+    public void ZoomBy(double factor, Point? anchor = null) => ZoomTo(_scroll.ZoomFactor * factor, anchor);
+
+    public void ZoomTo(double zoom, Point? anchor = null)
+    {
+        var z = _scroll.ZoomFactor;
+        var nz = (float)Math.Clamp(zoom, MinZoom, MaxZoom);
+        if (Math.Abs(nz - 1) < 0.03) nz = 1; // snap to 100%
+        var a = anchor ?? new Point(_scroll.ViewportWidth / 2, _scroll.ViewportHeight / 2);
+        var h = (_scroll.HorizontalOffset + a.X) / z * nz - a.X;
+        var v = (_scroll.VerticalOffset + a.Y) / z * nz - a.Y;
+        _scroll.ChangeView(Math.Max(0, h), Math.Max(0, v), nz, false);
+    }
+
+    private void OnZoomSettled()
+    {
+        var z = _scroll.ZoomFactor;
+        _zoomPill.Content = $"{Math.Round(z * 100)}%";
+        _zoomPill.Visibility = Math.Abs(z - 1) > 0.005 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateInkResolution();
+    }
+
+    /// <summary>
+    /// Win2D canvases don't re-rasterise when a ScrollViewer zooms, so ink would look blurry. Render the drawing
+    /// areas that are on screen at the zoomed resolution (others stay at 1x to keep memory in check).
+    /// </summary>
+    private void UpdateInkResolution()
+    {
+        var z = _scroll.ZoomFactor;
+        var viewport = new Rect(0, 0, _scroll.ActualWidth, _scroll.ActualHeight);
+        foreach (var v in _views.OfType<InkBlockView>())
+        {
+            var scale = 1f;
+            if (z > 1.01f)
+            {
+                try
+                {
+                    var r = v.TransformToVisual(_scroll).TransformBounds(new Rect(0, 0, v.ActualWidth, v.ActualHeight));
+                    r.Intersect(viewport);
+                    if (!r.IsEmpty && r.Width > 0 && r.Height > 0) scale = z;
+                }
+                catch { /* not in the tree yet */ }
+            }
+            v.SetResolutionScale(scale);
+        }
     }
 
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers mods, Action action, bool onlyWithSelection = false)
@@ -253,6 +349,7 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             Renumber();
             _scroll.ChangeView(null, 0, null, true);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateInkResolution);
         }
         _loading = false;
         _overlay.Invalidate();
@@ -383,7 +480,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var i = IndexOf(view);
         if (i <= 0) return;
         var prev = _views[i - 1];
-        if (prev is TextBlockView pt && pt.Block.Type != BlockType.Code)
+        if (prev is TextBlockView pt && pt.Block.Type is not (BlockType.Code or BlockType.Math))
         {
             var caret = pt.Block.Text.Length;
             pt.SetText(pt.Block.Text + view.Block.Text);
@@ -432,6 +529,56 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!view.Block.IsList) view.Block.Indent = 0;
         Renumber();
         MarkDirty();
+    }
+
+    public void ApplySlashCommand(TextBlockView view, Quill.Core.Commands.SlashCommand command)
+    {
+        var index = IndexOf(view);
+        if (index < 0) return;
+        var empty = view.Block.Text.Trim().Length == 0;
+        if (command.Action == Quill.Core.Commands.SlashAction.DrawingArea)
+        {
+            // An empty line becomes the drawing area (the empty paragraph stays below it to keep typing);
+            // otherwise the drawing area goes under this block.
+            var at = empty ? index : index + 1;
+            var block = new Block { Type = BlockType.Ink, Height = 260 };
+            InsertBlockAt(at, block);
+            Undo.Push(() => RemoveBlock(ViewFor(block)!), () => InsertBlockAt(at, block));
+            if (!empty && at + 1 >= _views.Count) InsertBlockAt(at + 1, new Block { Type = BlockType.Paragraph });
+            return;
+        }
+
+        var type = command.BlockType;
+        if (empty)
+        {
+            view.SetText("");
+            ChangeType(view, type);
+            if (type != BlockType.Divider) view.DispatcherQueue.TryEnqueue(() => view.FocusText());
+            return;
+        }
+        // The block has text: add the new block underneath, like Notion.
+        if (type == BlockType.Divider)
+        {
+            InsertBlockAt(index + 1, new Block { Type = BlockType.Divider });
+            var p = (TextBlockView)InsertBlockAt(index + 2, new Block { Type = BlockType.Paragraph });
+            p.DispatcherQueue.TryEnqueue(() => p.FocusText());
+            return;
+        }
+        var keepIndent = view.Block.IsList && type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
+        var next = (TextBlockView)InsertBlockAt(index + 1, new Block { Type = type, Indent = keepIndent ? view.Block.Indent : 0 });
+        next.DispatcherQueue.TryEnqueue(() => next.FocusText());
+    }
+
+    public void LeaveBlock(TextBlockView view)
+    {
+        var i = IndexOf(view);
+        if (i < 0) return;
+        if (i + 1 < _views.Count && _views[i + 1] is TextBlockView { Block.Type: not BlockType.Math } t)
+        {
+            t.FocusText(false);
+            return;
+        }
+        InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true);
     }
 
     public void DeleteBlock(IBlockView view)
@@ -518,6 +665,7 @@ public sealed class PageEditor : Grid, IBlockHost
             Item(turn, "Checklist", "", () => ChangeType(t, BlockType.Checklist));
             Item(turn, "Quote", "", () => ChangeType(t, BlockType.Quote));
             Item(turn, "Code", "", () => ChangeType(t, BlockType.Code));
+            Item(turn, "Math equation", "\uE8EF", () => { ChangeType(t, BlockType.Math); t.FocusText(); });
             menu.Items.Add(turn);
         }
         if (view is InkBlockView ink)
@@ -689,7 +837,7 @@ public sealed class PageEditor : Grid, IBlockHost
                     // Column coordinates move with the scroll, so use the viewport to measure the drag.
                     var vp = e.GetCurrentPoint(_inputLayer).Position;
                     var prev = _column.TransformToVisual(_inputLayer).TransformPoint(_lastPoint);
-                    _scroll.ChangeView(null, _scroll.VerticalOffset - (vp.Y - prev.Y), null, true);
+                    _scroll.ChangeView(_scroll.HorizontalOffset - (vp.X - prev.X), _scroll.VerticalOffset - (vp.Y - prev.Y), null, true);
                     _lastPoint = _inputLayer.TransformToVisual(_column).TransformPoint(vp);
                     _overlay.Invalidate();
                     e.Handled = true;
@@ -1156,7 +1304,9 @@ public sealed class PageEditor : Grid, IBlockHost
         Point o;
         try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
         catch { return; }
-        var offset = new Vector2((float)o.X, (float)o.Y);
+        // Column coordinates -> overlay: scale by the zoom, then move to where the column is on screen.
+        ds.Transform = Matrix3x2.CreateScale(_scroll.ZoomFactor) * Matrix3x2.CreateTranslation((float)o.X, (float)o.Y);
+        var offset = Vector2.Zero;
 
         foreach (var s in _page.Annotations)
         {

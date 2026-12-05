@@ -917,11 +917,19 @@ public sealed class MainWindow : Window
     {
         var files = await _dialogs.PickOpenFilesAsync(false, ".pdf");
         if (files.Count == 0) return;
+        IReadOnlyList<uint>? pages;
+        try { pages = await PdfPagePicker.PickAsync(files[0], Content.XamlRoot); }
+        catch (Exception ex)
+        {
+            ShowMessage("Couldn't open that PDF: " + ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        if (pages is null || pages.Count == 0) return;
         var section = EnsureSection();
         try
         {
             ShowMessage("Importing PDF…", InfoBarSeverity.Informational);
-            var page = await PdfImporter.ImportAsync(files[0], section);
+            var page = await PdfImporter.ImportAsync(files[0], section, pages);
             BuildTree();
             OpenPage(page.Id);
             ShowMessage($"Imported {page.Blocks.Count} PDF page(s). Write on them with your pen.");
