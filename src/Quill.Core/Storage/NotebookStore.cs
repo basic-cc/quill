@@ -1,35 +1,74 @@
 using System.Globalization;
 using System.Text;
-using Quill.Core.Model;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
+using Quill.Core.Model;
 
 namespace Quill.Core.Storage;
 
 /// <summary>
-/// All persistence for notebooks, sections, pages and blocks. One SQLite file per library.
+/// All persistence for notebooks, sections, pages and blocks.
+/// <para>
+/// The notes are plain folders and files so they show up in File Explorer:
+/// <c>&lt;root&gt;\&lt;Notebook&gt;\&lt;Section&gt;\&lt;Page&gt;.quill</c>. A notebook or section folder holds a small hidden
+/// <c>.quill.json</c> (id, colour, sort order). Each page is one JSON file (see <see cref="PageFile"/>).
+/// The folder tree is the source of truth: renaming, moving or deleting things in Explorer is picked up by
+/// <see cref="Rescan"/>.
+/// </para>
+/// <para>
+/// A SQLite database (kept outside the notes folder, so cloud sync never touches it) holds settings, the full-text
+/// search index and a cache of page headers so start-up doesn't have to parse every page. It can be deleted at any
+/// time and is rebuilt from the files.
+/// </para>
 /// Thread-safe: every call takes a lock, so the UI thread and background backups can share it.
 /// </summary>
 public sealed class NotebookStore : IDisposable
 {
-    public const int SchemaVersion = 1;
+    /// <summary>Library format version (2 = folders and .quill files).</summary>
+    public const int SchemaVersion = 2;
+    public const string FolderMetaFileName = ".quill.json";
+    private const int IndexVersion = 1;
 
-    private readonly SqliteConnection _db;
     private readonly object _lock = new();
+    private SqliteConnection _db = null!;
 
-    public string DatabasePath { get; }
+    private Dictionary<string, NotebookEntry> _notebooks = new();
+    private Dictionary<string, SectionEntry> _sections = new();
+    private Dictionary<string, PageEntry> _pages = new();
 
-    public NotebookStore(string databasePath)
+    private sealed record NotebookEntry(Notebook Model, string Dir);
+    private sealed record SectionEntry(Section Model, string Dir);
+    private sealed record PageEntry(Page Header, string File);
+    private sealed record FolderMeta(string Id, string? Title, uint? Color, int Sort, DateTimeOffset Created);
+    private sealed record CachedPage(string Id, string Title, int Sort, DateTimeOffset Created, DateTimeOffset Updated, long MTime, long Size);
+
+    /// <summary>The notes folder.</summary>
+    public string RootPath { get; }
+
+    /// <summary>The settings / search index database.</summary>
+    public string IndexPath { get; }
+
+    /// <summary>
+    /// Deletes a file (<c>isDirectory</c> false) or folder. Defaults to a permanent delete; the app swaps in
+    /// "move to Recycle Bin".
+    /// </summary>
+    public Action<string, bool> Delete { get; set; } = (path, isDirectory) =>
     {
-        DatabasePath = databasePath;
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-        _db = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false,
-        }.ToString());
-        _db.Open();
-        Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;");
-        Migrate();
+        if (isDirectory) Directory.Delete(path, recursive: true);
+        else File.Delete(path);
+    };
+
+    /// <summary>Page files that couldn't be read during the last scan (left untouched on disk).</summary>
+    public IReadOnlyList<string> UnreadableFiles { get; private set; } = Array.Empty<string>();
+
+    public NotebookStore(string rootPath, string indexPath)
+    {
+        RootPath = Path.GetFullPath(rootPath);
+        IndexPath = Path.GetFullPath(indexPath);
+        Directory.CreateDirectory(RootPath);
+        OpenIndex();
+        Rescan();
     }
 
     public void Dispose()
@@ -41,77 +80,319 @@ public sealed class NotebookStore : IDisposable
         }
     }
 
-    // ---------------------------------------------------------------- schema
+    // ================================================================ index database
 
-    private void Migrate()
+    private void OpenIndex()
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(IndexPath)!);
+        try
+        {
+            OpenIndexCore();
+        }
+        catch (SqliteException)
+        {
+            // A corrupt cache is never worth failing over: it only holds things we can rebuild (and settings).
+            try { _db?.Dispose(); } catch { }
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                try { File.Delete(IndexPath + suffix); } catch (IOException) { }
+            OpenIndexCore();
+        }
+    }
+
+    private void OpenIndexCore()
+    {
+        _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = IndexPath, Pooling = false }.ToString());
+        _db.Open();
+        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
         var version = Convert.ToInt32(Scalar("PRAGMA user_version;"), CultureInfo.InvariantCulture);
-        if (version < 1)
+        if (version < IndexVersion)
         {
             Exec("""
-                CREATE TABLE IF NOT EXISTS notebooks(
-                    id TEXT PRIMARY KEY, title TEXT NOT NULL, color INTEGER NOT NULL, sort INTEGER NOT NULL,
-                    created TEXT NOT NULL, updated TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS sections(
-                    id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
-                    title TEXT NOT NULL, sort INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS pages(
-                    id TEXT PRIMARY KEY, section_id TEXT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
-                    title TEXT NOT NULL, sort INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL,
-                    annotations TEXT NOT NULL DEFAULT '[]');
-                CREATE TABLE IF NOT EXISTS blocks(
-                    id TEXT PRIMARY KEY, page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-                    type INTEGER NOT NULL, sort INTEGER NOT NULL, text TEXT NOT NULL, checked INTEGER NOT NULL,
-                    indent INTEGER NOT NULL, height REAL NOT NULL, strokes TEXT NOT NULL,
-                    image_path TEXT, image_w REAL NOT NULL DEFAULT 0, image_h REAL NOT NULL DEFAULT 0);
-                CREATE INDEX IF NOT EXISTS ix_sections_nb ON sections(notebook_id, sort);
-                CREATE INDEX IF NOT EXISTS ix_pages_section ON pages(section_id, sort);
-                CREATE INDEX IF NOT EXISTS ix_blocks_page ON blocks(page_id, sort);
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS page_cache(
+                    path TEXT PRIMARY KEY, id TEXT NOT NULL, title TEXT NOT NULL, sort INTEGER NOT NULL,
+                    created TEXT NOT NULL, updated TEXT NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL);
                 CREATE VIRTUAL TABLE IF NOT EXISTS page_fts USING fts5(page_id UNINDEXED, title, body, tokenize='unicode61 remove_diacritics 2');
                 PRAGMA user_version = 1;
                 """);
         }
     }
 
-    // ---------------------------------------------------------------- notebooks
+    // ================================================================ scanning
+
+    /// <summary>
+    /// Re-reads the folder tree (picking up changes made in File Explorer) and refreshes the search index for any
+    /// page file that changed. Returns true if notebooks, sections or pages were added, removed, renamed or moved.
+    /// </summary>
+    public bool Rescan()
+    {
+        lock (_lock)
+        {
+            var before = Signature();
+            ScanLocked();
+            return before != Signature();
+        }
+    }
+
+    private void ScanLocked()
+    {
+        var notebooks = new Dictionary<string, NotebookEntry>();
+        var sections = new Dictionary<string, SectionEntry>();
+        var pages = new Dictionary<string, PageEntry>();
+        var unreadable = new List<string>();
+        var cache = LoadCache();
+        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+
+        using var tx = _db.BeginTransaction();
+        foreach (var nbDir in VisibleDirectories(RootPath))
+        {
+            var meta = EnsureFolderMeta(nbDir, notebooks.Keys, notebooks.Values.Select(n => n.Model.SortOrder));
+            var nb = new Notebook
+            {
+                Id = meta.Id,
+                Title = TitleFor(meta.Title ?? Path.GetFileName(nbDir), Path.GetFileName(nbDir), "Untitled notebook"),
+                Color = meta.Color ?? new Notebook().Color,
+                SortOrder = meta.Sort,
+                CreatedAt = meta.Created,
+                UpdatedAt = Directory.GetLastWriteTimeUtc(nbDir),
+            };
+            notebooks[nb.Id] = new NotebookEntry(nb, nbDir);
+
+            foreach (var secDir in VisibleDirectories(nbDir))
+            {
+                var smeta = EnsureFolderMeta(secDir, sections.Keys,
+                    sections.Values.Where(s => s.Model.NotebookId == nb.Id).Select(s => s.Model.SortOrder));
+                var sec = new Section
+                {
+                    Id = smeta.Id,
+                    NotebookId = nb.Id,
+                    Title = TitleFor(smeta.Title ?? Path.GetFileName(secDir), Path.GetFileName(secDir), "Untitled section"),
+                    SortOrder = smeta.Sort,
+                    CreatedAt = smeta.Created,
+                    UpdatedAt = Directory.GetLastWriteTimeUtc(secDir),
+                };
+                sections[sec.Id] = new SectionEntry(sec, secDir);
+
+                foreach (var file in Directory.EnumerateFiles(secDir, "*" + PageFile.Extension))
+                {
+                    if (!file.EndsWith(PageFile.Extension, StringComparison.OrdinalIgnoreCase)) continue; // "*.quill" also matches "*.quillx" on Windows
+                    seenPaths.Add(file);
+                    var fi = new FileInfo(file);
+                    Page header;
+                    if (cache.TryGetValue(file, out var c) && c.MTime == fi.LastWriteTimeUtc.Ticks && c.Size == fi.Length && !pages.ContainsKey(c.Id))
+                    {
+                        header = new Page { Id = c.Id, Title = c.Title, SortOrder = c.Sort, CreatedAt = c.Created, UpdatedAt = c.Updated };
+                    }
+                    else
+                    {
+                        Page full;
+                        try { full = PageFile.Deserialize(File.ReadAllBytes(file)); }
+                        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+                        {
+                            unreadable.Add(file);
+                            continue;
+                        }
+                        if (pages.ContainsKey(full.Id))
+                        {
+                            // A copy made in Explorer: give it its own identity.
+                            full.Id = Notebook.NewId();
+                            foreach (var b in full.Blocks) b.Id = Notebook.NewId();
+                            WriteAtomic(file, PageFile.Serialize(full));
+                            fi.Refresh();
+                        }
+                        full.Title = TitleFor(full.Title, Path.GetFileNameWithoutExtension(file), "Untitled page");
+                        header = HeaderOf(full);
+                        UpsertCache(file, header, fi);
+                        UpsertFts(full);
+                    }
+                    header.SectionId = sec.Id;
+                    header.Title = TitleFor(header.Title, Path.GetFileNameWithoutExtension(file), "Untitled page");
+                    pages[header.Id] = new PageEntry(header, file);
+                }
+            }
+        }
+
+        foreach (var stale in cache.Keys.Where(p => !seenPaths.Contains(p)))
+            Exec("DELETE FROM page_cache WHERE path=$p", ("$p", stale));
+        using (var cmd = Cmd("SELECT page_id FROM page_fts"))
+        using (var r = cmd.ExecuteReader())
+        {
+            var gone = new List<string>();
+            while (r.Read()) if (!pages.ContainsKey(r.GetString(0))) gone.Add(r.GetString(0));
+            r.Close();
+            foreach (var id in gone) Exec("DELETE FROM page_fts WHERE page_id=$id", ("$id", id));
+        }
+        tx.Commit();
+
+        _notebooks = notebooks;
+        _sections = sections;
+        _pages = pages;
+        UnreadableFiles = unreadable;
+    }
+
+    private string Signature()
+    {
+        var sb = new StringBuilder();
+        foreach (var n in _notebooks.Values.OrderBy(n => n.Model.Id, StringComparer.Ordinal))
+            sb.Append("n|").Append(n.Model.Id).Append('|').Append(n.Model.Title).Append('|').Append(n.Model.SortOrder).Append('|').Append(n.Model.Color).Append('\n');
+        foreach (var s in _sections.Values.OrderBy(s => s.Model.Id, StringComparer.Ordinal))
+            sb.Append("s|").Append(s.Model.Id).Append('|').Append(s.Model.NotebookId).Append('|').Append(s.Model.Title).Append('|').Append(s.Model.SortOrder).Append('\n');
+        foreach (var p in _pages.Values.OrderBy(p => p.Header.Id, StringComparer.Ordinal))
+            sb.Append("p|").Append(p.Header.Id).Append('|').Append(p.Header.SectionId).Append('|').Append(p.Header.Title).Append('|').Append(p.Header.SortOrder).Append('\n');
+        return sb.ToString();
+    }
+
+    private static IEnumerable<string> VisibleDirectories(string parent)
+    {
+        IEnumerable<string> dirs;
+        try { dirs = Directory.EnumerateDirectories(parent).ToList(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
+        foreach (var d in dirs)
+        {
+            var name = Path.GetFileName(d);
+            if (name.StartsWith('.') || name.StartsWith('$')) continue;
+            FileAttributes attrs;
+            try { attrs = File.GetAttributes(d); } catch (IOException) { continue; }
+            if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
+            yield return d;
+        }
+    }
+
+    private Dictionary<string, CachedPage> LoadCache()
+    {
+        var map = new Dictionary<string, CachedPage>(StringComparer.Ordinal);
+        using var cmd = Cmd("SELECT path,id,title,sort,created,updated,mtime,size FROM page_cache");
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            map[r.GetString(0)] = new CachedPage(r.GetString(1), r.GetString(2), r.GetInt32(3), D(r.GetString(4)), D(r.GetString(5)), r.GetInt64(6), r.GetInt64(7));
+        return map;
+    }
+
+    private void UpsertCache(string path, Page header, FileInfo fi)
+    {
+        Exec("""
+            INSERT INTO page_cache(path,id,title,sort,created,updated,mtime,size) VALUES($p,$id,$t,$s,$c,$u,$m,$z)
+            ON CONFLICT(path) DO UPDATE SET id=$id,title=$t,sort=$s,created=$c,updated=$u,mtime=$m,size=$z
+            """,
+            ("$p", path), ("$id", header.Id), ("$t", header.Title), ("$s", header.SortOrder),
+            ("$c", S(header.CreatedAt)), ("$u", S(header.UpdatedAt)), ("$m", fi.LastWriteTimeUtc.Ticks), ("$z", fi.Length));
+    }
+
+    private void UpsertFts(Page page)
+    {
+        Exec("DELETE FROM page_fts WHERE page_id=$id", ("$id", page.Id));
+        Exec("INSERT INTO page_fts(page_id,title,body) VALUES($id,$t,$b)", ("$id", page.Id), ("$t", page.Title), ("$b", PageFile.BodyText(page)));
+    }
+
+    // ================================================================ folder metadata
+
+    private FolderMeta EnsureFolderMeta(string dir, IEnumerable<string> takenIds, IEnumerable<int> siblingSorts)
+    {
+        var meta = ReadFolderMeta(dir);
+        if (meta is null || takenIds.Contains(meta.Id))
+        {
+            // New folder made in Explorer (or a copied one): give it an identity and put it last.
+            meta = new FolderMeta(Notebook.NewId(), meta?.Title, meta?.Color, siblingSorts.DefaultIfEmpty(-1).Max() + 1,
+                meta?.Created ?? new DateTimeOffset(Directory.GetCreationTimeUtc(dir), TimeSpan.Zero));
+            TryWriteFolderMeta(dir, meta);
+        }
+        return meta;
+    }
+
+    private static FolderMeta? ReadFolderMeta(string dir)
+    {
+        var file = Path.Combine(dir, FolderMetaFileName);
+        if (!File.Exists(file)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+            var r = doc.RootElement;
+            var id = r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
+            if (string.IsNullOrWhiteSpace(id)) return null;
+            return new FolderMeta(
+                id,
+                r.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null,
+                r.TryGetProperty("color", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetUInt32(out var cv) ? cv : null,
+                r.TryGetProperty("sort", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var sv) ? sv : 0,
+                r.TryGetProperty("created", out var cr) && cr.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(cr.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var crv)
+                    ? crv : DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static void TryWriteFolderMeta(string dir, FolderMeta meta)
+    {
+        try { WriteFolderMeta(dir, meta); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* read-only folder: identity just won't persist */ }
+    }
+
+    private static void WriteFolderMeta(string dir, FolderMeta meta)
+    {
+        var json = JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["id"] = meta.Id,
+            ["title"] = meta.Title,
+            ["color"] = meta.Color,
+            ["sort"] = meta.Sort,
+            ["created"] = S(meta.Created),
+        });
+        WriteHidden(Path.Combine(dir, FolderMetaFileName), Encoding.UTF8.GetBytes(json));
+    }
+
+    /// <summary>Writes a file and marks it hidden. (Windows refuses to overwrite a hidden file with FileMode.Create.)</summary>
+    internal static void WriteHidden(string path, byte[] data)
+    {
+        using (var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+        {
+            fs.SetLength(0);
+            fs.Write(data);
+        }
+        if (OperatingSystem.IsWindows())
+            try { File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden); } catch (IOException) { }
+    }
+
+    // ================================================================ notebooks
 
     public List<Notebook> GetNotebooks()
     {
         lock (_lock)
-        {
-            using var cmd = Cmd("SELECT id,title,color,sort,created,updated FROM notebooks ORDER BY sort, created");
-            using var r = cmd.ExecuteReader();
-            var list = new List<Notebook>();
-            while (r.Read())
-                list.Add(new Notebook
-                {
-                    Id = r.GetString(0), Title = r.GetString(1), Color = (uint)r.GetInt64(2), SortOrder = r.GetInt32(3),
-                    CreatedAt = D(r.GetString(4)), UpdatedAt = D(r.GetString(5)),
-                });
-            return list;
-        }
+            return _notebooks.Values.Select(e => Copy(e.Model))
+                .OrderBy(n => n.SortOrder).ThenBy(n => n.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    public Notebook? GetNotebook(string id)
+    {
+        lock (_lock) return _notebooks.TryGetValue(id, out var e) ? Copy(e.Model) : null;
     }
 
     public Notebook CreateNotebook(string title)
     {
-        var nb = new Notebook { Title = title, SortOrder = NextSort("notebooks", null, null) };
+        int sort;
+        lock (_lock) sort = _notebooks.Values.Select(n => n.Model.SortOrder).DefaultIfEmpty(-1).Max() + 1;
+        var nb = new Notebook { Title = title, SortOrder = sort };
         SaveNotebook(nb);
         return nb;
     }
 
+    /// <summary>Creates or updates a notebook. A new title renames its folder.</summary>
     public void SaveNotebook(Notebook nb)
     {
         lock (_lock)
         {
             nb.UpdatedAt = DateTimeOffset.UtcNow;
-            using var cmd = Cmd("""
-                INSERT INTO notebooks(id,title,color,sort,created,updated) VALUES($id,$t,$c,$s,$cr,$up)
-                ON CONFLICT(id) DO UPDATE SET title=$t,color=$c,sort=$s,updated=$up
-                """,
-                ("$id", nb.Id), ("$t", nb.Title), ("$c", (long)nb.Color), ("$s", nb.SortOrder),
-                ("$cr", S(nb.CreatedAt)), ("$up", S(nb.UpdatedAt)));
-            cmd.ExecuteNonQuery();
+            string dir;
+            if (_notebooks.TryGetValue(nb.Id, out var existing))
+                dir = RenameFolderIfNeeded(existing.Dir, RootPath, nb.Title, "Untitled notebook");
+            else
+            {
+                dir = UniquePath(RootPath, SafeName(nb.Title, "Untitled notebook"), "", null);
+                Directory.CreateDirectory(dir);
+            }
+            WriteFolderMeta(dir, new FolderMeta(nb.Id, nb.Title, nb.Color, nb.SortOrder, nb.CreatedAt));
+            ScanLocked();
         }
     }
 
@@ -119,61 +400,53 @@ public sealed class NotebookStore : IDisposable
     {
         lock (_lock)
         {
-            using var tx = _db.BeginTransaction();
-            Exec("DELETE FROM page_fts WHERE page_id IN (SELECT p.id FROM pages p JOIN sections s ON p.section_id=s.id WHERE s.notebook_id=$id)", ("$id", id));
-            Exec("DELETE FROM notebooks WHERE id=$id", ("$id", id));
-            tx.Commit();
+            if (!_notebooks.TryGetValue(id, out var e)) return;
+            Delete(e.Dir, true);
+            ScanLocked();
         }
     }
 
-    // ---------------------------------------------------------------- sections
+    // ================================================================ sections
 
     public List<Section> GetSections(string notebookId)
     {
         lock (_lock)
-        {
-            using var cmd = Cmd("SELECT id,notebook_id,title,sort,created,updated FROM sections WHERE notebook_id=$nb ORDER BY sort, created", ("$nb", notebookId));
-            using var r = cmd.ExecuteReader();
-            var list = new List<Section>();
-            while (r.Read())
-                list.Add(new Section
-                {
-                    Id = r.GetString(0), NotebookId = r.GetString(1), Title = r.GetString(2), SortOrder = r.GetInt32(3),
-                    CreatedAt = D(r.GetString(4)), UpdatedAt = D(r.GetString(5)),
-                });
-            return list;
-        }
+            return _sections.Values.Where(s => s.Model.NotebookId == notebookId).Select(s => Copy(s.Model))
+                .OrderBy(s => s.SortOrder).ThenBy(s => s.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
     public Section? GetSection(string id)
     {
-        lock (_lock)
-        {
-            using var cmd = Cmd("SELECT notebook_id FROM sections WHERE id=$id", ("$id", id));
-            var nb = cmd.ExecuteScalar() as string;
-            return nb is null ? null : GetSections(nb).FirstOrDefault(s => s.Id == id);
-        }
+        lock (_lock) return _sections.TryGetValue(id, out var e) ? Copy(e.Model) : null;
     }
 
     public Section CreateSection(string notebookId, string title)
     {
-        var s = new Section { NotebookId = notebookId, Title = title, SortOrder = NextSort("sections", "notebook_id", notebookId) };
+        int sort;
+        lock (_lock) sort = _sections.Values.Where(s => s.Model.NotebookId == notebookId).Select(s => s.Model.SortOrder).DefaultIfEmpty(-1).Max() + 1;
+        var s = new Section { NotebookId = notebookId, Title = title, SortOrder = sort };
         SaveSection(s);
         return s;
     }
 
+    /// <summary>Creates or updates a section. A new title renames its folder; a new notebook moves it.</summary>
     public void SaveSection(Section s)
     {
         lock (_lock)
         {
+            if (!_notebooks.TryGetValue(s.NotebookId, out var nb))
+                throw new InvalidOperationException("That notebook no longer exists.");
             s.UpdatedAt = DateTimeOffset.UtcNow;
-            using var cmd = Cmd("""
-                INSERT INTO sections(id,notebook_id,title,sort,created,updated) VALUES($id,$nb,$t,$s,$cr,$up)
-                ON CONFLICT(id) DO UPDATE SET notebook_id=$nb,title=$t,sort=$s,updated=$up
-                """,
-                ("$id", s.Id), ("$nb", s.NotebookId), ("$t", s.Title), ("$s", s.SortOrder),
-                ("$cr", S(s.CreatedAt)), ("$up", S(s.UpdatedAt)));
-            cmd.ExecuteNonQuery();
+            string dir;
+            if (_sections.TryGetValue(s.Id, out var existing))
+                dir = RenameFolderIfNeeded(existing.Dir, nb.Dir, s.Title, "Untitled section");
+            else
+            {
+                dir = UniquePath(nb.Dir, SafeName(s.Title, "Untitled section"), "", null);
+                Directory.CreateDirectory(dir);
+            }
+            WriteFolderMeta(dir, new FolderMeta(s.Id, s.Title, null, s.SortOrder, s.CreatedAt));
+            ScanLocked();
         }
     }
 
@@ -181,31 +454,46 @@ public sealed class NotebookStore : IDisposable
     {
         lock (_lock)
         {
-            using var tx = _db.BeginTransaction();
-            Exec("DELETE FROM page_fts WHERE page_id IN (SELECT id FROM pages WHERE section_id=$id)", ("$id", id));
-            Exec("DELETE FROM sections WHERE id=$id", ("$id", id));
-            tx.Commit();
+            if (!_sections.TryGetValue(id, out var e)) return;
+            Delete(e.Dir, true);
+            ScanLocked();
         }
     }
 
-    // ---------------------------------------------------------------- pages
+    /// <summary>Moves/renames a folder so it lives in <paramref name="parent"/> and is named after <paramref name="title"/>.</summary>
+    private string RenameFolderIfNeeded(string dir, string parent, string title, string fallback)
+    {
+        var sameParent = string.Equals(Path.GetDirectoryName(dir), parent, StringComparison.OrdinalIgnoreCase);
+        if (sameParent && TitleMatchesName(title, Path.GetFileName(dir), fallback)) return dir;
+        var target = UniquePath(parent, SafeName(title, fallback), "", dir);
+        if (string.Equals(target, dir, StringComparison.Ordinal)) return dir;
+        if (string.Equals(target, dir, StringComparison.OrdinalIgnoreCase))
+        {
+            // Case-only rename: go through a temporary name.
+            var tmp = dir + ".renaming-" + Guid.NewGuid().ToString("N")[..6];
+            Directory.Move(dir, tmp);
+            Directory.Move(tmp, target);
+        }
+        else Directory.Move(dir, target);
+        Exec("UPDATE page_cache SET path = $new || substr(path, $len + 1) WHERE substr(path, 1, $len) = $old",
+            ("$new", target), ("$old", dir), ("$len", dir.Length));
+        return target;
+    }
+
+    // ================================================================ pages
 
     /// <summary>Page headers only (no blocks), for the navigation tree.</summary>
     public List<Page> GetPages(string sectionId)
     {
         lock (_lock)
-        {
-            using var cmd = Cmd("SELECT id,section_id,title,sort,created,updated FROM pages WHERE section_id=$s ORDER BY sort, created", ("$s", sectionId));
-            using var r = cmd.ExecuteReader();
-            var list = new List<Page>();
-            while (r.Read())
-                list.Add(new Page
-                {
-                    Id = r.GetString(0), SectionId = r.GetString(1), Title = r.GetString(2), SortOrder = r.GetInt32(3),
-                    CreatedAt = D(r.GetString(4)), UpdatedAt = D(r.GetString(5)),
-                });
-            return list;
-        }
+            return _pages.Values.Where(p => p.Header.SectionId == sectionId).Select(p => Copy(p.Header))
+                .OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt).ToList();
+    }
+
+    /// <summary>Header (no blocks) of one page, or null.</summary>
+    public Page? GetPageHeader(string id)
+    {
+        lock (_lock) return _pages.TryGetValue(id, out var e) ? Copy(e.Header) : null;
     }
 
     /// <summary>Full page including blocks and annotations.</summary>
@@ -213,95 +501,92 @@ public sealed class NotebookStore : IDisposable
     {
         lock (_lock)
         {
+            if (!_pages.TryGetValue(id, out var e)) return null;
             Page page;
-            using (var cmd = Cmd("SELECT id,section_id,title,sort,created,updated,annotations FROM pages WHERE id=$id", ("$id", id)))
-            using (var r = cmd.ExecuteReader())
-            {
-                if (!r.Read()) return null;
-                page = new Page
-                {
-                    Id = r.GetString(0), SectionId = r.GetString(1), Title = r.GetString(2), SortOrder = r.GetInt32(3),
-                    CreatedAt = D(r.GetString(4)), UpdatedAt = D(r.GetString(5)),
-                    Annotations = StrokeSerializer.Deserialize(r.GetString(6)),
-                };
-            }
-            using (var cmd = Cmd("SELECT id,type,sort,text,checked,indent,height,strokes,image_path,image_w,image_h FROM blocks WHERE page_id=$id ORDER BY sort", ("$id", id)))
-            using (var r = cmd.ExecuteReader())
-            {
-                while (r.Read())
-                    page.Blocks.Add(new Block
-                    {
-                        Id = r.GetString(0), PageId = id, Type = (BlockType)r.GetInt32(1), SortOrder = r.GetInt32(2),
-                        Text = r.GetString(3), Checked = r.GetInt32(4) != 0, Indent = r.GetInt32(5), Height = r.GetDouble(6),
-                        Strokes = StrokeSerializer.Deserialize(r.GetString(7)),
-                        ImagePath = r.IsDBNull(8) ? null : r.GetString(8), ImageWidth = r.GetDouble(9), ImageHeight = r.GetDouble(10),
-                    });
-            }
+            try { page = PageFile.Deserialize(File.ReadAllBytes(e.File)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+            page.Id = id;
+            page.SectionId = e.Header.SectionId;
+            page.Title = e.Header.Title;
+            foreach (var b in page.Blocks) b.PageId = id;
             return page;
         }
     }
 
     public Page CreatePage(string sectionId, string title = "")
     {
-        var p = new Page { SectionId = sectionId, Title = title, SortOrder = NextSort("pages", "section_id", sectionId) };
+        int sort;
+        lock (_lock) sort = _pages.Values.Where(p => p.Header.SectionId == sectionId).Select(p => p.Header.SortOrder).DefaultIfEmpty(-1).Max() + 1;
+        var p = new Page { SectionId = sectionId, Title = title, SortOrder = sort };
         p.Blocks.Add(new Block { PageId = p.Id, Type = BlockType.Paragraph });
         SavePage(p);
         return p;
     }
 
-    /// <summary>Writes the page header, every block (replacing the old ones) and the search index in one transaction.</summary>
-    public void SavePage(Page page)
+    /// <summary>
+    /// Writes the page file (atomically), renaming or moving it if the title or section changed, and updates the
+    /// search index.
+    /// </summary>
+    public void SavePage(Page page) => SavePage(page, touch: true);
+
+    /// <param name="touch">Set the page's modified time to now (false keeps it, e.g. when importing).</param>
+    public void SavePage(Page page, bool touch)
     {
         lock (_lock)
         {
-            page.UpdatedAt = DateTimeOffset.UtcNow;
-            using var tx = _db.BeginTransaction();
-            Exec("""
-                INSERT INTO pages(id,section_id,title,sort,created,updated,annotations) VALUES($id,$s,$t,$o,$cr,$up,$a)
-                ON CONFLICT(id) DO UPDATE SET section_id=$s,title=$t,sort=$o,updated=$up,annotations=$a
-                """,
-                ("$id", page.Id), ("$s", page.SectionId), ("$t", page.Title), ("$o", page.SortOrder),
-                ("$cr", S(page.CreatedAt)), ("$up", S(page.UpdatedAt)), ("$a", StrokeSerializer.Serialize(page.Annotations)));
-
-            Exec("DELETE FROM blocks WHERE page_id=$id", ("$id", page.Id));
-            using (var ins = Cmd("""
-                INSERT INTO blocks(id,page_id,type,sort,text,checked,indent,height,strokes,image_path,image_w,image_h)
-                VALUES($id,$p,$ty,$o,$tx,$ch,$in,$h,$st,$ip,$iw,$ih)
-                """))
+            if (!_sections.TryGetValue(page.SectionId, out var sec))
+                throw new InvalidOperationException("That section no longer exists.");
+            if (touch) page.UpdatedAt = DateTimeOffset.UtcNow;
+            for (int i = 0; i < page.Blocks.Count; i++)
             {
-                var pars = new[] { "$id", "$p", "$ty", "$o", "$tx", "$ch", "$in", "$h", "$st", "$ip", "$iw", "$ih" }
-                    .Select(n => ins.Parameters.Add(new SqliteParameter(n, DBNull.Value))).ToArray();
-                for (int i = 0; i < page.Blocks.Count; i++)
-                {
-                    var b = page.Blocks[i];
-                    b.PageId = page.Id;
-                    b.SortOrder = i;
-                    pars[0].Value = b.Id; pars[1].Value = page.Id; pars[2].Value = (int)b.Type; pars[3].Value = i;
-                    pars[4].Value = b.Text ?? ""; pars[5].Value = b.Checked ? 1 : 0; pars[6].Value = b.Indent;
-                    pars[7].Value = b.Height; pars[8].Value = StrokeSerializer.Serialize(b.Strokes);
-                    pars[9].Value = (object?)b.ImagePath ?? DBNull.Value; pars[10].Value = b.ImageWidth; pars[11].Value = b.ImageHeight;
-                    ins.ExecuteNonQuery();
-                }
+                page.Blocks[i].PageId = page.Id;
+                page.Blocks[i].SortOrder = i;
             }
 
-            Exec("DELETE FROM page_fts WHERE page_id=$id", ("$id", page.Id));
-            var body = new StringBuilder();
-            foreach (var b in page.Blocks)
-                if (!string.IsNullOrWhiteSpace(b.Text)) body.AppendLine(b.Text);
-            Exec("INSERT INTO page_fts(page_id,title,body) VALUES($id,$t,$b)", ("$id", page.Id), ("$t", page.Title), ("$b", body.ToString()));
+            _pages.TryGetValue(page.Id, out var existing);
+            var oldFile = existing?.File;
+            string file;
+            if (oldFile is not null && string.Equals(Path.GetDirectoryName(oldFile), sec.Dir, StringComparison.OrdinalIgnoreCase)
+                && TitleMatchesName(page.Title, Path.GetFileNameWithoutExtension(oldFile), "Untitled page"))
+                file = oldFile;
+            else
+                file = UniquePath(sec.Dir, SafeName(page.Title, "Untitled page"), PageFile.Extension, oldFile);
+
+            var data = PageFile.Serialize(page);
+            if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
+            {
+                // Rename/move: write the new file first, then drop the old one.
+                var aside = oldFile + ".old";
+                File.Move(oldFile, aside, overwrite: true);
+                try { WriteAtomic(file, data); }
+                catch { File.Move(aside, oldFile, overwrite: true); throw; }
+                File.Delete(aside);
+                Exec("DELETE FROM page_cache WHERE path=$p", ("$p", oldFile));
+            }
+            else WriteAtomic(file, data);
+
+            var header = HeaderOf(page);
+            header.Title = TitleFor(page.Title, Path.GetFileNameWithoutExtension(file), "Untitled page");
+            using var tx = _db.BeginTransaction();
+            UpsertCache(file, header, new FileInfo(file));
+            UpsertFts(page);
             tx.Commit();
+            _pages[page.Id] = new PageEntry(header, file);
         }
     }
 
-    /// <summary>Updates only title/section/sort (used by rename and drag reorder).</summary>
+    /// <summary>Updates only title/section/sort (used by rename, move and reorder).</summary>
     public void SavePageHeader(Page page)
     {
         lock (_lock)
         {
-            page.UpdatedAt = DateTimeOffset.UtcNow;
-            Exec("UPDATE pages SET title=$t, section_id=$s, sort=$o, updated=$up WHERE id=$id",
-                ("$id", page.Id), ("$t", page.Title), ("$s", page.SectionId), ("$o", page.SortOrder), ("$up", S(page.UpdatedAt)));
-            Exec("UPDATE page_fts SET title=$t WHERE page_id=$id", ("$id", page.Id), ("$t", page.Title));
+            var full = LoadPage(page.Id);
+            if (full is null) return;
+            full.Title = page.Title;
+            full.SectionId = page.SectionId;
+            full.SortOrder = page.SortOrder;
+            SavePage(full);
+            page.UpdatedAt = full.UpdatedAt;
         }
     }
 
@@ -309,14 +594,89 @@ public sealed class NotebookStore : IDisposable
     {
         lock (_lock)
         {
-            using var tx = _db.BeginTransaction();
+            if (!_pages.TryGetValue(id, out var e)) return;
+            if (File.Exists(e.File)) Delete(e.File, false);
             Exec("DELETE FROM page_fts WHERE page_id=$id", ("$id", id));
-            Exec("DELETE FROM pages WHERE id=$id", ("$id", id));
-            tx.Commit();
+            Exec("DELETE FROM page_cache WHERE path=$p", ("$p", e.File));
+            _pages.Remove(id);
         }
     }
 
-    // ---------------------------------------------------------------- search
+    // ================================================================ paths
+
+    /// <summary>Folder of a notebook or section, or the file of a page. Null if the id is unknown.</summary>
+    public string? GetPath(string id)
+    {
+        lock (_lock)
+        {
+            if (_pages.TryGetValue(id, out var p)) return p.File;
+            if (_sections.TryGetValue(id, out var s)) return s.Dir;
+            if (_notebooks.TryGetValue(id, out var n)) return n.Dir;
+            return null;
+        }
+    }
+
+    /// <summary>Id of the notebook, section or page stored at <paramref name="path"/>, or null.</summary>
+    public string? FindByPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        lock (_lock)
+        {
+            foreach (var p in _pages.Values) if (string.Equals(p.File, full, StringComparison.OrdinalIgnoreCase)) return p.Header.Id;
+            foreach (var s in _sections.Values) if (string.Equals(s.Dir, full, StringComparison.OrdinalIgnoreCase)) return s.Model.Id;
+            foreach (var n in _notebooks.Values) if (string.Equals(n.Dir, full, StringComparison.OrdinalIgnoreCase)) return n.Model.Id;
+            return null;
+        }
+    }
+
+    /// <summary>Turns a title into a safe file or folder name (Windows rules, so a library can move between machines).</summary>
+    public static string SafeName(string? title, string fallback)
+    {
+        var s = (title ?? "").Trim();
+        var sb = new StringBuilder(s.Length);
+        foreach (var ch in s)
+            sb.Append(ch < 32 || "<>:\"/\\|?*".Contains(ch) ? '-' : ch);
+        var name = sb.ToString().Trim().TrimEnd('.', ' ');
+        while (name.StartsWith('.')) name = name[1..];
+        if (name.Length > 80) name = name[..80].TrimEnd('.', ' ');
+        if (name.Length == 0) name = fallback;
+        if (Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?$", RegexOptions.IgnoreCase)) name = "_" + name;
+        return name;
+    }
+
+    /// <summary>True if a file named <paramref name="name"/> could have been created for <paramref name="title"/> (incl. "Title (2)").</summary>
+    private static bool TitleMatchesName(string? title, string name, string fallback)
+    {
+        var safe = SafeName(title, fallback);
+        if (string.Equals(name, safe, StringComparison.Ordinal)) return true;
+        return name.StartsWith(safe + " (", StringComparison.Ordinal) && Regex.IsMatch(name[safe.Length..], @"^ \(\d+\)$");
+    }
+
+    /// <summary>The stored title if the file/folder name still matches it, otherwise the name (it was renamed in Explorer).</summary>
+    private static string TitleFor(string? stored, string name, string fallback)
+    {
+        if (TitleMatchesName(stored, name, fallback)) return stored ?? "";
+        return name;
+    }
+
+    private static string UniquePath(string dir, string baseName, string extension, string? allowExisting)
+    {
+        for (int i = 1; ; i++)
+        {
+            var candidate = Path.Combine(dir, (i == 1 ? baseName : $"{baseName} ({i})") + extension);
+            if (allowExisting is not null && string.Equals(candidate, allowExisting, StringComparison.OrdinalIgnoreCase)) return candidate;
+            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+        }
+    }
+
+    internal static void WriteAtomic(string path, byte[] data)
+    {
+        var tmp = path + ".tmp";
+        File.WriteAllBytes(tmp, data);
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    // ================================================================ search
 
     public List<SearchResult> Search(string query, int limit = 50)
     {
@@ -325,12 +685,8 @@ public sealed class NotebookStore : IDisposable
         lock (_lock)
         {
             using var cmd = Cmd("""
-                SELECT f.page_id, p.title, s.title, n.title,
-                       snippet(page_fts, 2, '[', ']', '…', 12)
-                FROM page_fts f
-                JOIN pages p ON p.id = f.page_id
-                JOIN sections s ON s.id = p.section_id
-                JOIN notebooks n ON n.id = s.notebook_id
+                SELECT page_id, snippet(page_fts, 2, '[', ']', '…', 12)
+                FROM page_fts
                 WHERE page_fts MATCH $q
                 ORDER BY bm25(page_fts, 0, 5.0, 1.0)
                 LIMIT $lim
@@ -338,7 +694,11 @@ public sealed class NotebookStore : IDisposable
             using var r = cmd.ExecuteReader();
             var list = new List<SearchResult>();
             while (r.Read())
-                list.Add(new SearchResult(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? "" : r.GetString(4)));
+            {
+                if (!_pages.TryGetValue(r.GetString(0), out var p) || !_sections.TryGetValue(p.Header.SectionId, out var s)) continue;
+                var nbTitle = _notebooks.TryGetValue(s.Model.NotebookId, out var n) ? n.Model.Title : "";
+                list.Add(new SearchResult(p.Header.Id, p.Header.Title, s.Model.Title, nbTitle, r.IsDBNull(1) ? "" : r.GetString(1)));
+            }
             return list;
         }
     }
@@ -352,7 +712,7 @@ public sealed class NotebookStore : IDisposable
         return string.Join(" ", words.Select(w => $"\"{w}\"*"));
     }
 
-    // ---------------------------------------------------------------- settings
+    // ================================================================ settings
 
     public string? GetSetting(string key)
     {
@@ -369,31 +729,36 @@ public sealed class NotebookStore : IDisposable
             Exec("INSERT INTO settings(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v", ("$k", key), ("$v", value));
     }
 
-    /// <summary>Copies a consistent snapshot of the database to <paramref name="destinationPath"/> (SQLite online backup).</summary>
-    public void BackupDatabaseTo(string destinationPath)
+    public Dictionary<string, string> GetAllSettings()
     {
         lock (_lock)
         {
-            if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var dest = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath, Pooling = false }.ToString());
-            dest.Open();
-            _db.BackupDatabase(dest);
+            using var cmd = Cmd("SELECT key, value FROM settings");
+            using var r = cmd.ExecuteReader();
+            var d = new Dictionary<string, string>();
+            while (r.Read()) d[r.GetString(0)] = r.GetString(1);
+            return d;
         }
     }
 
-    // ---------------------------------------------------------------- helpers
+    // ================================================================ helpers
 
-    private int NextSort(string table, string? parentColumn, string? parentId)
+    private static Page HeaderOf(Page p) => new()
     {
-        lock (_lock)
-        {
-            var sql = parentColumn is null
-                ? $"SELECT COALESCE(MAX(sort),-1)+1 FROM {table}"
-                : $"SELECT COALESCE(MAX(sort),-1)+1 FROM {table} WHERE {parentColumn}=$p";
-            using var cmd = Cmd(sql, ("$p", parentId ?? ""));
-            return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
-        }
-    }
+        Id = p.Id, SectionId = p.SectionId, Title = p.Title, SortOrder = p.SortOrder, CreatedAt = p.CreatedAt, UpdatedAt = p.UpdatedAt,
+    };
+
+    private static Page Copy(Page p) => HeaderOf(p);
+
+    private static Notebook Copy(Notebook n) => new()
+    {
+        Id = n.Id, Title = n.Title, Color = n.Color, SortOrder = n.SortOrder, CreatedAt = n.CreatedAt, UpdatedAt = n.UpdatedAt,
+    };
+
+    private static Section Copy(Section s) => new()
+    {
+        Id = s.Id, NotebookId = s.NotebookId, Title = s.Title, SortOrder = s.SortOrder, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+    };
 
     private SqliteCommand Cmd(string sql, params (string Name, object? Value)[] args)
     {

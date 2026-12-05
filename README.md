@@ -31,11 +31,12 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 - **Ink that grows.** Drawing areas open where the pen lands and extend as you write.
 - **Real pen support.** Pressure, eraser end, barrel-button lasso. Fingers scroll, they don't scribble.
 - **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
-- **Structure.** Notebooks, sections, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
+- **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
 - **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
 - **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
-- **Local.** One SQLite file on your disk. No sync service, no telemetry. Daily zip backups, point them at any folder.
+- **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quill` file. Browse, copy or sync them in File Explorer.
+- **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
 
 ## Pen
 
@@ -75,8 +76,11 @@ Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter a
 
 ## Your data
 
-Notes live in `%LOCALAPPDATA%\Quill\` (`quill.db` plus `attachments\`). Updating or uninstalling never touches them.
-Backups go to `Documents\Quill Backups` daily, 14 kept. Change folder, frequency and count in **Library → Backup settings**.
+Notes live in `Documents\Quill\` as folders and `.quill` files (`Notebook\Folder\Page.quill`), so they show up in File Explorer.
+Rename, move or delete them there and Quill follows. Right-click anything in the sidebar → **Open file location**.
+Settings and the search index are in `%LOCALAPPDATA%\Quill\`. Updating or uninstalling never touches either.
+Older builds kept everything in `quill.db`; the first launch converts it and keeps the old file.
+Backups go to `Documents\Quill Backups` daily, 14 kept. Change folder, frequency and count in **⚙ Settings → Backups**.
 Restoring backs up the current state first.
 
 Handwriting recognition uses the Windows recogniser. If Convert to text fails, add a handwriting language under

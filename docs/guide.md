@@ -2,25 +2,45 @@
 
 ## Structure
 
-Notebooks → Sections → Pages → Blocks. Blocks are text, headings, lists, checklists, quotes, code, dividers, images and drawing areas.
+Notebooks → Folders (sections) → Pages → Blocks. Blocks are text, headings, lists, checklists, quotes, code, dividers, images and drawing areas.
 
 ## Search
 
 Top left. Covers page titles, text, and handwriting. Ink is recognised in the background so it is searchable without converting it.
 
+## Sidebar
+
+- **Title bar.** The left button shows or hides the sidebar. The arrow next to it pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
+- **Home** opens your landing page. It starts as "Welcome to Quill". Edit or rename it like any page, or right-click another page → *Set as landing page*. **⚙ Settings → When Quill opens** picks the landing page or the last page you had open.
+- **Open file location.** Hover or select a notebook, folder or page for the button, or use the right-click menu.
+- **New.** Double-click for a new page. Click once for page, notebook or folder.
+- **⚙ Settings.** Theme, start page, pen options, notes folder, backups.
+
 ## Library menu
 
-**…** at the bottom left, or right-click any notebook, section or page.
+**…** at the bottom left, or right-click any notebook, folder or page.
 
-- **Export** a page, section or notebook to PDF (vector text and ink) or Markdown (ink saved as SVG beside the `.md`).
+- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown (ink saved as SVG beside the `.md`).
 - **Import** Markdown files, or a PDF to annotate. Each PDF page becomes a drawing area with the page behind your ink.
 - **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in *Backup settings*.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.
 
 ## Data location
 
-`%LOCALAPPDATA%\Quill\` holds `quill.db` (SQLite) and `attachments\` (images, imported PDF pages).
-Set the `QUILL_DATA` environment variable to use another folder.
+```
+Documents\Quill\
+  My Notebook\                 a notebook
+    Quick Notes\               a folder (section)
+      Welcome to Quill.quill   a page
+  .quill\attachments\          images and imported PDF pages (hidden)
+```
+
+- A `.quill` page is UTF-8 JSON: title, blocks and ink strokes. Notebooks and folders carry a hidden `.quill.json` (id, colour, order).
+- Changes made in File Explorer (rename, move, copy, delete) are picked up immediately. Deleting inside Quill uses the Recycle Bin.
+- `%LOCALAPPDATA%\Quill\` holds settings, the search index (`index.db`) and the log. It is rebuilt from the files if deleted.
+- Upgrading from a build with `quill.db`: the first launch converts it to folders and files and keeps it as `quill-v1-before-folders.db`. Old backups still restore.
+
+Set the `QUILL_DATA` environment variable to keep notes, settings and index together in another folder.
 
 ## Handwriting recognition
 
