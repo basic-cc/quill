@@ -44,6 +44,7 @@ public static class PageFile
                 w.WriteString("type", b.Type.ToString());
                 if (!string.IsNullOrEmpty(b.Text)) w.WriteString("text", b.Text);
                 if (b.Checked) w.WriteBoolean("checked", true);
+                if (!string.IsNullOrEmpty(b.Language)) w.WriteString("language", b.Language);
                 if (b.Indent != 0) w.WriteNumber("indent", b.Indent);
                 if (!b.IsText)
                 {
@@ -101,6 +102,7 @@ public static class PageFile
                         Type = ParseType(el),
                         Text = Str(el, "text") ?? "",
                         Checked = el.TryGetProperty("checked", out var ch) && ch.ValueKind == JsonValueKind.True,
+                        Language = Str(el, "language"),
                         Indent = el.TryGetProperty("indent", out var ind) && ind.TryGetInt32(out var iv) ? iv : 0,
                         ImagePath = Str(el, "image"),
                         ImageWidth = Num(el, "imageWidth", 0),
