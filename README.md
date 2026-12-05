@@ -97,7 +97,7 @@ Single-file release build, same as CI:
 
 ```powershell
 dotnet publish src/Quill.App -c Release -p:Platform=x64 -p:SelfContained=true -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -o out
+  -p:IncludeNativeLibrariesForSelfExtract=true -o out
 ```
 
 Stack: WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D, SQLite. Layout and release process: [docs/development.md](docs/development.md).

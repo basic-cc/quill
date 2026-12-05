@@ -45,7 +45,6 @@ jobs:
           -p:SelfContained=true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:IncludeAllContentForSelfExtract=true
           -p:EnableCompressionInSingleFile=true
           -p:DebugType=none
           -p:Version=${{ steps.version.outputs.value }}
@@ -76,6 +75,25 @@ jobs:
           if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'Unhandled' -Quiet)) { throw 'Quill logged an unhandled exception during startup.' }
           Write-Host "Quill is running (pid $($p.Id))."
           Stop-Process -Id $p.Id -Force
+
+      - name: Crash details
+        if: failure() && matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.LevelDisplayName -in 'Error','Critical' } | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Message
+
+      - name: Diagnostic - folder build launch
+        if: failure() && matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o out/folder
+          $env:QUILL_DATA = Join-Path $env:RUNNER_TEMP 'quill-data2'
+          New-Item -ItemType Directory $env:QUILL_DATA -Force | Out-Null
+          $p = Start-Process -FilePath (Resolve-Path out/folder/Quill.exe) -PassThru
+          Start-Sleep -Seconds 20; $p.Refresh()
+          Write-Host "Folder build exited: $($p.HasExited) code: $(if ($p.HasExited) { $p.ExitCode })"
+          Get-ChildItem out/folder -Filter *.pri | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
