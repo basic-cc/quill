@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 
@@ -70,10 +69,77 @@ public sealed class Icon : UserControl
         UpdateStroke();
     }
 
-    public void SetData(string data)
+    public void SetData(string data) => _path.Data = Parse(data);
+
+    /// <summary>
+    /// Builds the geometry from SVG-style path data (the subset used in <see cref="IconPaths"/>: M L H V C A Z,
+    /// absolute or relative, every argument separated by spaces).
+    /// </summary>
+    private static PathGeometry Parse(string data)
     {
-        // Geometries can't be shared between paths, so each icon parses its own (they're tiny).
-        _path.Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data);
+        var geo = new PathGeometry();
+        var t = data.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int i = 0;
+        double x = 0, y = 0, sx = 0, sy = 0;
+        PathFigure? fig = null;
+        double N() => double.Parse(t[i++], System.Globalization.CultureInfo.InvariantCulture);
+        Windows.Foundation.Point P(double px, double py) => new(px, py);
+        while (i < t.Length)
+        {
+            var cmd = t[i++][0];
+            var rel = char.IsLower(cmd);
+            double bx = rel ? x : 0, by = rel ? y : 0;
+            switch (char.ToUpperInvariant(cmd))
+            {
+                case 'M':
+                    x = bx + N(); y = by + N();
+                    sx = x; sy = y;
+                    fig = new PathFigure { StartPoint = P(x, y), IsClosed = false, IsFilled = false };
+                    geo.Figures.Add(fig);
+                    break;
+                case 'L':
+                    x = bx + N(); y = by + N();
+                    fig?.Segments.Add(new LineSegment { Point = P(x, y) });
+                    break;
+                case 'H':
+                    x = bx + N();
+                    fig?.Segments.Add(new LineSegment { Point = P(x, y) });
+                    break;
+                case 'V':
+                    y = (rel ? y : 0) + N();
+                    fig?.Segments.Add(new LineSegment { Point = P(x, y) });
+                    break;
+                case 'C':
+                    {
+                        var c1 = P(bx + N(), by + N());
+                        var c2 = P(bx + N(), by + N());
+                        x = bx + N(); y = by + N();
+                        fig?.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = P(x, y) });
+                        break;
+                    }
+                case 'A':
+                    {
+                        double rx = N(), ry = N(), rot = N();
+                        var large = t[i++] == "1";
+                        var sweep = t[i++] == "1";
+                        x = bx + N(); y = by + N();
+                        fig?.Segments.Add(new ArcSegment
+                        {
+                            Size = new Windows.Foundation.Size(rx, ry), RotationAngle = rot, IsLargeArc = large,
+                            SweepDirection = sweep ? SweepDirection.Clockwise : SweepDirection.Counterclockwise,
+                            Point = P(x, y),
+                        });
+                        break;
+                    }
+                case 'Z':
+                    if (fig is not null) fig.IsClosed = true;
+                    x = sx; y = sy;
+                    break;
+                default:
+                    throw new FormatException("Unsupported path command " + cmd);
+            }
+        }
+        return geo;
     }
 
     /// <summary>Fixed colour for the icon (null: follow Foreground).</summary>
