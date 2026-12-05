@@ -1962,70 +1962,96 @@ public sealed class PageEditor : Grid, IBlockHost
 
     // =====================================================================================  menus
 
-    private MenuFlyout BuildMoreMenu()
+    /// <summary>
+    /// The toolbar's … panel. It's a flyout of switches rather than a menu, so flipping a setting doesn't close it.
+    /// </summary>
+    private Flyout BuildMoreMenu()
     {
-        var menu = new MenuFlyout();
-        var toggles = new List<(ToggleMenuFlyoutItem Item, Func<bool> Get)>();
-        void Toggle(MenuFlyoutSubItem? parent, string text, Func<bool> get, Action<bool> set)
+        var flyout = new Flyout();
+        var panel = new StackPanel { Spacing = 2, Width = 340 };
+        var refresh = new List<Action>();
+
+        void Header(string text) => panel.Children.Add(new TextBlock
         {
-            var t = new ToggleMenuFlyoutItem { Text = text, IsChecked = get() };
-            t.Click += (_, _) => set(t.IsChecked);
-            toggles.Add((t, get));
-            if (parent is null) menu.Items.Add(t);
-            else parent.Items.Add(t);
+            Text = text, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Opacity = 0.7,
+            Margin = new Thickness(4, panel.Children.Count == 0 ? 0 : 10, 4, 2),
+        });
+
+        Grid Row(string text, FrameworkElement control)
+        {
+            var g = new Grid { ColumnSpacing = 12, Padding = new Thickness(4, 2, 0, 2), MinHeight = 36 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            control.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(control, 1);
+            g.Children.Add(control);
+            panel.Children.Add(g);
+            return g;
         }
-        var radios = new List<(RadioMenuFlyoutItem Item, Func<bool> Get)>();
-        void Radio(MenuFlyoutSubItem parent, string group, string text, Func<bool> get, Action set)
+
+        void Toggle(string text, Func<bool> get, Action<bool> set)
         {
-            var r = new RadioMenuFlyoutItem { Text = text, GroupName = group, IsChecked = get() };
-            r.Click += (_, _) => set();
-            radios.Add((r, get));
-            parent.Items.Add(r);
+            var ts = new ToggleSwitch { IsOn = get(), OnContent = "", OffContent = "", MinWidth = 0, Width = 52 };
+            ts.Toggled += (_, _) => { if (ts.IsOn != get()) set(ts.IsOn); };
+            refresh.Add(() => ts.IsOn = get());
+            Row(text, ts);
         }
 
-        Toggle(null, "Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
-        Toggle(null, "Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        var penButton = new MenuFlyoutSubItem { Text = "Pen button" };
-        Radio(penButton, "penButton", "Hold while writing: straight line", () => Tools.PenButton == PenButtonAction.StraightLine, () => Tools.SetPenButton(PenButtonAction.StraightLine));
-        Radio(penButton, "penButton", "Hold while writing: lasso select", () => Tools.PenButton == PenButtonAction.Lasso, () => Tools.SetPenButton(PenButtonAction.Lasso));
-        penButton.Items.Add(new MenuFlyoutSeparator());
-        Toggle(penButton, "Double-press to swap eraser and last tool", () => Tools.DoublePressSwapsEraser, Tools.SetDoublePressSwapsEraser);
-        menu.Items.Add(penButton);
-
-        var toolbar = new MenuFlyoutSubItem { Text = "Toolbar" };
-        Radio(toolbar, "toolbarMode", "Always stay open", () => !Tools.ToolbarAutoCollapse, () => { Tools.SetToolbarAutoCollapse(false); _toolbar.SetCollapsed(false); });
-        Radio(toolbar, "toolbarMode", "Shrink to the current tool while writing", () => Tools.ToolbarAutoCollapse, () => Tools.SetToolbarAutoCollapse(true));
-        menu.Items.Add(toolbar);
-
-        Toggle(null, "Pen scroll strip on the right", () => Tools.ScrollStrip, Tools.SetScrollStrip);
-
-        var trim = new MenuFlyoutSubItem { Text = "Trim margin below writing" };
-        foreach (var (label, value) in new[] { ("Small (24 px)", 24f), ("Medium (48 px)", 48f), ("Large (96 px)", 96f) })
-            Radio(trim, "trimMargin", label, () => Math.Abs(Tools.TrimMargin - value) < 0.5f, () => Tools.SetTrimMargin(value));
-        menu.Items.Add(trim);
-
-        menu.Opening += (_, _) =>
+        void Choice(string text, string[] options, Func<int> get, Action<int> set)
         {
-            foreach (var (item, get) in toggles) item.IsChecked = get();
-            foreach (var (item, get) in radios) item.IsChecked = get();
-        };
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        void Item(string text, string glyph, Action a)
-        {
-            var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            it.Click += (_, _) => a();
-            menu.Items.Add(it);
+            var cb = new ComboBox { ItemsSource = options, SelectedIndex = get(), Width = 150 };
+            cb.SelectionChanged += (_, _) => { if (cb.SelectedIndex >= 0 && cb.SelectedIndex != get()) set(cb.SelectedIndex); };
+            refresh.Add(() => cb.SelectedIndex = get());
+            Row(text, cb);
         }
-        Item("Convert selection to text", "\uE8D2", () => _ = ConvertSelectionToTextAsync());
-        Item("Select all ink", "\uE8B3", SelectAllInk);
-        Item("Delete selection", "\uE74D", DeleteSelection);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        Item("Import PDF into this page…", "\uE8E5", () => _ = ImportPdfIntoPageAsync());
-        Item("Import Markdown into this page…", "\uE8A5", () => _ = ImportMarkdownIntoPageAsync());
-        return menu;
+
+        void Command(string icon, string text, Action a)
+        {
+            var b = new Button
+            {
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 12,
+                    Children = { new Icon(icon, 16), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } },
+                },
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+                Padding = new Thickness(6, 7, 6, 7), CornerRadius = new CornerRadius(6),
+            };
+            b.Click += (_, _) => { flyout.Hide(); a(); };
+            panel.Children.Add(b);
+        }
+
+        Header("Writing");
+        Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
+        Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
+        Toggle("Pen scroll strip on the right", () => Tools.ScrollStrip, Tools.SetScrollStrip);
+
+        Header("Pen button");
+        Choice("Hold while writing", new[] { "Straight line", "Lasso select" },
+            () => Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
+            i => Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine));
+        Toggle("Double-press to swap eraser and last tool", () => Tools.DoublePressSwapsEraser, Tools.SetDoublePressSwapsEraser);
+
+        Header("Toolbar and drawing areas");
+        Choice("Toolbar while writing", new[] { "Stay open", "Shrink to tool" },
+            () => Tools.ToolbarAutoCollapse ? 1 : 0,
+            i => { Tools.SetToolbarAutoCollapse(i == 1); if (i == 0) _toolbar.SetCollapsed(false); });
+        Choice("Trim margin", new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
+            () => Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
+            i => Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }));
+
+        panel.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 4), Background = InkToolbar.Res("DividerStrokeColorDefaultBrush") });
+        Command(IconPaths.Type, "Convert selection to text", () => _ = ConvertSelectionToTextAsync());
+        Command(IconPaths.Lasso, "Select all ink", SelectAllInk);
+        Command(IconPaths.Trash, "Delete selection", DeleteSelection);
+        Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
+        Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
+
+        flyout.Content = new ScrollViewer { Content = panel, MaxHeight = 640, Padding = new Thickness(0, 0, 8, 0) };
+        flyout.Opening += (_, _) => { foreach (var r in refresh) r(); };
+        return flyout;
     }
 
     // =====================================================================================  importing into this page
