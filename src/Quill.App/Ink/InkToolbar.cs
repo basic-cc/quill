@@ -37,6 +37,7 @@ public sealed class InkToolbar : UserControl
     private bool _built;
     private ToolbarDock _builtDock;
     private bool _syncing;
+    private bool _hostHooked;
 
     // Dragging (host coordinates)
     private bool _dragging, _dragMoved;
@@ -74,7 +75,11 @@ public sealed class InkToolbar : UserControl
         ActualThemeChanged += (_, _) => Build(false);
         Loaded += (_, _) =>
         {
-            if (Parent is FrameworkElement host) host.SizeChanged += (_, _) => ApplyDock();
+            if (!_hostHooked && Parent is FrameworkElement host)
+            {
+                host.SizeChanged += (_, _) => ApplyDock();
+                _hostHooked = true;
+            }
             ApplyDock();
         };
         Build(false);
