@@ -1843,6 +1843,9 @@ public sealed class PageEditor : Grid, IBlockHost
         Item("Convert selection to text", "\uE8D2", () => _ = ConvertSelectionToTextAsync());
         Item("Select all ink", "\uE8B3", SelectAllInk);
         Item("Delete selection", "\uE74D", DeleteSelection);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Item("Import PDF into this page…", "\uE8E5", () => _ = ImportPdfIntoPageAsync());
+        Item("Import Markdown into this page…", "\uE8A5", () => _ = ImportMarkdownIntoPageAsync());
         return menu;
     }
 
