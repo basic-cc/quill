@@ -349,7 +349,7 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             Renumber();
             _scroll.ChangeView(null, 0, null, true);
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, UpdateInkResolution);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateInkResolution);
         }
         _loading = false;
         _overlay.Invalidate();
