@@ -1035,7 +1035,7 @@ public sealed class PageEditor : Grid, IBlockHost
             _erased.Clear();
             EraseAt(p);
         }
-        else if (TryBeginSelectionEdit(p))
+        else if (TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
             // resize handle or move
         }
@@ -1086,10 +1086,10 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
         if (FooterActionAt(p) is not null || ResizeGripAt(p) is not null) return; // their own buttons handle mouse and touch
 
-        if (!TryBeginSelectionEdit(p))
+        if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
             var touch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch;
-            var hit = HitStroke(p, touch ? 12 : 6);
+            var hit = HitStroke(p, (touch ? 18f : 8f) / Math.Max(0.25f, _scroll.ZoomFactor));
             if (hit is null)
             {
                 if (_selection.Count > 0) ClearSelection();
@@ -1149,15 +1149,17 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Starts resizing (on a handle) or moving (inside the frame) the current selection.</summary>
-    private bool TryBeginSelectionEdit(StrokePoint p)
+    private bool TryBeginSelectionEdit(StrokePoint p, PointerDeviceType device = PointerDeviceType.Pen)
     {
         if (_selection.Count == 0) return false;
+        // Generous grab zones for fingers and pens (screen size, so they don't shrink when zoomed in).
+        var grab = (device == PointerDeviceType.Mouse ? 14f : 26f) / Math.Max(0.25f, _scroll.ZoomFactor);
         var handles = SelectionHandlePoints();
         var line = IsLineSelection;
         for (int i = 0; i < handles.Length; i++)
         {
             var (hx, hy) = handles[i];
-            if ((hx - p.X) * (hx - p.X) + (hy - p.Y) * (hy - p.Y) > 14 * 14) continue;
+            if ((hx - p.X) * (hx - p.X) + (hy - p.Y) * (hy - p.Y) > grab * grab) continue;
             _gesture = Gesture.Resize;
             _resizeOffsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
             _resizeSnapshot = _selection.Select(x => (x.Owner, x.Stroke, x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
@@ -1174,7 +1176,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_freshShape) return false; // a fresh shape only takes its handles; elsewhere the pen keeps drawing
 
         var inside = line
-            ? InkGeometry.HitTest(_selection[0].Stroke, p.X - OwnerOffset(_selection[0].Owner).X, p.Y - OwnerOffset(_selection[0].Owner).Y, 10)
+            ? InkGeometry.HitTest(_selection[0].Stroke, p.X - OwnerOffset(_selection[0].Owner).X, p.Y - OwnerOffset(_selection[0].Owner).Y, grab * 0.75f)
             : InkRenderer.SelectionFrame(SelectionBounds()).Inflate(6).Contains(p.X, p.Y);
         if (inside)
         {
@@ -1384,6 +1386,13 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.Lasso:
+                if (IsTap(_live))
+                {
+                    // A tap with the select tool picks up the single object under the pen.
+                    var tapHit = HitStroke(_live[0], 14f / Math.Max(0.25f, _scroll.ZoomFactor));
+                    if (tapHit is not null) SelectAround(tapHit.Value);
+                    break;
+                }
                 SelectInLasso(_live.ToList());
                 if (_selection.Count > 0)
                 {
@@ -1439,6 +1448,13 @@ public sealed class PageEditor : Grid, IBlockHost
         _liveStroke = null;
         _overlay.Invalidate();
         if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) SetInputLayer(false);
+    }
+
+    private static bool IsTap(IReadOnlyList<StrokePoint> pts)
+    {
+        if (pts.Count == 0) return false;
+        var b = InkGeometry.Bounds(new Stroke { Points = pts.ToList() });
+        return b.Width < 6 && b.Height < 6;
     }
 
     private Point ColumnToInputLayer(float x, float y) =>
@@ -1600,8 +1616,16 @@ public sealed class PageEditor : Grid, IBlockHost
         var b = InkGeometry.Bounds(hit.Stroke).Inflate(4);
         foreach (var s in hit.Owner)
         {
-            var o = InkGeometry.Bounds(s);
-            var overlaps = s == hit.Stroke || (o.X <= b.Right && o.Right >= b.X && o.Y <= b.Bottom && o.Bottom >= b.Y);
+            // Shapes, lines and highlights are objects of their own. Handwriting picks up the crossing strokes of
+            // the same pen (the dot of an i, the cross of a t), never a shape or a highlight it touches.
+            bool overlaps;
+            if (s == hit.Stroke) overlaps = true;
+            else if (!InkGeometry.IsHandwriting(hit.Stroke) || !InkGeometry.IsHandwriting(s) || s.Tool != hit.Stroke.Tool) overlaps = false;
+            else
+            {
+                var o = InkGeometry.Bounds(s);
+                overlaps = o.X <= b.Right && o.Right >= b.X && o.Y <= b.Bottom && o.Bottom >= b.Y;
+            }
             if (!overlaps) continue;
             _selection.Add((hit.Owner, s, hit.View));
             hit.View?.Selected.Add(s);
