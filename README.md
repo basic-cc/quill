@@ -104,4 +104,4 @@ Stack: WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D, SQLite. Layout and release
 
 ## License
 
-[MIT](LICENSE).
+Copyright © 2026 basic-cc. All rights reserved. The source is published for reference; no license to copy, modify or redistribute it is granted.
