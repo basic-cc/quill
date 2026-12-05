@@ -94,8 +94,8 @@ public class StoreTests
         Assert.StartsWith("# Kinematics", md);
         Assert.Contains("## Velocity", md);
         Assert.Contains("- [x] Do problem set", md);
-        Assert.Contains("![handwriting](assets/kinematics-ink-1.svg)", md);
-        Assert.True(File.Exists(Path.Combine(dir, "assets", "kinematics-ink-1.svg")));
+        Assert.Contains("![handwriting](images/kinematics-drawing-1.svg)", md);
+        Assert.True(File.Exists(Path.Combine(dir, "images", "kinematics-drawing-1.svg")));
 
         var imported = new MarkdownImporter(t.Library).Parse(md, "x", dir);
         Assert.Equal("Kinematics", imported.Title);
@@ -103,6 +103,99 @@ public class StoreTests
         Assert.Equal("Velocity", imported.Blocks[0].Text);
         Assert.Equal(BlockType.Checklist, imported.Blocks[2].Type);
         Assert.True(imported.Blocks[2].Checked);
+    }
+
+    // A stand-in for the app's Win2D renderer: a tiny fixed "PNG", so tests can check where the bytes go.
+    private static readonly byte[] FakePng = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3 };
+
+    [Fact]
+    public void MarkdownExportWritesDrawingsAsPngsInImagesFolder()
+    {
+        using var t = new TempLibrary();
+        var page = SamplePage(t.Library);
+        var dir = Path.Combine(t.Root, "export");
+        var rendered = new List<Block>();
+        var exporter = new MarkdownExporter(t.Library, new MarkdownExportOptions { RenderInkPng = b => { rendered.Add(b); return FakePng; } });
+        var md = File.ReadAllText(exporter.ExportPage(t.Library.Store.LoadPage(page.Id)!, dir));
+
+        Assert.Single(rendered);
+        Assert.Contains("![drawing](images/kinematics-drawing-1.png)", md);
+        Assert.DoesNotContain(".svg", md);
+        Assert.Equal(FakePng, File.ReadAllBytes(Path.Combine(dir, "images", "kinematics-drawing-1.png")));
+        Assert.Contains("<!-- handwriting: acceleration -->", md);
+    }
+
+    [Fact]
+    public void MarkdownExportFallsBackToSvgWhenRendererFails()
+    {
+        using var t = new TempLibrary();
+        var page = SamplePage(t.Library);
+        var dir = Path.Combine(t.Root, "export");
+        var md = File.ReadAllText(new MarkdownExporter(t.Library, new MarkdownExportOptions { RenderInkPng = _ => null })
+            .ExportPage(t.Library.Store.LoadPage(page.Id)!, dir));
+        Assert.Contains("![handwriting](images/kinematics-drawing-1.svg)", md);
+    }
+
+    [Fact]
+    public void SingleFileMarkdownEmbedsDrawingsAndImages()
+    {
+        using var t = new TempLibrary();
+        var page = SamplePage(t.Library);
+        var picture = t.Library.SaveAttachment(new byte[] { 0xFF, 0xD8, 0xFF, 9, 9 }, ".jpg");
+        page.Blocks.Add(new Block { Type = BlockType.Image, Text = "photo", ImagePath = picture });
+        t.Library.Store.SavePage(page);
+        var dir = Path.Combine(t.Root, "export");
+        var exporter = new MarkdownExporter(t.Library, new MarkdownExportOptions { Images = MarkdownImageMode.Embedded, RenderInkPng = _ => FakePng });
+        var md = File.ReadAllText(exporter.ExportPage(t.Library.Store.LoadPage(page.Id)!, dir));
+
+        Assert.Contains("![drawing](data:image/png;base64," + Convert.ToBase64String(FakePng) + ")", md);
+        Assert.Contains("![photo](data:image/jpeg;base64,", md);
+        Assert.False(Directory.Exists(Path.Combine(dir, "images")));
+        Assert.Single(Directory.GetFiles(dir));
+
+        // Importing the single file brings the pictures back as attachments.
+        var imported = new MarkdownImporter(t.Library).Parse(md, "x");
+        var images = imported.Blocks.Where(b => b.Type == BlockType.Image).ToList();
+        Assert.Equal(2, images.Count);
+        Assert.Equal(FakePng, File.ReadAllBytes(t.Library.ResolveAttachment(images[0].ImagePath!)));
+        Assert.EndsWith(".jpg", images[1].ImagePath);
+    }
+
+    [Fact]
+    public void SingleFileMarkdownEmbedsSvgWithoutRenderer()
+    {
+        using var t = new TempLibrary();
+        var page = SamplePage(t.Library);
+        var md = new MarkdownExporter(t.Library, new MarkdownExportOptions { Images = MarkdownImageMode.Embedded })
+            .ToMarkdown(t.Library.Store.LoadPage(page.Id)!);
+        Assert.Contains("![handwriting](data:image/svg+xml;base64,", md);
+    }
+
+    [Fact]
+    public void MarkdownZipHoldsFilesAndImages()
+    {
+        using var t = new TempLibrary();
+        var page = SamplePage(t.Library);
+        var dir = Path.Combine(t.Root, "export");
+        var exporter = new MarkdownExporter(t.Library, new MarkdownExportOptions { RenderInkPng = _ => FakePng });
+        var zip = MarkdownExporter.ExportZip(dir, "Kinematics", d => exporter.ExportPage(t.Library.Store.LoadPage(page.Id)!, d));
+
+        Assert.Equal(Path.Combine(dir, "Kinematics.zip"), zip);
+        Assert.Single(Directory.GetFileSystemEntries(dir));
+        using var archive = ZipFile.OpenRead(zip);
+        var names = archive.Entries.Select(e => e.FullName.Replace('\\', '/')).OrderBy(n => n).ToList();
+        Assert.Equal(new[] { "images/kinematics-drawing-1.png", "Kinematics.md" }.OrderBy(n => n), names);
+    }
+
+    [Fact]
+    public void DataUriDecodingRejectsNonImages()
+    {
+        Assert.False(MarkdownImporter.TryDecodeDataUri("data:text/plain;base64,aGk=", out _, out _));
+        Assert.False(MarkdownImporter.TryDecodeDataUri("data:image/png,raw", out _, out _));
+        Assert.False(MarkdownImporter.TryDecodeDataUri("data:image/png;base64,!!!", out _, out _));
+        Assert.True(MarkdownImporter.TryDecodeDataUri("data:image/png;base64,iVBORw==", out var bytes, out var ext));
+        Assert.Equal(".png", ext);
+        Assert.Equal(4, bytes.Length);
     }
 
     [Fact]
