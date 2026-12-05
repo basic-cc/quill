@@ -10,15 +10,15 @@ Type. Pick up the pen. Write. No mode switch, no canvas to open, no separate ink
 
 | | |
 | --- | --- |
-| **[Quill-x64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-x64.exe)** | Intel / AMD. Most Surface Pro models. **Use this if unsure.** |
-| [Quill-ARM64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-ARM64.exe) | Snapdragon. Surface Pro 11 and later, Surface Laptop 7. |
+| **[Quill-Setup-x64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe)** | Intel / AMD. Most Surface Pro models. **Use this if unsure.** |
+| [Quill-Setup-ARM64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe) | Snapdragon. Surface Pro 11 and later, Surface Laptop 7. |
 
-One file. No installer, no runtime, no account. Download it and run it. Windows 10 1809 or later.
+Run it. No admin prompt, no runtime to install, no account. Start menu entry and a clean uninstall included. Windows 10 1809 or later.
 
 Not sure which? **Settings → System → About → System type.** "x64-based processor" means x64. "ARM-based processor" means ARM64.
 
-Windows SmartScreen will warn about an unsigned app the first time: **More info → Run anyway.**
-To keep it in the Start menu, move `Quill.exe` somewhere permanent (for example `%LOCALAPPDATA%\Programs\Quill`) and pin it.
+Windows SmartScreen warns about unsigned apps the first time: **More info → Run anyway.**
+No installer wanted: [Quill-x64.zip](https://github.com/basic-cc/quill/releases/latest/download/Quill-x64.zip) / [Quill-ARM64.zip](https://github.com/basic-cc/quill/releases/latest/download/Quill-ARM64.zip). Unzip anywhere, run `Quill.exe`.
 All releases and checksums: [Releases](https://github.com/basic-cc/quill/releases).
 
 ---
@@ -68,7 +68,7 @@ Markdown shortcuts work at the start of a block.
 
 ## Your data
 
-Notes live in `%LOCALAPPDATA%\Quill\` (`quill.db` plus `attachments\`). Replacing or deleting `Quill.exe` never touches them.
+Notes live in `%LOCALAPPDATA%\Quill\` (`quill.db` plus `attachments\`). Updating or uninstalling never touches them.
 Backups go to `Documents\Quill Backups` daily, 14 kept. Change folder, frequency and count in **Library → Backup settings**.
 Restoring backs up the current state first.
 
@@ -93,11 +93,11 @@ In Visual Studio: open `Quill.sln`, pick **x64** or **ARM64**, set **Quill.App**
 dotnet test tests/Quill.Core.Tests   # core tests, any OS
 ```
 
-Single-file release build, same as CI:
+Release build, same as CI:
 
 ```powershell
-dotnet publish src/Quill.App -c Release -p:Platform=x64 -p:SelfContained=true -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true -o out
+dotnet publish src/Quill.App -c Release -p:Platform=x64 -p:SelfContained=true -o out/x64
+iscc /DArch=x64 installer\quill.iss     # Inno Setup 6, writes dist\Quill-Setup-x64.exe
 ```
 
 Stack: WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D, SQLite. Layout and release process: [docs/development.md](docs/development.md).
