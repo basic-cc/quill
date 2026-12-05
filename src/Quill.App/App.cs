@@ -36,7 +36,10 @@ public sealed class App : Application, IXamlMetadataProvider
         // QUILL_DATA (for testing) puts everything in one folder. Otherwise notes go to Documents\Quill and settings and
         // the search index stay in %LOCALAPPDATA%\Quill, where older versions kept the database (migrated on first run).
         if (Environment.GetEnvironmentVariable("QUILL_DATA") is { Length: > 0 } custom)
+        {
+            _logFolder = custom;
             Library = new Library(custom, Path.Combine(custom, Library.HiddenFolderName, "cache"), legacyPath: custom);
+        }
         else
             Library = new Library(Library.DefaultRoot, Library.DefaultDataPath, legacyPath: Library.DefaultDataPath);
         Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
@@ -46,11 +49,13 @@ public sealed class App : Application, IXamlMetadataProvider
         Window.Activate();
     }
 
+    private static string? _logFolder;
+
     public static void Log(string message)
     {
         try
         {
-            var path = Path.Combine(Library?.DataPath ?? Path.GetTempPath(), "quill.log");
+            var path = Path.Combine(_logFolder ?? Library?.DataPath ?? Path.GetTempPath(), "quill.log");
             File.AppendAllText(path, $"{DateTime.Now:O} {message}{Environment.NewLine}");
         }
         catch { /* logging must never throw */ }
