@@ -3,35 +3,72 @@ using Quill.Core.Storage;
 namespace Quill.Core;
 
 /// <summary>
-/// The on-disk library: one SQLite database plus an attachments folder (images, imported PDF pages).
-/// Default location: %LOCALAPPDATA%\Quill.
+/// The on-disk library.
+/// <list type="bullet">
+/// <item><see cref="RootPath"/> (default <c>Documents\Quill</c>): your notes as folders and <c>.quill</c> files, visible in
+/// File Explorer. Images and imported PDF pages live in its hidden <c>.quill\attachments</c> folder.</item>
+/// <item><see cref="DataPath"/> (default <c>%LOCALAPPDATA%\Quill</c>): settings, the search index and the log. Nothing
+/// there is needed to read your notes.</item>
+/// </list>
 /// </summary>
 public sealed class Library : IDisposable
 {
-    public const string DatabaseFileName = "quill.db";
+    public const string IndexFileName = "index.db";
+    public const string HiddenFolderName = ".quill";
     public const string AttachmentsFolderName = "attachments";
 
     public string RootPath { get; }
-    public string DatabasePath => Path.Combine(RootPath, DatabaseFileName);
-    public string AttachmentsPath => Path.Combine(RootPath, AttachmentsFolderName);
+    public string DataPath { get; }
+    public string AttachmentsPath => Path.Combine(RootPath, HiddenFolderName, AttachmentsFolderName);
+    public string IndexPath => Path.Combine(DataPath, IndexFileName);
     public NotebookStore Store { get; private set; }
 
-    public Library(string rootPath)
+    /// <summary>Set when this launch converted an older (single database) library to folders and files.</summary>
+    public LegacyMigration.Result? Migration { get; }
+
+    /// <param name="rootPath">The notes folder.</param>
+    /// <param name="dataPath">Settings and search index. Defaults to a hidden folder inside <paramref name="rootPath"/>.</param>
+    /// <param name="legacyPath">Folder that may hold a version 1 library (quill.db + attachments) to convert.</param>
+    public Library(string rootPath, string? dataPath = null, string? legacyPath = null)
     {
-        RootPath = rootPath;
+        RootPath = Path.GetFullPath(rootPath);
+        DataPath = Path.GetFullPath(dataPath ?? Path.Combine(RootPath, HiddenFolderName, "cache"));
         Directory.CreateDirectory(RootPath);
-        Directory.CreateDirectory(AttachmentsPath);
-        Store = new NotebookStore(DatabasePath);
+        Directory.CreateDirectory(DataPath);
+        EnsureHiddenFolder();
+        Store = new NotebookStore(RootPath, IndexPath);
+        if (LegacyMigration.Find(legacyPath ?? DataPath) is { } legacyDb)
+            Migration = LegacyMigration.Run(legacyDb, this);
     }
 
     public static string DefaultRoot =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Quill");
+
+    public static string DefaultDataPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Quill");
+
+    private void EnsureHiddenFolder()
+    {
+        var hidden = Path.Combine(RootPath, HiddenFolderName);
+        Directory.CreateDirectory(Path.Combine(hidden, AttachmentsFolderName));
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                var info = new DirectoryInfo(hidden);
+                info.Attributes |= FileAttributes.Hidden;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
 
     public string ResolveAttachment(string relativePath) => Path.Combine(AttachmentsPath, relativePath);
 
     /// <summary>Copies a file into the attachments folder and returns its relative path.</summary>
     public string ImportAttachment(string sourceFile)
     {
+        Directory.CreateDirectory(AttachmentsPath);
         var ext = Path.GetExtension(sourceFile).ToLowerInvariant();
         var name = Guid.NewGuid().ToString("N") + ext;
         File.Copy(sourceFile, Path.Combine(AttachmentsPath, name));
@@ -41,19 +78,17 @@ public sealed class Library : IDisposable
     /// <summary>Saves bytes into the attachments folder and returns the relative path.</summary>
     public string SaveAttachment(byte[] data, string extension)
     {
+        Directory.CreateDirectory(AttachmentsPath);
         var name = Guid.NewGuid().ToString("N") + (extension.StartsWith('.') ? extension : "." + extension);
         File.WriteAllBytes(Path.Combine(AttachmentsPath, name), data);
         return name;
     }
 
-    /// <summary>Closes the database (needed before a restore replaces files).</summary>
-    public void Close() => Store.Dispose();
-
-    /// <summary>Reopens the database after <see cref="Close"/>.</summary>
-    public void Reopen()
+    /// <summary>Re-reads the notes folder after files were replaced (e.g. by a restore).</summary>
+    public bool Refresh()
     {
-        Directory.CreateDirectory(AttachmentsPath);
-        Store = new NotebookStore(DatabasePath);
+        EnsureHiddenFolder();
+        return Store.Rescan();
     }
 
     public void Dispose() => Store.Dispose();
