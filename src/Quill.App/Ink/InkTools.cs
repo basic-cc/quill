@@ -77,8 +77,36 @@ public sealed class InkToolState
     public uint[] PenPresets { get; } = (uint[])DefaultPenPresets.Clone();
     public uint[] HighlighterPresets { get; } = (uint[])DefaultHighlighterPresets.Clone();
 
+    /// <summary>Border + fill pairs for the shape tool (fills are translucent).</summary>
+    public static readonly (uint Border, uint Fill)[] DefaultShapePresets =
+    {
+        (0xFF000000, 0x40808080), // black border, translucent grey
+        (0xFF1F5FE0, 0x401F5FE0), // blue border, translucent blue
+        (0xFFE02020, 0x40F0A020), // red border, translucent amber
+    };
+
+    public (uint Border, uint Fill)[] ShapePresets { get; } = ((uint, uint)[])DefaultShapePresets.Clone();
+    public uint ShapeBorder { get; private set; } = DefaultShapePresets[0].Border;
+    public uint ShapeFill { get; private set; } = DefaultShapePresets[0].Fill;
+
     public uint[] ActivePresets => Tool == InkTool.Highlighter ? HighlighterPresets : PenPresets;
     public uint ActiveColor => Tool == InkTool.Highlighter ? HighlighterColor : PenColor;
+
+    public void SetShapeColors(uint border, uint fill)
+    {
+        ShapeBorder = border;
+        ShapeFill = fill;
+        if (Tool != InkTool.Shape) SetTool(InkTool.Shape);
+        else Save();
+    }
+
+    /// <summary>Replaces one of the three shape colour pairs and selects it.</summary>
+    public void SetShapePreset(int index, uint border, uint fill)
+    {
+        if (index < 0 || index >= ShapePresets.Length) return;
+        ShapePresets[index] = (border, fill);
+        SetShapeColors(border, fill);
+    }
 
     public void SetTool(InkTool tool)
     {
@@ -128,7 +156,8 @@ public sealed class InkToolState
     public Stroke NewStroke() => Tool switch
     {
         InkTool.Highlighter => new Stroke { Tool = StrokeTool.Highlighter, Color = HighlighterColor, Width = HighlighterWidth, Uniform = true },
-        InkTool.Line or InkTool.Shape => new Stroke { Tool = StrokeTool.Pen, Color = PenColor, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
+        InkTool.Shape => new Stroke { Tool = StrokeTool.Pen, Color = ShapeBorder, Fill = Shape == ShapeKind.Arrow ? 0 : ShapeFill, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
+        InkTool.Line => new Stroke { Tool = StrokeTool.Pen, Color = PenColor, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
         _ => new Stroke { Tool = PenStyle, Color = PenColor, Width = PenWidth },
     };
 
@@ -147,6 +176,19 @@ public sealed class InkToolState
         if (Enum.TryParse<ToolbarDock>(Get("toolbarDock"), out var td)) ToolbarDock = td;
         if (float.TryParse(Get("trimMargin"), NumberStyles.Float, CultureInfo.InvariantCulture, out var tm)) TrimMargin = tm;
         LoadPresets(Get("penPresets"), PenPresets);
+        if (Get("shapePresets") is { Length: > 0 } sp)
+        {
+            var pairs = sp.Split(',');
+            for (int i = 0; i < ShapePresets.Length && i < pairs.Length; i++)
+            {
+                var bf = pairs[i].Split(':');
+                if (bf.Length == 2 && uint.TryParse(bf[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var b)
+                    && uint.TryParse(bf[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var f))
+                    ShapePresets[i] = (b, f);
+            }
+        }
+        if (uint.TryParse(Get("shapeBorder"), out var sb)) ShapeBorder = sb;
+        if (uint.TryParse(Get("shapeFill"), out var sf)) ShapeFill = sf;
         LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
@@ -185,6 +227,9 @@ public sealed class InkToolState
         Set("toolbarDock", ToolbarDock.ToString());
         Set("trimMargin", TrimMargin.ToString(CultureInfo.InvariantCulture));
         Set("penPresets", string.Join(",", PenPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
+        Set("shapePresets", string.Join(",", ShapePresets.Select(p => p.Border.ToString(CultureInfo.InvariantCulture) + ":" + p.Fill.ToString(CultureInfo.InvariantCulture))));
+        Set("shapeBorder", ShapeBorder.ToString(CultureInfo.InvariantCulture));
+        Set("shapeFill", ShapeFill.ToString(CultureInfo.InvariantCulture));
         Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");

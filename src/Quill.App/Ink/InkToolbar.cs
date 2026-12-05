@@ -85,6 +85,9 @@ public sealed class InkToolbar : UserControl
         Build(false);
     }
 
+    /// <summary>Width of the editor's pen scroll strip.</summary>
+    public const double ScrollStripWidth = 44;
+
     private bool IsHorizontal => _state.ToolbarDock is ToolbarDock.Top or ToolbarDock.Bottom;
     private FrameworkElement? Host => Parent as FrameworkElement;
     public bool IsCollapsed => _collapsed;
@@ -187,6 +190,7 @@ public sealed class InkToolbar : UserControl
                 ApplyDock();
                 return;
             }
+            ApplyDock();
             var accent = Res("AccentTextFillColorPrimaryBrush", "AccentFillColorDefaultBrush");
             foreach (var (tool, item) in _tools)
             {
@@ -209,7 +213,7 @@ public sealed class InkToolbar : UserControl
             }
             if (_previewColor is not null)
             {
-                _previewColor.Background = Swatch(InkRenderer.DisplayColor(_state.ActiveColor, _state.Tool != InkTool.Highlighter));
+                _previewColor.Background = Swatch(InkRenderer.DisplayColor(_state.Tool == InkTool.Shape ? _state.ShapeBorder : _state.ActiveColor, _state.Tool != InkTool.Highlighter));
                 _previewColor.Visibility = _state.Tool is InkTool.Eraser or InkTool.Lasso or InkTool.Pan ? Visibility.Collapsed : Visibility.Visible;
             }
             BuildColors();
@@ -241,7 +245,8 @@ public sealed class InkToolbar : UserControl
                 break;
             case ToolbarDock.Right:
                 HorizontalAlignment = HorizontalAlignment.Right; VerticalAlignment = VerticalAlignment.Center;
-                Margin = new Thickness(0, 12, 22, 12);
+                // The pen scroll strip owns the far right edge; sit just left of it.
+                Margin = new Thickness(0, 12, _state.ScrollStrip ? 20 + ScrollStripWidth + 10 : 22, 12);
                 break;
         }
         if (Host is { } host && host.ActualWidth > 0)
@@ -411,6 +416,18 @@ public sealed class InkToolbar : UserControl
     {
         if (_colors is null) return;
         _colors.Children.Clear();
+        if (_state.Tool == InkTool.Shape)
+        {
+            var foundPair = false;
+            for (int i = 0; i < _state.ShapePresets.Length; i++)
+            {
+                var (border, fill) = _state.ShapePresets[i];
+                var selected = !foundPair && border == _state.ShapeBorder && fill == _state.ShapeFill;
+                foundPair |= selected;
+                _colors.Children.Add(ShapeSquare(i, border, fill, selected));
+            }
+            return;
+        }
         var presets = _state.ActivePresets;
         var active = _state.ActiveColor;
         var adaptive = _state.Tool != InkTool.Highlighter;
@@ -451,6 +468,85 @@ public sealed class InkToolbar : UserControl
             else _state.SetColor(argb);
         };
         return b;
+    }
+
+    /// <summary>A shape colour pair: the square's border is the shape's border, its inside the (translucent) fill.</summary>
+    private Button ShapeSquare(int index, uint border, uint fill, bool selected)
+    {
+        var square = new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(6),
+            Background = fill == 0 ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(InkRenderer.ToColor(InkRenderer.DisplayColor(fill))),
+            BorderBrush = Swatch(InkRenderer.DisplayColor(border)), BorderThickness = new Thickness(2.5),
+        };
+        var ring = new Border
+        {
+            Width = 32, Height = 32, CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(2),
+            BorderBrush = selected ? Res("AccentFillColorDefaultBrush") : new SolidColorBrush(Colors.Transparent),
+            Child = square,
+        };
+        var b = new Button
+        {
+            Content = ring, Width = 38, Height = 38, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
+        };
+        ToolTipService.SetToolTip(b, selected ? "Tap again to change border and fill" : "Shape border and fill");
+        b.Click += (_, _) =>
+        {
+            if (selected) ShowShapeColorEditor(b, index, border, fill);
+            else _state.SetShapeColors(border, fill);
+        };
+        return b;
+    }
+
+    private void ShowShapeColorEditor(FrameworkElement anchor, int index, uint border, uint fill)
+    {
+        uint newBorder = border, newFill = fill;
+        var preview = new Border
+        {
+            Width = 44, Height = 44, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        void UpdatePreview()
+        {
+            preview.BorderBrush = Swatch(InkRenderer.DisplayColor(newBorder));
+            preview.Background = newFill == 0 ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(InkRenderer.ToColor(InkRenderer.DisplayColor(newFill)));
+        }
+        UpdatePreview();
+
+        VariableSizedWrapGrid Grid(Action<uint> pick, bool translucent)
+        {
+            var g = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 6, ItemWidth = 34, ItemHeight = 34 };
+            foreach (var c in QuickColors)
+            {
+                var col = translucent ? (c & 0x00FFFFFF) | 0x40000000 : c;
+                if (translucent && c == 0xFF000000) col = 0x40808080; // grey rather than murky black
+                var q = new Button
+                {
+                    Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(InkRenderer.ToColor(col)), BorderBrush = Res("ControlStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+                };
+                q.Click += (_, _) => { pick(col); UpdatePreview(); };
+                g.Children.Add(q);
+            }
+            return g;
+        }
+
+        var noFill = new Button { Content = "No fill", Padding = new Thickness(10, 4, 10, 4) };
+        noFill.Click += (_, _) => { newFill = 0; UpdatePreview(); };
+        var done = new Button { Content = "Use colours", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var panel = new StackPanel { Spacing = 8, Width = 230 };
+        var strong = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        panel.Children.Add(preview);
+        panel.Children.Add(new TextBlock { Text = "Border", Style = strong });
+        panel.Children.Add(Grid(c => newBorder = c, false));
+        panel.Children.Add(new TextBlock { Text = "Fill (see-through)", Style = strong });
+        panel.Children.Add(Grid(c => newFill = c, true));
+        panel.Children.Add(noFill);
+        panel.Children.Add(done);
+        var flyout = new Flyout { Content = panel };
+        done.Click += (_, _) => { _state.SetShapePreset(index, newBorder, newFill); flyout.Hide(); };
+        flyout.ShowAt(anchor);
     }
 
     private static readonly uint[] QuickColors =

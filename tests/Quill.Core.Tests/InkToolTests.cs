@@ -44,4 +44,18 @@ public sealed class InkToolTests
         Assert.Equal(80, InkGeometry.TrimmedHeight(new List<Stroke>(), 48));
         Assert.Equal(80, InkGeometry.TrimmedHeight(new List<Stroke> { new() { Points = { new(0, 5) } } }, 10));
     }
+
+    [Fact]
+    public void ShapeFillRoundTripsAndOnlyClosedShapesFill()
+    {
+        var rect = new Stroke { Color = 0xFF000000, Fill = 0x40808080, Uniform = true, Points = InkGeometry.Shape(ShapeKind.Rectangle, 0, 0, 40, 20) };
+        Assert.True(rect.IsClosedShape);
+        Assert.False(new Stroke { Points = InkGeometry.Shape(ShapeKind.Line, 0, 0, 40, 20) }.IsClosedShape);
+
+        var back = Quill.Core.Storage.StrokeSerializer.Deserialize(Quill.Core.Storage.StrokeSerializer.Serialize(new List<Stroke> { rect, new() { Points = { new(1, 1) } } }));
+        Assert.Equal(0x40808080u, back[0].Fill);
+        Assert.Equal(0u, back[1].Fill);
+        Assert.Equal(0x40808080u, rect.Clone().Fill);
+        Assert.Contains("<polygon", Quill.Core.Export.SvgInk.Render(new List<Stroke> { rect }, 100, 100));
+    }
 }
