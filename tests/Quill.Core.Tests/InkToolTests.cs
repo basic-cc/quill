@@ -58,4 +58,13 @@ public sealed class InkToolTests
         Assert.Equal(0x40808080u, rect.Clone().Fill);
         Assert.Contains("<polygon", Quill.Core.Export.SvgInk.Render(new List<Stroke> { rect }, 100, 100));
     }
+
+    [Fact]
+    public void OnlyFreehandStrokesCountAsHandwriting()
+    {
+        Assert.True(InkGeometry.IsHandwriting(new Stroke { Tool = StrokeTool.Pen }));
+        Assert.True(InkGeometry.IsHandwriting(new Stroke { Tool = StrokeTool.Pencil }));
+        Assert.False(InkGeometry.IsHandwriting(new Stroke { Tool = StrokeTool.Pen, Uniform = true })); // shapes and lines
+        Assert.False(InkGeometry.IsHandwriting(new Stroke { Tool = StrokeTool.Highlighter }));
+    }
 }
