@@ -48,6 +48,7 @@ public sealed class InkToolbar : UserControl
     public event Action? AddDividerRequested;
     public event Action? ImportPdfRequested;
     public event Action? ImportMarkdownRequested;
+    public event Action? InsertImageRequested;
 
     public InkToolbar(InkToolState state, UndoStack undo, FlyoutBase moreMenu)
     {
@@ -112,7 +113,7 @@ public sealed class InkToolbar : UserControl
         }
         else
         {
-            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, PDF or Markdown", null, AddFlyout()));
+            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout()));
             _undoButton = PlainButton(IconPaths.Undo, "Undo", (_, _) => _undo.Undo());
             _redoButton = PlainButton(IconPaths.Redo, "Redo", (_, _) => _undo.Redo());
             row.Children.Add(_undoButton);
@@ -690,6 +691,7 @@ public sealed class InkToolbar : UserControl
     private Flyout AddFlyout() => ListFlyout(null,
         (IconPaths.DrawingArea, "Drawing area", false, () => AddDrawingAreaRequested?.Invoke()),
         (IconPaths.Divider, "Divider", false, () => AddDividerRequested?.Invoke()),
+        (IconPaths.Image, "Image…", false, () => InsertImageRequested?.Invoke()),
         (IconPaths.FilePdf, "Import PDF into this page…", false, () => ImportPdfRequested?.Invoke()),
         (IconPaths.FileText, "Import Markdown into this page…", false, () => ImportMarkdownRequested?.Invoke()));
 
