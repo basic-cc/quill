@@ -353,7 +353,23 @@ public sealed class MainWindow : Window
             SettingsView.Toggle("Draw with mouse and touch", "Off: mouse and finger scroll and select, only the pen writes.",
                 () => _editor.Tools.DrawWithMouseAndTouch, v => _editor.Tools.SetDrawWithMouseAndTouch(v), ""),
             SettingsView.Toggle("Write over text", "Off: putting the pen on text opens a drawing area below it. On: ink goes on top of the text.",
-                () => _editor.Tools.WriteOverText, v => _editor.Tools.SetWriteOverText(v), "")));
+                () => _editor.Tools.WriteOverText, v => _editor.Tools.SetWriteOverText(v), ""),
+            SettingsView.Choice("Holding the pen button while writing", "Draws a straight line from where the stroke started, or lassoes ink to select it.",
+                new[] { "Straight line", "Lasso select" },
+                () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
+                i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
+            SettingsView.Toggle("Double-press the pen button to swap eraser and last tool", "Press the barrel button twice while the pen hovers over the page.",
+                () => _editor.Tools.DoublePressSwapsEraser, v => _editor.Tools.SetDoublePressSwapsEraser(v), "\uE75C"),
+            SettingsView.Choice("Toolbar", "Drag the toolbar by its grip to any edge of the page. Tap the grip to shrink it.",
+                new[] { "Always stay open", "Shrink to the current tool while writing" },
+                () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
+                i => _editor.Tools.SetToolbarAutoCollapse(i == 1), "\uE70F"),
+            SettingsView.Toggle("Pen scroll strip", "A slim grey strip on the right of the page where the pen scrolls instead of writing.",
+                () => _editor.Tools.ScrollStrip, v => _editor.Tools.SetScrollStrip(v), "\uE8CB"),
+            SettingsView.Choice("Trim margin", "Space kept below the last stroke when you tap Trim at the bottom of a drawing area.",
+                new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
+                () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
+                i => _editor.Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }), "\uE7A8")));
 
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
             SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quill file. Changes you make in File Explorer show up here.",
