@@ -7,7 +7,7 @@ namespace Quill.Core.Storage;
 
 /// <summary>
 /// Compact JSON for strokes: [{"c":4278190080,"w":2.5,"t":0,"u":false,"p":[x,y,pressure, x,y,pressure, ...]}].
-/// Coordinates are rounded to 0.01 DIP and pressure to 0.001 to keep the database small.
+/// Coordinates are rounded to 0.01 DIP and pressure to 0.001 to keep page files small.
 /// </summary>
 public static class StrokeSerializer
 {
@@ -42,7 +42,14 @@ public static class StrokeSerializer
         var list = new List<Stroke>();
         if (string.IsNullOrWhiteSpace(json)) return list;
         using var doc = JsonDocument.Parse(json);
-        foreach (var el in doc.RootElement.EnumerateArray())
+        return Deserialize(doc.RootElement);
+    }
+
+    public static List<Stroke> Deserialize(JsonElement array)
+    {
+        var list = new List<Stroke>();
+        if (array.ValueKind != JsonValueKind.Array) return list;
+        foreach (var el in array.EnumerateArray())
         {
             var s = new Stroke
             {

@@ -10,8 +10,9 @@ public sealed record BackupInfo(string Path, DateTimeOffset CreatedAt, long Size
 }
 
 /// <summary>
-/// Zip snapshots of the whole library: a consistent copy of quill.db (SQLite online backup) plus the attachments folder.
-/// Restoring first takes a safety snapshot of the current state, then swaps the files in.
+/// Zip snapshots of the whole notes folder (notebooks, pages and attachments). Settings and the search index aren't
+/// included: the index is rebuilt from the files. Restoring first takes a safety snapshot of the current state, then
+/// swaps the files in. Backups made by older versions (one quill.db file) can still be restored.
 /// </summary>
 public sealed class BackupService
 {
@@ -64,35 +65,45 @@ public sealed class BackupService
         for (int i = 2; File.Exists(zipPath); i++)
             zipPath = System.IO.Path.Combine(folder, $"{FilePrefix}{now:yyyy-MM-dd_HHmmss}-{i}.zip");
 
-        var tempDb = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"quill-{Guid.NewGuid():N}.db");
-        try
+        var root = _library.RootPath;
+        var tmpZip = zipPath + ".partial";
+        using (var zip = ZipFile.Open(tmpZip, ZipArchiveMode.Create))
         {
-            _library.Store.BackupDatabaseTo(tempDb);
-            var tmpZip = zipPath + ".partial";
-            using (var zip = ZipFile.Open(tmpZip, ZipArchiveMode.Create))
+            foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
             {
-                zip.CreateEntryFromFile(tempDb, Library.DatabaseFileName, CompressionLevel.Optimal);
-                if (Directory.Exists(_library.AttachmentsPath))
-                    foreach (var f in Directory.EnumerateFiles(_library.AttachmentsPath, "*", SearchOption.AllDirectories))
-                    {
-                        var rel = System.IO.Path.GetRelativePath(_library.AttachmentsPath, f).Replace('\\', '/');
-                        zip.CreateEntryFromFile(f, $"{Library.AttachmentsFolderName}/{rel}", CompressionLevel.Fastest);
-                    }
-                var manifest = zip.CreateEntry(ManifestName);
-                using var w = new StreamWriter(manifest.Open());
-                w.Write(JsonSerializer.Serialize(new { app = "Quill", schema = Storage.NotebookStore.SchemaVersion, created = now.ToString("O", CultureInfo.InvariantCulture) }));
+                if (!ShouldBackUp(f)) continue;
+                var rel = System.IO.Path.GetRelativePath(root, f).Replace('\\', '/');
+                try
+                {
+                    var level = f.EndsWith(Storage.PageFile.Extension, StringComparison.OrdinalIgnoreCase) || f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                        ? CompressionLevel.Optimal : CompressionLevel.Fastest;
+                    zip.CreateEntryFromFile(f, rel, level);
+                }
+                catch (IOException) { /* file vanished or is locked mid-backup: skip it */ }
             }
-            File.Move(tmpZip, zipPath);
+            var manifest = zip.CreateEntry(ManifestName);
+            using var w = new StreamWriter(manifest.Open());
+            w.Write(JsonSerializer.Serialize(new { app = "Quill", schema = Storage.NotebookStore.SchemaVersion, created = now.ToString("O", CultureInfo.InvariantCulture) }));
         }
-        finally
-        {
-            TryDelete(tempDb);
-        }
+        File.Move(tmpZip, zipPath);
 
         LastBackup = now;
         if (prune) Prune(folder);
         return new BackupInfo(zipPath, now, new FileInfo(zipPath).Length);
     }
+
+    /// <summary>Everything in the notes folder except temp files and the settings/index cache (if it lives there).</summary>
+    private bool ShouldBackUp(string file)
+    {
+        if (IsUnder(file, _library.DataPath) || IsUnder(file, BackupFolder)) return false;
+        var name = System.IO.Path.GetFileName(file);
+        if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) return false;
+        if (name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) || name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
+    }
+
+    private static bool IsUnder(string path, string folder) =>
+        System.IO.Path.GetFullPath(path).StartsWith(System.IO.Path.GetFullPath(folder).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     public List<BackupInfo> ListBackups(string? folder = null)
     {
@@ -111,13 +122,13 @@ public sealed class BackupService
         foreach (var old in ListBackups(folder).Skip(keep)) TryDelete(old.Path);
     }
 
-    /// <summary>True if the file looks like a Quill backup.</summary>
+    /// <summary>True if the file looks like a Quill backup (current format, or an older single-database one).</summary>
     public static bool IsValidBackup(string zipPath)
     {
         try
         {
             using var zip = ZipFile.OpenRead(zipPath);
-            return zip.GetEntry(Library.DatabaseFileName) is not null;
+            return zip.GetEntry(ManifestName) is not null || zip.GetEntry(Storage.LegacyMigration.LegacyDatabaseName) is not null;
         }
         catch (InvalidDataException) { return false; }
         catch (IOException) { return false; }
@@ -125,7 +136,8 @@ public sealed class BackupService
 
     /// <summary>
     /// Replaces the library with the backup's contents. A safety backup of the current state is written first
-    /// (returned), so a restore can itself be undone.
+    /// (returned), so a restore can itself be undone. Deleted notebooks go through <see cref="Storage.NotebookStore.Delete"/>
+    /// (the Recycle Bin in the app).
     /// </summary>
     public BackupInfo Restore(string zipPath)
     {
@@ -137,31 +149,45 @@ public sealed class BackupService
         ZipFile.ExtractToDirectory(zipPath, staging);
         try
         {
-            _library.Close();
-            foreach (var suffix in new[] { "", "-wal", "-shm" }) TryDelete(_library.DatabasePath + suffix);
-            File.Copy(System.IO.Path.Combine(staging, Library.DatabaseFileName), _library.DatabasePath, overwrite: true);
-
+            var root = _library.RootPath;
+            // Clear out the current notebooks and attachments (other files in the folder are left alone).
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                var name = System.IO.Path.GetFileName(dir);
+                if (name.StartsWith('.') || name.StartsWith('$')) continue;
+                if (IsUnder(BackupFolder, dir) || string.Equals(System.IO.Path.GetFullPath(BackupFolder), dir, StringComparison.OrdinalIgnoreCase)) continue;
+                _library.Store.Delete(dir, true);
+            }
             if (Directory.Exists(_library.AttachmentsPath)) Directory.Delete(_library.AttachmentsPath, recursive: true);
-            var stagedAttachments = System.IO.Path.Combine(staging, Library.AttachmentsFolderName);
-            if (Directory.Exists(stagedAttachments)) CopyDir(stagedAttachments, _library.AttachmentsPath);
+
+            var legacyDb = System.IO.Path.Combine(staging, Storage.LegacyMigration.LegacyDatabaseName);
+            if (File.Exists(legacyDb))
+            {
+                // A backup made before notes became folders: convert it.
+                _library.Refresh();
+                Storage.LegacyMigration.Run(legacyDb, _library, System.IO.Path.Combine(staging, Library.AttachmentsFolderName), keepOldDatabase: false);
+            }
+            else
+            {
+                foreach (var f in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
+                {
+                    var rel = System.IO.Path.GetRelativePath(staging, f);
+                    if (rel == ManifestName) continue;
+                    var dest = System.IO.Path.Combine(root, rel);
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
+                    if (System.IO.Path.GetFileName(dest) == Storage.NotebookStore.FolderMetaFileName)
+                        Storage.NotebookStore.WriteHidden(dest, File.ReadAllBytes(f));
+                    else
+                        File.Copy(f, dest, overwrite: true);
+                }
+            }
         }
         finally
         {
-            _library.Reopen();
+            _library.Refresh();
             try { Directory.Delete(staging, recursive: true); } catch (IOException) { }
         }
         return safety;
-    }
-
-    private static void CopyDir(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
-        {
-            var dest = System.IO.Path.Combine(to, System.IO.Path.GetRelativePath(from, f));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
-            File.Copy(f, dest, overwrite: true);
-        }
     }
 
     private static void TryDelete(string path)

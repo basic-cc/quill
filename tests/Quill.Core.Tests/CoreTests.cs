@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Quill.Core;
 using Quill.Core.Backup;
 using Quill.Core.Commands;
@@ -185,6 +186,206 @@ public class StoreTests
         var svc = new BackupService(t.Library) { BackupFolder = Path.Combine(t.Root, "backups"), KeepCount = 2 };
         for (int i = 0; i < 4; i++) svc.CreateBackup();
         Assert.Equal(2, svc.ListBackups().Count);
+    }
+}
+
+public class FileLibraryTests
+{
+    private static (Notebook Nb, Section Sec, Page Page) Sample(Library lib)
+    {
+        var nb = lib.Store.CreateNotebook("School");
+        var sec = lib.Store.CreateSection(nb.Id, "Physics");
+        var page = lib.Store.CreatePage(sec.Id, "Kinematics");
+        page.Blocks[0].Text = "Velocity is displacement over time.";
+        page.Blocks.Add(new Block { Type = BlockType.Ink, Height = 300, Text = "acceleration", Strokes = { new Stroke { Points = { new(1, 2, 0.5f), new(3, 4, 0.6f) } } } });
+        lib.Store.SavePage(page);
+        return (nb, sec, page);
+    }
+
+    [Fact]
+    public void NotesAreFoldersAndFiles()
+    {
+        using var t = new TempLibrary();
+        var (nb, sec, page) = Sample(t.Library);
+        var file = Path.Combine(t.Root, "School", "Physics", "Kinematics.quill");
+        Assert.True(File.Exists(file));
+        Assert.Equal(file, t.Library.Store.GetPath(page.Id));
+        Assert.Equal(Path.Combine(t.Root, "School"), t.Library.Store.GetPath(nb.Id));
+        Assert.Equal(Path.Combine(t.Root, "School", "Physics"), t.Library.Store.GetPath(sec.Id));
+        Assert.True(File.Exists(Path.Combine(t.Root, "School", NotebookStore.FolderMetaFileName)));
+        Assert.Contains("\"title\": \"Kinematics\"", File.ReadAllText(file));
+
+        var code = t.Library.Store.LoadPage(page.Id)!;
+        code.Blocks.Add(new Block { Type = BlockType.Code, Text = "print(1)", Language = "python" });
+        t.Library.Store.SavePage(code);
+        Assert.Equal("python", t.Library.Store.LoadPage(page.Id)!.Blocks[^1].Language);
+        Assert.Equal(page.Id, t.Library.Store.FindByPath(file));
+    }
+
+    [Fact]
+    public void RenamingAndMovingRenamesFilesAndFolders()
+    {
+        using var t = new TempLibrary();
+        var (nb, sec, page) = Sample(t.Library);
+        var store = t.Library.Store;
+
+        nb.Title = "Uni: Year 1";
+        store.SaveNotebook(nb);
+        Assert.True(Directory.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics")));
+        Assert.Equal("Uni: Year 1", store.GetNotebooks().Single().Title);
+
+        var loaded = store.LoadPage(page.Id)!;
+        loaded.Title = "Motion";
+        store.SavePage(loaded);
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics", "Motion.quill")));
+        Assert.False(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics", "Kinematics.quill")));
+
+        var other = store.CreateSection(nb.Id, "Chemistry");
+        var header = store.GetPages(sec.Id).Single();
+        header.SectionId = other.Id;
+        store.SavePageHeader(header);
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Motion.quill")));
+        Assert.Empty(store.GetPages(sec.Id));
+        Assert.Equal(2, store.LoadPage(page.Id)!.Blocks.Count);
+
+        // Two untitled pages and two with the same title get distinct files.
+        store.CreatePage(other.Id); store.CreatePage(other.Id);
+        store.CreatePage(other.Id, "Motion");
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Untitled page (2).quill")));
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Motion (2).quill")));
+        Assert.Equal(new[] { "Motion", "", "", "Motion" }, store.GetPages(other.Id).Select(p => p.Title).ToArray());
+        Assert.True(store.Rescan() == false);
+    }
+
+    [Fact]
+    public void ChangesMadeInExplorerArePickedUp()
+    {
+        using var t = new TempLibrary();
+        var (nb, sec, page) = Sample(t.Library);
+        var store = t.Library.Store;
+        var physics = Path.Combine(t.Root, "School", "Physics");
+
+        // Rename a page file and a folder.
+        File.Move(Path.Combine(physics, "Kinematics.quill"), Path.Combine(physics, "Dynamics.quill"));
+        Directory.Move(Path.Combine(t.Root, "School"), Path.Combine(t.Root, "College"));
+        Assert.True(store.Rescan());
+        Assert.Equal("College", store.GetNotebooks().Single().Title);
+        Assert.Equal(nb.Id, store.GetNotebooks().Single().Id);
+        Assert.Equal("Dynamics", store.GetPages(sec.Id).Single().Title);
+        Assert.Contains(store.Search("displacement"), r => r.PageId == page.Id && r.NotebookTitle == "College");
+
+        // Copy a page file and add a folder by hand.
+        physics = Path.Combine(t.Root, "College", "Physics");
+        File.Copy(Path.Combine(physics, "Dynamics.quill"), Path.Combine(physics, "Dynamics - Copy.quill"));
+        Directory.CreateDirectory(Path.Combine(t.Root, "College", "Maths"));
+        File.WriteAllText(Path.Combine(physics, "broken.quill"), "not json");
+        Assert.True(store.Rescan());
+        var pages = store.GetPages(sec.Id);
+        Assert.Equal(2, pages.Count);
+        Assert.Equal(2, pages.Select(p => p.Id).Distinct().Count());
+        Assert.Contains(store.GetSections(nb.Id), s => s.Title == "Maths");
+        Assert.Single(store.UnreadableFiles);
+
+        // Delete in Explorer.
+        File.Delete(Path.Combine(physics, "Dynamics - Copy.quill"));
+        Assert.True(store.Rescan());
+        Assert.Single(store.GetPages(sec.Id));
+        Assert.Single(store.Search("displacement"));
+    }
+
+    [Fact]
+    public void IndexIsRebuiltFromFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "quill-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string pageId;
+            using (var lib = new Library(root)) pageId = Sample(lib).Page.Id;
+            foreach (var f in Directory.GetFiles(Path.Combine(root, ".quill", "cache"))) File.Delete(f);
+            using (var lib = new Library(root))
+            {
+                Assert.Contains(lib.Store.Search("acceleration"), r => r.PageId == pageId);
+                Assert.Equal(2, lib.Store.LoadPage(pageId)!.Blocks.Count);
+            }
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public void Version1LibraryIsMigrated()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "quill-test-" + Guid.NewGuid().ToString("N"));
+        var legacy = Path.Combine(baseDir, "legacy");
+        try
+        {
+            CreateLegacyLibrary(legacy);
+            using var lib = new Library(Path.Combine(baseDir, "notes"), Path.Combine(baseDir, "data"), legacy);
+            Assert.NotNull(lib.Migration);
+            Assert.Equal(1, lib.Migration!.Pages);
+            Assert.True(File.Exists(Path.Combine(legacy, LegacyMigration.RenamedDatabaseName)));
+            Assert.False(File.Exists(Path.Combine(legacy, "quill.db")));
+            var page = lib.Store.LoadPage("p1")!;
+            Assert.Equal("Old page", page.Title);
+            Assert.Equal(2, page.Blocks.Count);
+            Assert.Single(page.Blocks[1].Strokes);
+            Assert.Equal("img.png", page.Blocks[1].ImagePath);
+            Assert.True(File.Exists(lib.ResolveAttachment("img.png")));
+            Assert.Equal("p1", lib.Store.GetSetting("lastPage"));
+            Assert.True(File.Exists(Path.Combine(baseDir, "notes", "Old notebook", "Old section", "Old page.quill")));
+            Assert.Contains(lib.Store.Search("hello"), r => r.PageId == "p1");
+        }
+        finally { try { Directory.Delete(baseDir, true); } catch { } }
+    }
+
+    [Fact]
+    public void OldBackupsCanBeRestored()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "quill-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var legacy = Path.Combine(baseDir, "legacy");
+            CreateLegacyLibrary(legacy);
+            var zip = Path.Combine(baseDir, "Quill-backup-old.zip");
+            using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(Path.Combine(legacy, "quill.db"), "quill.db");
+                z.CreateEntryFromFile(Path.Combine(legacy, "attachments", "img.png"), "attachments/img.png");
+            }
+            using var t = new TempLibrary();
+            Sample(t.Library);
+            var svc = new BackupService(t.Library) { BackupFolder = Path.Combine(baseDir, "backups") };
+            Assert.True(BackupService.IsValidBackup(zip));
+            svc.Restore(zip);
+            Assert.Equal("Old notebook", t.Library.Store.GetNotebooks().Single().Title);
+            Assert.NotNull(t.Library.Store.LoadPage("p1"));
+            Assert.True(File.Exists(t.Library.ResolveAttachment("img.png")));
+        }
+        finally { try { Directory.Delete(baseDir, true); } catch { } }
+    }
+
+    private static void CreateLegacyLibrary(string dir)
+    {
+        Directory.CreateDirectory(Path.Combine(dir, "attachments"));
+        File.WriteAllText(Path.Combine(dir, "attachments", "img.png"), "img");
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(dir, "quill.db")};Pooling=False");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE notebooks(id TEXT PRIMARY KEY, title TEXT NOT NULL, color INTEGER NOT NULL, sort INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL);
+            CREATE TABLE sections(id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL, title TEXT NOT NULL, sort INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL);
+            CREATE TABLE pages(id TEXT PRIMARY KEY, section_id TEXT NOT NULL, title TEXT NOT NULL, sort INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL, annotations TEXT NOT NULL DEFAULT '[]');
+            CREATE TABLE blocks(id TEXT PRIMARY KEY, page_id TEXT NOT NULL, type INTEGER NOT NULL, sort INTEGER NOT NULL, text TEXT NOT NULL, checked INTEGER NOT NULL,
+                indent INTEGER NOT NULL, height REAL NOT NULL, strokes TEXT NOT NULL, image_path TEXT, image_w REAL NOT NULL DEFAULT 0, image_h REAL NOT NULL DEFAULT 0);
+            CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO notebooks VALUES('n1','Old notebook',4282085336,0,'2026-01-01T00:00:00.0000000+00:00','2026-01-01T00:00:00.0000000+00:00');
+            INSERT INTO sections VALUES('s1','n1','Old section',0,'2026-01-01T00:00:00.0000000+00:00','2026-01-01T00:00:00.0000000+00:00');
+            INSERT INTO pages VALUES('p1','s1','Old page',0,'2026-01-01T00:00:00.0000000+00:00','2026-01-02T00:00:00.0000000+00:00','[]');
+            INSERT INTO blocks VALUES('b1','p1',0,0,'hello world',0,0,240,'[]',NULL,0,0);
+            INSERT INTO blocks VALUES('b2','p1',20,1,'',0,0,300,'[{"c":4278190080,"w":2.5,"t":0,"u":false,"p":[1,2,0.5,3,4,0.5]}]','img.png',100,50);
+            INSERT INTO settings VALUES('lastPage','p1');
+            PRAGMA user_version = 1;
+            """;
+        cmd.ExecuteNonQuery();
     }
 }
 
