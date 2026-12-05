@@ -1,12 +1,14 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Quill.Core.Model;
+using Quill.Core.Text;
 
 namespace Quill.Core.Import;
 
 /// <summary>
 /// Imports Markdown (.md / .markdown / .txt) into pages. Supports headings, paragraphs, bullet/numbered/check lists,
-/// quotes, fenced code, dividers and local images (copied into the attachments folder).
+/// quotes, fenced code, dividers, local images (copied into the attachments folder), and inline bold, italic,
+/// strikethrough and links.
 /// </summary>
 public sealed partial class MarkdownImporter
 {
@@ -170,9 +172,15 @@ public sealed partial class MarkdownImporter
 
     private static int Indent(string ws) => Math.Clamp(ws.Replace("\t", "    ").Length / 2, 0, 6);
 
-    private static Block Add(Page page, BlockType type, string text, int indent = 0)
+    private static Block Add(Page page, BlockType type, string text, int indent = 0, bool raw = false)
     {
         var b = new Block { PageId = page.Id, Type = type, Text = text, Indent = indent, SortOrder = page.Blocks.Count };
+        if (!raw && b.IsRich && type != BlockType.Divider)
+        {
+            var (plain, spans) = RichText.FromMarkdown(text);
+            b.Text = plain;
+            b.Spans = spans;
+        }
         page.Blocks.Add(b);
         return b;
     }
@@ -180,6 +188,11 @@ public sealed partial class MarkdownImporter
     private void AddImage(Page page, string alt, string src, string? baseDirectory)
     {
         src = Uri.UnescapeDataString(src);
+        if (TryDecodeDataUri(src, out var data, out var dataExt))
+        {
+            Add(page, BlockType.Image, alt).ImagePath = _library.SaveAttachment(data, dataExt);
+            return;
+        }
         string? full = null;
         if (Path.IsPathRooted(src)) full = src;
         else if (baseDirectory is not null) full = Path.GetFullPath(Path.Combine(baseDirectory, src));
@@ -195,6 +208,31 @@ public sealed partial class MarkdownImporter
             }
         }
         // Remote or missing image: keep the reference as text so nothing is lost.
-        Add(page, BlockType.Paragraph, $"![{alt}]({src})");
+        Add(page, BlockType.Paragraph, $"![{alt}]({src})", raw: true);
+    }
+
+    /// <summary>Decodes an embedded "data:image/...;base64,..." picture, as written by a single-file export.</summary>
+    public static bool TryDecodeDataUri(string src, out byte[] data, out string extension)
+    {
+        data = Array.Empty<byte>();
+        extension = "";
+        if (!src.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) return false;
+        var comma = src.IndexOf(',');
+        if (comma < 0) return false;
+        var header = src[5..comma].ToLowerInvariant();
+        if (!header.EndsWith(";base64")) return false;
+        extension = header[..^7] switch
+        {
+            "image/png" => ".png",
+            "image/jpeg" or "image/jpg" => ".jpg",
+            "image/gif" => ".gif",
+            "image/bmp" => ".bmp",
+            "image/webp" => ".webp",
+            _ => "",
+        };
+        if (extension.Length == 0) return false;
+        try { data = Convert.FromBase64String(src[(comma + 1)..].Trim()); }
+        catch (FormatException) { return false; }
+        return data.Length > 0;
     }
 }

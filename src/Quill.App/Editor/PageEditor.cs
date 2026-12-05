@@ -51,6 +51,7 @@ public sealed class PageEditor : Grid, IBlockHost
         IsTabStop = true, Width = 0, Height = 0, UseSystemFocusVisuals = false,
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
     };
+    private readonly FormatBar _formatBar;
     private readonly Grid _scrollContent;
     private readonly Grid _emptyState;
     private readonly DispatcherQueueTimer _saveTimer;
@@ -104,6 +105,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public Page? Page => _page;
 
     public event Action<Page>? TitleChanged;
+    /// <summary>The formatting bar's image button: the window shows a file picker and calls <see cref="InsertImageFileAsync"/>.</summary>
     public event Action<string, InfoBarSeverity>? Message;
 
     public PageEditor(InkToolState tools)
@@ -132,6 +134,13 @@ public sealed class PageEditor : Grid, IBlockHost
         var viewport = new Grid();
         SetRow(viewport, 1);
         Children.Add(viewport);
+
+        // Text formatting sits in a fixed bar above the page, so it never overlaps the floating ink toolbar
+        // (which lives inside the viewport, even when docked to the top).
+        _formatBar = new FormatBar(this);
+        Children.Add(_formatBar);
+        // The formatting bar hides while the pen is in use; typing brings it back.
+        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => _formatBar.SetHiddenForPen(false)), true);
 
         _title = new TextBox
         {
@@ -408,7 +417,7 @@ public sealed class PageEditor : Grid, IBlockHost
         acc.Invoked += (_, args) =>
         {
             // Let text boxes keep their own undo/copy/paste.
-            if (FocusManager.GetFocusedElement(XamlRoot) is TextBox) { args.Handled = false; return; }
+            if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or RichEditBox) { args.Handled = false; return; }
             if (onlyWithSelection && _selection.Count == 0) { args.Handled = false; return; }
             action();
             args.Handled = true;
@@ -446,6 +455,7 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         _loading = false;
         _overlay.Invalidate();
+        _formatBar.Update(null);
     }
 
     public void FocusTitleIfEmpty()
@@ -582,33 +592,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (path is null) return;
         try
         {
-            var bgPath = block.ImagePath is null ? null : App.Library.ResolveAttachment(block.ImagePath);
-            var hasBg = bgPath is not null && File.Exists(bgPath);
-            var bgHeight = block.ImageWidth > 0 ? PageLayout.ContentWidth * block.ImageHeight / block.ImageWidth : 0;
-
-            // With a PDF page behind: the whole page. Otherwise: just the ink, with a small margin.
-            RectF crop;
-            if (hasBg || block.Strokes.Count == 0)
-                crop = new RectF(0, 0, (float)PageLayout.ContentWidth, (float)Math.Max(block.Height, bgHeight));
-            else
-            {
-                var b = InkGeometry.Bounds(block.Strokes).Inflate(16);
-                crop = new RectF(Math.Max(0, b.X), Math.Max(0, b.Y), b.Width, b.Height);
-            }
-
-            var device = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
-            using var target = new Microsoft.Graphics.Canvas.CanvasRenderTarget(device, Math.Max(1, crop.Width), Math.Max(1, crop.Height), 192);
-            using (var ds = target.CreateDrawingSession())
-            {
-                ds.Clear(png ? Microsoft.UI.Colors.Transparent : Microsoft.UI.Colors.White);
-                ds.Transform = Matrix3x2.CreateTranslation(-crop.X, -crop.Y);
-                if (hasBg)
-                {
-                    using var bmp = await Microsoft.Graphics.Canvas.CanvasBitmap.LoadAsync(device, bgPath!);
-                    ds.DrawImage(bmp, new Rect(0, 0, PageLayout.ContentWidth, bgHeight));
-                }
-                InkRenderer.DrawStrokes(ds, block.Strokes, adaptive: false);
-            }
+            using var target = await InkImage.RenderAsync(block, png ? Microsoft.UI.Colors.Transparent : Microsoft.UI.Colors.White);
             await target.SaveAsync(path, png ? Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Png : Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Jpeg, 0.92f);
             Message?.Invoke("Saved " + Path.GetFileName(path), InfoBarSeverity.Success);
         }
@@ -702,17 +686,51 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         _focused = view;
         if (_selection.Count > 0) ClearSelection();
+        if (view is not TextBlockView) _formatBar.Update(null);
+        else _formatBar.SetHiddenForPen(false);
     }
 
-    public void SplitBlock(TextBlockView view, string before, string after)
+    /// <summary>The text block the formatting bar acts on (the last one that had the caret).</summary>
+    public TextBlockView? FocusedText => _focused is TextBlockView t && _views.Contains(t) ? t : null;
+
+    public void FormatChanged(TextBlockView view)
     {
-        view.SetText(before);
-        var t = view.Block.Type;
+        if (ReferenceEquals(view, _focused)) _formatBar.Update(view.GetFormatState());
+    }
+
+    public void EditLinkRequested(TextBlockView view)
+    {
+        _focused = view;
+        _formatBar.ShowLinkEditor();
+    }
+
+    public void RequestInsertImage() => _ = InsertImageFromPickerAsync();
+
+    /// <summary>Applies a paragraph style from the formatting bar (Title, Heading 1, a list, ...), or turns a list back into text.</summary>
+    public void SetParagraphStyle(TextBlockView view, BlockType type)
+    {
+        ChangeType(view, type);
+        FormatChanged(view);
+    }
+
+    public void SplitBlock(TextBlockView view, int caret, int selectionEnd)
+    {
+        var b = view.Block;
+        var text = b.Text;
+        caret = Math.Clamp(caret, 0, text.Length);
+        var end = Math.Clamp(selectionEnd, caret, text.Length);
+        var afterSpans = Quill.Core.Text.RichText.Slice(b.Spans, end, text.Length);
+        var after = text[end..];
+        view.SetText(text[..caret], Quill.Core.Text.RichText.Slice(b.Spans, 0, caret));
+        var t = b.Type;
         var next = new Block
         {
             Type = t is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist ? t : BlockType.Paragraph,
-            Indent = view.Block.IsList ? view.Block.Indent : 0,
+            Indent = b.IsList ? b.Indent : 0,
             Text = after,
+            Spans = afterSpans,
+            Align = t is BlockType.Code or BlockType.Math ? default : b.Align,
+            LineSpacing = b.LineSpacing,
         };
         var nv = (TextBlockView)InsertBlockAt(IndexOf(view) + 1, next);
         nv.DispatcherQueue.TryEnqueue(() => nv.FocusText(false));
@@ -727,7 +745,10 @@ public sealed class PageEditor : Grid, IBlockHost
         if (prev is TextBlockView pt && pt.Block.Type is not (BlockType.Code or BlockType.Math))
         {
             var caret = pt.Block.Text.Length;
-            pt.SetText(pt.Block.Text + view.Block.Text);
+            var spans = pt.Block.IsRich && view.Block.IsRich
+                ? Quill.Core.Text.RichText.Concat(pt.Block.Spans, caret, view.Block.Spans)
+                : new List<Quill.Core.Text.TextSpan>();
+            pt.SetText(pt.Block.Text + view.Block.Text, spans);
             RemoveBlock(view);
             pt.FocusText(caret: caret);
         }
@@ -773,6 +794,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!view.Block.IsList) view.Block.Indent = 0;
         Renumber();
         MarkDirty();
+        FormatChanged(view); // the formatting bar shows the new style and its font size
     }
 
     public void ApplySlashCommand(TextBlockView view, Quill.Core.Commands.SlashCommand command)
@@ -907,6 +929,8 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             var turn = new MenuFlyoutSubItem { Text = "Turn into", Icon = new FontIcon { Glyph = "" } };
             Item(turn, "Text", "", () => ChangeType(t, BlockType.Paragraph));
+            Item(turn, "Title", "", () => ChangeType(t, BlockType.Title));
+            Item(turn, "Subtitle", "", () => ChangeType(t, BlockType.Subtitle));
             Item(turn, "Heading 1", "", () => ChangeType(t, BlockType.Heading1));
             Item(turn, "Heading 2", "", () => ChangeType(t, BlockType.Heading2));
             Item(turn, "Heading 3", "", () => ChangeType(t, BlockType.Heading3));
@@ -964,9 +988,15 @@ public sealed class PageEditor : Grid, IBlockHost
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen)
         {
             SetInputLayer(true);
+            _formatBar.SetHiddenForPen(true);
             if (_gesture == Gesture.None) TrackBarrel(e);
         }
-        else if (_gesture == Gesture.None) SetInputLayer(false);
+        else if (_gesture == Gesture.None)
+        {
+            SetInputLayer(false);
+            // A mouse back on the page means the pen is put away (unless the mouse draws too).
+            if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !Tools.DrawWithMouseAndTouch) _formatBar.SetHiddenForPen(false);
+        }
     }
 
     private void OnPagePointerPressed(object sender, PointerRoutedEventArgs e)
@@ -976,10 +1006,12 @@ public sealed class PageEditor : Grid, IBlockHost
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen || Tools.DrawWithMouseAndTouch)
         {
             SetInputLayer(true);
+            _formatBar.SetHiddenForPen(true);
             BeginInput(e);
         }
         else
         {
+            _formatBar.SetHiddenForPen(false);
             TryTouchSelect(e);
         }
     }
