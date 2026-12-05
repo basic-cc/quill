@@ -73,10 +73,11 @@ public sealed partial class MarkdownImporter
             {
                 FlushParagraph();
                 var fence = line.TrimStart()[..3];
+                var language = Commands.CodeLanguages.Normalize(line.TrimStart()[3..].Trim('`', '~', ' '));
                 var code = new StringBuilder();
                 for (i++; i < lines.Length && !lines[i].TrimStart().StartsWith(fence); i++)
                     code.Append(lines[i]).Append('\n');
-                Add(page, BlockType.Code, code.ToString().TrimEnd('\n'));
+                Add(page, BlockType.Code, code.ToString().TrimEnd('\n')).Language = language.Length > 0 ? language : null;
                 continue;
             }
 

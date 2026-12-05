@@ -156,9 +156,7 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.FontStyle = b.Type == BlockType.Quote ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
         _box.FontFamily = b.Type is BlockType.Code or BlockType.Math ? new FontFamily("Cascadia Mono, Consolas") : new FontFamily("Segoe UI Variable Text, Segoe UI");
         if (b.Type == BlockType.Math) _box.FontSize = 14;
-        _box.Background = b.Type is BlockType.Code or BlockType.Math
-            ? (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"]
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _box.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _box.Margin = new Thickness(b.Type == BlockType.Quote ? 12 : 0, 0, 0, 0);
         _box.PlaceholderText = b.Type switch
         {
@@ -184,6 +182,9 @@ public sealed class TextBlockView : Grid, IBlockView
             BlockType.Checklist => CheckBoxFor(b),
             _ => null,
         };
+
+        if (b.Type == BlockType.Code) EnsureCodeFooter();
+        if (_codeFooter is not null) _codeFooter.Visibility = b.Type == BlockType.Code ? Visibility.Visible : Visibility.Collapsed;
 
         if (b.Type == BlockType.Math)
         {
@@ -418,6 +419,86 @@ public sealed class TextBlockView : Grid, IBlockView
             _mathPanel.Visibility = math && _mathImage?.Source is not null && Block.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var showSource = !math || IsEditingMath || Block.Text.Trim().Length == 0 || _mathImage?.Source is null;
         _box.Visibility = showSource ? Visibility.Visible : Visibility.Collapsed;
+
+        // Code, and math while you edit it, sit in a padded grey card.
+        var card = Block.Type == BlockType.Code || (math && showSource);
+        _content.Background = card
+            ? (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"]
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _content.Padding = card ? new Thickness(12, 10, 12, 10) : new Thickness(0);
+        _content.CornerRadius = new CornerRadius(card ? 8 : 0);
+        _content.Margin = new Thickness(0, card ? 4 : 0, 0, card ? 4 : 0);
+    }
+
+    // =====================================================================================  code block footer
+
+    private Grid? _codeFooter;
+    private ComboBox? _language;
+    private bool _settingLanguage;
+
+    /// <summary>Language picker and copy button under a code block.</summary>
+    private void EnsureCodeFooter()
+    {
+        if (_codeFooter is not null) { SyncLanguage(); return; }
+        _language = new ComboBox { FontSize = 12, MinWidth = 130, Padding = new Thickness(8, 2, 4, 2), MinHeight = 28 };
+        ToolTipService.SetToolTip(_language, "Language");
+        foreach (var l in CodeLanguages.All) _language.Items.Add(new ComboBoxItem { Content = l.Name, Tag = l.Id });
+        _language.SelectionChanged += (_, _) =>
+        {
+            if (_settingLanguage || _language.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+            Block.Language = id.Length == 0 ? null : id;
+            _host.BlockChanged(Block);
+        };
+
+        var copyLabel = new TextBlock { Text = "Copy", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var copy = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 6,
+                Children = { new FontIcon { Glyph = "\uE8C8", FontSize = 12 }, copyLabel },
+            },
+            Padding = new Thickness(10, 3, 10, 3), MinHeight = 28,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        ToolTipService.SetToolTip(copy, "Copy code");
+        copy.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(Block.Text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            copyLabel.Text = "Copied";
+            var t = DispatcherQueue.CreateTimer();
+            t.Interval = TimeSpan.FromSeconds(1.5);
+            t.IsRepeating = false;
+            t.Tick += (_, _) => copyLabel.Text = "Copy";
+            t.Start();
+        };
+
+        _codeFooter = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        _codeFooter.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _codeFooter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _codeFooter.Children.Add(_language);
+        _codeFooter.Children.Add(copy);
+        Grid.SetColumn(copy, 1);
+        _content.Children.Add(_codeFooter);
+        SyncLanguage();
+    }
+
+    private void SyncLanguage()
+    {
+        if (_language is null) return;
+        var id = Block.Language ?? "";
+        var item = _language.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == id);
+        if (item is null)
+        {
+            // A language from imported Markdown that isn't in the list: keep it selectable.
+            item = new ComboBoxItem { Content = CodeLanguages.NameOf(id), Tag = id };
+            _language.Items.Add(item);
+        }
+        _settingLanguage = true;
+        _language.SelectedItem = item;
+        _settingLanguage = false;
     }
 
     private async Task RenderMathAsync()
@@ -429,7 +510,7 @@ public sealed class TextBlockView : Grid, IBlockView
         var color = theme == ElementTheme.Dark ? 0xFFFFFFFFu : 0xFF1B1B1Fu;
         var scale = (float)Math.Clamp((XamlRoot?.RasterizationScale ?? 1.5) * 2, 2, 6);
         MathImage? img;
-        try { img = await Task.Run(() => MathRenderer.Render(latex, 22, color, scale)); }
+        try { img = await Task.Run(() => MathRenderer.Render(latex, 17, color, scale)); }
         catch (Exception ex)
         {
             App.Log("Math render failed: " + ex);
