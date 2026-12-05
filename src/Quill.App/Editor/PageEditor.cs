@@ -383,7 +383,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var i = IndexOf(view);
         if (i <= 0) return;
         var prev = _views[i - 1];
-        if (prev is TextBlockView pt && pt.Block.Type != BlockType.Code)
+        if (prev is TextBlockView pt && pt.Block.Type is not (BlockType.Code or BlockType.Math))
         {
             var caret = pt.Block.Text.Length;
             pt.SetText(pt.Block.Text + view.Block.Text);
@@ -432,6 +432,56 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!view.Block.IsList) view.Block.Indent = 0;
         Renumber();
         MarkDirty();
+    }
+
+    public void ApplySlashCommand(TextBlockView view, Quill.Core.Commands.SlashCommand command)
+    {
+        var index = IndexOf(view);
+        if (index < 0) return;
+        var empty = view.Block.Text.Trim().Length == 0;
+        if (command.Action == Quill.Core.Commands.SlashAction.DrawingArea)
+        {
+            // An empty line becomes the drawing area (the empty paragraph stays below it to keep typing);
+            // otherwise the drawing area goes under this block.
+            var at = empty ? index : index + 1;
+            var block = new Block { Type = BlockType.Ink, Height = 260 };
+            InsertBlockAt(at, block);
+            Undo.Push(() => RemoveBlock(ViewFor(block)!), () => InsertBlockAt(at, block));
+            if (!empty && at + 1 >= _views.Count) InsertBlockAt(at + 1, new Block { Type = BlockType.Paragraph });
+            return;
+        }
+
+        var type = command.BlockType;
+        if (empty)
+        {
+            view.SetText("");
+            ChangeType(view, type);
+            if (type != BlockType.Divider) view.DispatcherQueue.TryEnqueue(() => view.FocusText());
+            return;
+        }
+        // The block has text: add the new block underneath, like Notion.
+        if (type == BlockType.Divider)
+        {
+            InsertBlockAt(index + 1, new Block { Type = BlockType.Divider });
+            var p = (TextBlockView)InsertBlockAt(index + 2, new Block { Type = BlockType.Paragraph });
+            p.DispatcherQueue.TryEnqueue(() => p.FocusText());
+            return;
+        }
+        var keepIndent = view.Block.IsList && type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
+        var next = (TextBlockView)InsertBlockAt(index + 1, new Block { Type = type, Indent = keepIndent ? view.Block.Indent : 0 });
+        next.DispatcherQueue.TryEnqueue(() => next.FocusText());
+    }
+
+    public void LeaveBlock(TextBlockView view)
+    {
+        var i = IndexOf(view);
+        if (i < 0) return;
+        if (i + 1 < _views.Count && _views[i + 1] is TextBlockView { Block.Type: not BlockType.Math } t)
+        {
+            t.FocusText(false);
+            return;
+        }
+        InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true);
     }
 
     public void DeleteBlock(IBlockView view)
@@ -518,6 +568,7 @@ public sealed class PageEditor : Grid, IBlockHost
             Item(turn, "Checklist", "", () => ChangeType(t, BlockType.Checklist));
             Item(turn, "Quote", "", () => ChangeType(t, BlockType.Quote));
             Item(turn, "Code", "", () => ChangeType(t, BlockType.Code));
+            Item(turn, "Math equation", "\uE8EF", () => { ChangeType(t, BlockType.Math); t.FocusText(); });
             menu.Items.Add(turn);
         }
         if (view is InkBlockView ink)
