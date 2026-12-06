@@ -3,6 +3,11 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Drawing areas join up
+- Start writing just above or below a drawing area and your ink joins that area instead of opening a new one.
+- Write across the gap between two drawing areas and they become one.
+- Hover over a drawing area to see a + at its bottom edge. Tap it for more room (the old drag bar is gone).
+
 ## 2026-12-06 · Note previews in File Explorer
 - Notes show a picture of the page as their thumbnail in File Explorer (Medium icons and up, and the Details pane).
 - The preview pane (Alt+P) shows the page too.
