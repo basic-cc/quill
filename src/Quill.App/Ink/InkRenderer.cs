@@ -46,7 +46,9 @@ public static class InkRenderer
     }
 
     /// <param name="adaptive">Invert dark ink in dark mode (false on top of a light background such as a PDF page).</param>
-    public static void DrawStroke(CanvasDrawingSession ds, Stroke s, Vector2 offset = default, float extraOpacity = 1f, bool adaptive = true)
+    /// <param name="clip">Only segments touching this rectangle (stroke coordinates) are drawn; the rest would be clipped away anyway.</param>
+    public static void DrawStroke(CanvasDrawingSession ds, Stroke s, Vector2 offset = default, float extraOpacity = 1f, bool adaptive = true,
+        RectF? clip = null)
     {
         if (s.Points.Count == 0) return;
         var color = ToColor(DisplayColor(s.Color, adaptive) | 0xFF000000);
@@ -82,10 +84,14 @@ public static class InkRenderer
             return;
         }
 
+        // A clip padded by the widest a pressure stroke gets (2x nominal), so a segment's round cap is never cut short.
+        var c = clip?.Inflate(s.Width + 1);
         for (int i = 1; i < s.Points.Count; i++)
         {
             var a = s.Points[i - 1];
             var b = s.Points[i];
+            if (c is { } r && (MathF.Max(a.X, b.X) < r.X || MathF.Min(a.X, b.X) > r.Right
+                               || MathF.Max(a.Y, b.Y) < r.Y || MathF.Min(a.Y, b.Y) > r.Bottom)) continue;
             ds.DrawLine(a.X + offset.X, a.Y + offset.Y, b.X + offset.X, b.Y + offset.Y, color, s.WidthAt(b), Round);
         }
     }

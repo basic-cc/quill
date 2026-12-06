@@ -527,7 +527,15 @@ public sealed class NotebookStore : IDisposable
     public void SavePage(Page page) => SavePage(page, touch: true);
 
     /// <param name="touch">Set the page's modified time to now (false keeps it, e.g. when importing).</param>
-    public void SavePage(Page page, bool touch)
+    public void SavePage(Page page, bool touch) => SavePage(page, touch, preview: true);
+
+    /// <param name="touch">Set the page's modified time to now (false keeps it, e.g. when importing).</param>
+    /// <param name="preview">
+    /// Draw a fresh Explorer preview picture now. The editor passes false for its frequent saves while you write, so a
+    /// save never stops the pen to draw a thumbnail; it keeps the last picture and calls <see cref="RefreshPreview"/>
+    /// in the background once you pause.
+    /// </param>
+    public void SavePage(Page page, bool touch, bool preview)
     {
         lock (_lock)
         {
@@ -549,7 +557,18 @@ public sealed class NotebookStore : IDisposable
             else
                 file = UniquePath(sec.Dir, SafeName(page.Title, "Untitled page"), PageFile.Extension, oldFile);
 
-            if (WritePreviews) page.Preview = RenderPreview(page) ?? page.Preview;
+            if (WritePreviews && preview)
+            {
+                page.Preview = RenderPreview(page) ?? page.Preview;
+                _freshPreviews.Remove(page.Id);
+                _stalePreviews.Remove(page.Id);
+            }
+            else
+            {
+                // A picture drawn in the background since this page object was loaded is newer than the one it holds.
+                if (_freshPreviews.Remove(page.Id, out var fresh)) page.Preview = fresh;
+                if (WritePreviews) _stalePreviews.Add(page.Id);
+            }
             var data = PageFile.Serialize(page);
             if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
             {
@@ -583,6 +602,60 @@ public sealed class NotebookStore : IDisposable
         {
             PreviewError?.Invoke(ex);
             return null;
+        }
+    }
+
+    // Pages saved without a fresh preview picture, and pictures drawn in the background that the editor's page object
+    // hasn't picked up yet. Both guarded by _lock.
+    private readonly HashSet<string> _stalePreviews = new();
+    private readonly Dictionary<string, byte[]> _freshPreviews = new();
+
+    /// <summary>Pages saved since their preview picture was last drawn.</summary>
+    public IReadOnlyList<string> StalePreviews()
+    {
+        lock (_lock) return _stalePreviews.ToList();
+    }
+
+    /// <summary>
+    /// Draws a fresh preview picture for a page saved with <c>preview: false</c> and writes it into the file, keeping the
+    /// file's modified time. Safe to run in the background: the drawing happens outside the lock, and nothing is written
+    /// if the page was saved again in the meantime (that save stays stale and the next refresh catches up).
+    /// </summary>
+    /// <returns>True if a new picture was written.</returns>
+    public bool RefreshPreview(string pageId)
+    {
+        string file;
+        byte[] bytes;
+        lock (_lock)
+        {
+            if (!WritePreviews || !_stalePreviews.Contains(pageId) || !_pages.TryGetValue(pageId, out var entry)) return false;
+            file = entry.File;
+            try { bytes = File.ReadAllBytes(file); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+        Page page;
+        try { page = PageFile.Deserialize(bytes); }
+        catch (InvalidDataException) { return false; }
+        var preview = RenderPreview(page);
+        if (preview is null) return false;
+        page.Preview = preview;
+        var data = PageFile.Serialize(page);
+        lock (_lock)
+        {
+            if (!_pages.TryGetValue(pageId, out var e) || !string.Equals(e.File, file, StringComparison.Ordinal)) return false;
+            try
+            {
+                var fi = new FileInfo(file);
+                if (!fi.Exists || fi.Length != bytes.Length || !File.ReadAllBytes(file).AsSpan().SequenceEqual(bytes)) return false;
+                var mtime = fi.LastWriteTimeUtc;
+                WriteAtomic(file, data);
+                File.SetLastWriteTimeUtc(file, mtime);
+                UpsertCache(file, e.Header, new FileInfo(file));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+            _stalePreviews.Remove(pageId);
+            _freshPreviews[pageId] = preview;
+            return true;
         }
     }
 
