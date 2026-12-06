@@ -26,6 +26,10 @@ public sealed class InkBlockView : Grid, IBlockView
     private readonly Button _selectAllButton;
     private readonly Button _moreButton;
     private readonly Button _deleteButton;
+    private readonly Border _deletePill;
+    private readonly TextBlock _deleteLabel;
+    private DispatcherQueueTimer? _deleteTimer;
+    private bool _deleteArmed;
     private readonly MenuFlyout _moreMenu;
     private readonly Button _combineButton;
     private readonly Image? _background;
@@ -147,7 +151,7 @@ public sealed class InkBlockView : Grid, IBlockView
         _moreMenu.Items.Add(png);
         _moreMenu.Items.Add(jpg);
         _moreButton = FooterButton(IconPaths.More, null, "More", ShowMoreMenu);
-        _deleteButton = FooterButton(IconPaths.Close, null, "Delete this drawing area", () => DeleteRequested?.Invoke(this));
+        (_deleteButton, _deletePill, _deleteLabel) = DeleteButton();
         ToolTipService.SetToolTip(_moreButton, "More: export as an image");
         _footer = new StackPanel
         {
@@ -158,7 +162,7 @@ public sealed class InkBlockView : Grid, IBlockView
             Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
         };
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
-        _footer.PointerExited += (_, _) => _footer.Opacity = FooterRestOpacity;
+        _footer.PointerExited += (_, _) => { if (!_deleteArmed) _footer.Opacity = FooterRestOpacity; };
         _footer.ActualThemeChanged += (_, _) => _footer.Opacity = FooterRestOpacity;
         _footer.Loaded += (_, _) => _footer.Opacity = FooterRestOpacity;
         _footer.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
@@ -189,7 +193,7 @@ public sealed class InkBlockView : Grid, IBlockView
             e.Handled = true;
         };
 
-        Unloaded += (_, _) => { StopLayoutAnimation(); _canvas.RemoveFromVisualTree(); };
+        Unloaded += (_, _) => { StopLayoutAnimation(); DisarmDelete(); _canvas.RemoveFromVisualTree(); };
         ApplyHeight();
     }
 
@@ -218,6 +222,77 @@ public sealed class InkBlockView : Grid, IBlockView
     }
 
     private void ShowMoreMenu() => _moreMenu.ShowAt(_moreButton);
+
+    // ---- the X asks first: one press turns it into a red "Delete?" pill, a second press within a few seconds deletes.
+    private const uint DeleteRed = 0xFFC42B1C;   // Fluent critical red; white text on it is 5.6:1
+
+    private (Button, Border, TextBlock) DeleteButton()
+    {
+        var label = new TextBlock
+        {
+            Text = "Delete?", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = Palette.Solid(0xFFFFFFFF), VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        var icon = new Icon(IconPaths.Close, 14);
+        // The pill draws its own padding and red fill, so the button's hover fill sits behind it.
+        var pill = new Border
+        {
+            Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8),
+            Background = Palette.Solid(0x00000000),
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { icon, label } },
+        };
+        var b = new Button
+        {
+            Content = pill,
+            Padding = new Thickness(0), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0),
+            Background = Palette.Get("FooterButtonFill"),
+        };
+        ToolTipService.SetToolTip(b, "Delete this drawing area");
+        b.Click += (_, _) => PressDelete();
+        return (b, pill, label);
+    }
+
+    private void PressDelete()
+    {
+        if (_deleteArmed)
+        {
+            DisarmDelete();
+            DeleteRequested?.Invoke(this);
+            return;
+        }
+        _deleteArmed = true;
+        _deletePill.Background = Palette.Solid(DeleteRed);
+        _deleteLabel.Visibility = Visibility.Visible;
+        if (_deletePill.Child is StackPanel sp && sp.Children[0] is Icon icon) icon.Tint = Palette.Solid(0xFFFFFFFF);
+        ToolTipService.SetToolTip(_deleteButton, "Press again to delete this drawing area");
+        _footer.Opacity = 1;
+        _deleteTimer ??= CreateDeleteTimer();
+        _deleteTimer?.Stop();
+        _deleteTimer?.Start();
+    }
+
+    private DispatcherQueueTimer? CreateDeleteTimer()
+    {
+        var t = DispatcherQueue?.CreateTimer();
+        if (t is null) return null;
+        t.Interval = TimeSpan.FromSeconds(3);
+        t.IsRepeating = false;
+        t.Tick += (_, _) => DisarmDelete();
+        return t;
+    }
+
+    private void DisarmDelete()
+    {
+        if (!_deleteArmed) return;
+        _deleteArmed = false;
+        _deleteTimer?.Stop();
+        _deletePill.Background = Palette.Solid(0x00000000);
+        _deleteLabel.Visibility = Visibility.Collapsed;
+        if (_deletePill.Child is StackPanel sp && sp.Children[0] is Icon icon) icon.Tint = null;
+        ToolTipService.SetToolTip(_deleteButton, "Delete this drawing area");
+        _footer.Opacity = FooterRestOpacity;
+    }
 
     private static Button FooterButton(string icon, string? text, string tip, Action click)
     {
@@ -251,7 +326,7 @@ public sealed class InkBlockView : Grid, IBlockView
         if (Hit(_trimButton, p)) return () => TrimRequested?.Invoke(this);
         if (Hit(_selectAllButton, p)) return () => SelectAllRequested?.Invoke(this);
         if (Hit(_moreButton, p)) return ShowMoreMenu;
-        if (Hit(_deleteButton, p)) return () => DeleteRequested?.Invoke(this);
+        if (Hit(_deleteButton, p)) return PressDelete;
         if (Hit(_combineButton, p)) return () => CombineRequested?.Invoke(this);
         return null;
     }
