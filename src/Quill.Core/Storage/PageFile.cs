@@ -13,12 +13,18 @@ namespace Quill.Core.Storage;
 ///   "annotations": [ strokes ], "blocks": [ { "id": "…", "type": "Paragraph", "text": "…", "strokes": [ … ] } ] }
 /// </code>
 /// Strokes use the compact <see cref="StrokeSerializer"/> format.
+/// <para>
+/// <c>"preview"</c> (optional, right after <c>"updated"</c>) is a base64 PNG of the top of the page. The File Explorer
+/// thumbnail handler (<c>src/Quill.Shell</c>) reads only that property, so it stays near the start of the file and is
+/// written without JSON escapes.
+/// </para>
 /// </summary>
 public static class PageFile
 {
     public const string Extension = ".quill";
     public const string Format = "quill-page";
     public const int Version = 1;
+    public const string PreviewProperty = "preview";
 
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -35,6 +41,7 @@ public static class PageFile
             w.WriteNumber("sort", page.SortOrder);
             w.WriteString("created", S(page.CreatedAt));
             w.WriteString("updated", S(page.UpdatedAt));
+            if (page.Preview is { Length: > 0 } preview) w.WriteBase64String(PreviewProperty, preview);
             w.WritePropertyName("annotations");
             w.WriteRawValue(StrokeSerializer.Serialize(page.Annotations), skipInputValidation: true);
             w.WriteStartArray("blocks");
@@ -92,6 +99,8 @@ public static class PageFile
                 UpdatedAt = Date(root, "updated"),
             };
             if (headerOnly) return page;
+            if (root.TryGetProperty(PreviewProperty, out var pv) && pv.ValueKind == JsonValueKind.String && pv.TryGetBytesFromBase64(out var png))
+                page.Preview = png;
             if (root.TryGetProperty("annotations", out var ann) && ann.ValueKind == JsonValueKind.Array)
                 page.Annotations = StrokeSerializer.Deserialize(ann);
             if (root.TryGetProperty("blocks", out var blocks) && blocks.ValueKind == JsonValueKind.Array)
@@ -129,6 +138,14 @@ public static class PageFile
         {
             throw new InvalidDataException("Not a Quill page: " + ex.Message, ex);
         }
+    }
+
+    /// <summary>True if the file bytes already carry a <c>"preview"</c> picture (a quick text check, no parsing).</summary>
+    public static bool HasPreview(ReadOnlySpan<byte> utf8)
+    {
+        // The property is written right after the header, so it is near the start whenever it exists.
+        var head = utf8[..Math.Min(utf8.Length, 4096)];
+        return head.IndexOf("\"preview\":"u8) >= 0;
     }
 
     /// <summary>

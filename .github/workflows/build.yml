@@ -23,6 +23,10 @@ jobs:
         if: matrix.platform == 'x64'
         run: dotnet test tests/Quill.Core.Tests/Quill.Core.Tests.csproj -c Release
 
+      - name: Build Explorer preview handler (x64 + ARM64 DLLs)
+        shell: pwsh
+        run: ./scripts/build-shell.ps1
+
       - name: Build app (${{ matrix.platform }})
         run: dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=${{ matrix.platform }} -p:SelfContained=true -o artifacts/Quill-${{ matrix.platform }}
 
@@ -31,6 +35,9 @@ jobs:
         run: |
           Copy-Item scripts/update-quill.ps1, 'scripts/Update Quill.cmd' artifacts/Quill-${{ matrix.platform }}/
           Set-Content artifacts/Quill-${{ matrix.platform }}/version.txt -Value '${{ github.sha }}' -NoNewline
+          foreach ($a in 'x64', 'arm64') {
+            if (-not (Test-Path "artifacts/Quill-${{ matrix.platform }}/QuillShell-$a.dll")) { throw "QuillShell-$a.dll missing from the build" }
+          }
 
       - name: Launch test (start Quill, stay up for 20 s)
         if: matrix.platform == 'x64'
@@ -49,6 +56,22 @@ jobs:
           if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'Unhandled' -Quiet)) { throw 'Quill logged an unhandled exception during startup.' }
           Write-Host "Quill is running (pid $($p.Id))."
           Stop-Process -Id $p.Id -Force
+
+      - name: Explorer thumbnail and preview pane test
+        if: matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'quill-data'
+          ./scripts/test-explorer-preview.ps1 -DataDir $data
+
+      - name: Crash details
+        if: failure() && matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'quill-data/quill.log'
+          if (Test-Path $log) { Get-Content $log }
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error','.NET Runtime' } | Select-Object -First 5 | Format-List TimeCreated, ProviderName, Message
 
       - name: Upload app
         uses: actions/upload-artifact@v4

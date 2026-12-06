@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
+using Quill.Core.Export;
 using Quill.Core.Model;
 
 namespace Quill.Core.Storage;
@@ -58,6 +59,11 @@ public sealed class NotebookStore : IDisposable
         if (isDirectory) Directory.Delete(path, recursive: true);
         else File.Delete(path);
     };
+
+    /// <summary>
+    /// Store a small picture of the page in each file on save, for File Explorer thumbnails (default on).
+    /// </summary>
+    public bool WritePreviews { get; set; } = true;
 
     /// <summary>Page files that couldn't be read during the last scan (left untouched on disk).</summary>
     public IReadOnlyList<string> UnreadableFiles { get; private set; } = Array.Empty<string>();
@@ -552,6 +558,7 @@ public sealed class NotebookStore : IDisposable
             else
                 file = UniquePath(sec.Dir, SafeName(page.Title, "Untitled page"), PageFile.Extension, oldFile);
 
+            if (WritePreviews) page.Preview = RenderPreview(page) ?? page.Preview;
             var data = PageFile.Serialize(page);
             if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
             {
@@ -574,6 +581,72 @@ public sealed class NotebookStore : IDisposable
             _pages[page.Id] = new PageEntry(header, file);
         }
     }
+
+    private string AttachmentsPath => Path.Combine(RootPath, Library.HiddenFolderName, Library.AttachmentsFolderName);
+
+    /// <summary>PNG preview of a page, or null if it couldn't be drawn (a preview must never stop a save).</summary>
+    private byte[]? RenderPreview(Page page)
+    {
+        try { return PagePreview.Render(page, rel => Path.Combine(AttachmentsPath, rel)); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PreviewError?.Invoke(ex);
+            return null;
+        }
+    }
+
+    /// <summary>Called when a page preview couldn't be drawn (for logging).</summary>
+    public Action<Exception>? PreviewError { get; set; }
+
+    /// <summary>
+    /// Adds a preview picture to page files saved before previews existed, so they get a File Explorer thumbnail.
+    /// Keeps each file's modified time. Skips files that are open elsewhere or only in the cloud (OneDrive
+    /// "online-only" files would otherwise be downloaded). Safe to run in the background.
+    /// </summary>
+    /// <returns>Number of files updated.</returns>
+    public int AddMissingPreviews(CancellationToken cancel = default)
+    {
+        List<(string Id, string File)> todo;
+        lock (_lock) todo = _pages.Values.Select(e => (e.Header.Id, e.File)).ToList();
+        int updated = 0;
+        foreach (var (id, file) in todo)
+        {
+            if (cancel.IsCancellationRequested) break;
+            try
+            {
+                var fi = new FileInfo(file);
+                if (!fi.Exists || IsCloudOnly(fi.Attributes)) continue;
+                var bytes = File.ReadAllBytes(file);
+                if (PageFile.HasPreview(bytes)) continue;
+                var page = PageFile.Deserialize(bytes);
+                // Draw outside the lock so saves from the editor never wait on it.
+                var preview = RenderPreview(page);
+                if (preview is null) continue;
+                page.Preview = preview;
+                var data = PageFile.Serialize(page);
+                lock (_lock)
+                {
+                    // Only write if nothing touched the file in the meantime.
+                    if (!_pages.TryGetValue(id, out var e) || !string.Equals(e.File, file, StringComparison.Ordinal)) continue;
+                    fi.Refresh();
+                    if (!fi.Exists || fi.Length != bytes.Length || !File.ReadAllBytes(file).AsSpan().SequenceEqual(bytes)) continue;
+                    var mtime = fi.LastWriteTimeUtc;
+                    WriteAtomic(file, data);
+                    File.SetLastWriteTimeUtc(file, mtime);
+                    UpsertCache(file, e.Header, new FileInfo(file));
+                    updated++;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // Locked, read-only or not a page: leave it alone.
+            }
+        }
+        return updated;
+    }
+
+    private static bool IsCloudOnly(FileAttributes a) =>
+        (a & FileAttributes.Offline) != 0 || ((int)a & 0x00400000 /* RECALL_ON_DATA_ACCESS */) != 0 || ((int)a & 0x00040000 /* RECALL_ON_OPEN */) != 0;
 
     /// <summary>Updates only title/section/sort (used by rename, move and reorder).</summary>
     public void SavePageHeader(Page page)
