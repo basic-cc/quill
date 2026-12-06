@@ -1,13 +1,13 @@
 # CI check for the File Explorer extension (src/Quill.Shell). Run after Quill has been launched once, which
 # registers the extension and saves the welcome page (with its preview picture) into $DataDir.
 #   1. The per-user registration exists and points at a DLL that exists.
-#   2. Windows' own thumbnail API (the one Explorer uses) returns a real picture for a .quill file.
+#   2. Windows' own thumbnail API (the one Explorer uses) returns a real picture for a .quillnote file.
 #   3. The preview pane handler loads the file and creates its window.
 param([Parameter(Mandatory)][string]$DataDir)
 $ErrorActionPreference = 'Stop'
 
-$thumbKey = 'HKCU:\Software\Classes\.quill\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}'
-$previewKey = 'HKCU:\Software\Classes\.quill\ShellEx\{8895B1C6-B41F-4C1C-A562-0D564250836F}'
+$thumbKey = 'HKCU:\Software\Classes\.quillnote\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}'
+$previewKey = 'HKCU:\Software\Classes\.quillnote\ShellEx\{8895B1C6-B41F-4C1C-A562-0D564250836F}'
 foreach ($k in $thumbKey, $previewKey) {
     if (-not (Test-Path $k)) { throw "Explorer extension not registered: $k is missing." }
 }
@@ -24,8 +24,8 @@ $mirrored = @()
 if ($elevated) {
     $previewClsidForMirror = (Get-ItemProperty $previewKey).'(default)'
     foreach ($sub in "Software\Classes\CLSID\$clsid", "Software\Classes\CLSID\$previewClsidForMirror",
-                     'Software\Classes\.quill\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}',
-                     'Software\Classes\.quill\ShellEx\{8895B1C6-B41F-4C1C-A562-0D564250836F}') {
+                     'Software\Classes\.quillnote\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}',
+                     'Software\Classes\.quillnote\ShellEx\{8895B1C6-B41F-4C1C-A562-0D564250836F}') {
         if (Test-Path "HKLM:\$sub") { continue }
         & reg.exe copy "HKCU\$sub" "HKLM\$sub" /s /f | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Couldn't mirror $sub to HKLM" }
@@ -35,8 +35,8 @@ if ($elevated) {
 }
 
 try {
-$page = Get-ChildItem $DataDir -Recurse -Filter *.quill | Where-Object { $_.Extension -eq '.quill' } | Select-Object -First 1
-if (-not $page) { throw "No .quill file found in $DataDir" }
+$page = Get-ChildItem $DataDir -Recurse -Filter *.quillnote | Where-Object { $_.Extension -eq '.quillnote' } | Select-Object -First 1
+if (-not $page) { throw "No .quillnote file found in $DataDir" }
 $head = [IO.File]::ReadAllText($page.FullName).Substring(0, [Math]::Min(4096, $page.Length))
 if ($head -notmatch '"preview": "iVBOR') { throw "$($page.Name) has no preview picture." }
 Write-Host "Page with preview: $($page.FullName)"
@@ -166,7 +166,7 @@ $previewClsid = (Get-ItemProperty $previewKey).'(default)'
 Write-Host ("Preview: " + [QuillShellTest]::Preview($page.FullName, $previewClsid))
 
 # A file without a preview must fail cleanly (Explorer then shows the normal icon), not crash.
-$plain = Join-Path $env:RUNNER_TEMP 'no-preview.quill'
+$plain = Join-Path $env:RUNNER_TEMP 'no-preview.quillnote'
 Set-Content $plain '{ "format": "quill-page", "version": 1, "title": "x", "blocks": [] }' -NoNewline
 try { [QuillShellTest]::Thumbnail($plain, 96) | Out-Null; throw 'Expected no thumbnail for a file without a preview.' }
 catch { if ($_.Exception.Message -like 'Expected*') { throw } ; Write-Host "File without preview: no thumbnail, as expected." }

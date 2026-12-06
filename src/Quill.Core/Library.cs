@@ -5,7 +5,7 @@ namespace Quill.Core;
 /// <summary>
 /// The on-disk library.
 /// <list type="bullet">
-/// <item><see cref="RootPath"/> (default <c>Documents\Quill</c>): your notes as folders and <c>.quill</c> files, visible in
+/// <item><see cref="RootPath"/> (default <c>Documents\Quill</c>): your notes as folders and <c>.quillnote</c> files, visible in
 /// File Explorer. Images and imported PDF pages live in its hidden <c>.quill\attachments</c> folder.</item>
 /// <item><see cref="DataPath"/> (default <c>%LOCALAPPDATA%\Quill</c>): settings, the search index and the log. Nothing
 /// there is needed to read your notes.</item>

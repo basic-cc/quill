@@ -413,7 +413,7 @@ public sealed class MainWindow : Window
         });
 
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
-            SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quill file. Changes you make in File Explorer show up here.",
+            SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quillnote file. Changes you make in File Explorer show up here.",
                 "Open in File Explorer", () => OpenPath(App.Library.RootPath), ""),
             SettingsView.ActionCard("Settings and search index", App.Library.DataPath + "\nNot needed to read your notes; rebuilt if deleted.",
                 "Open", () => OpenPath(App.Library.DataPath), "")));

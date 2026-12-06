@@ -10,7 +10,7 @@ src/Quill.App      WinUI 3 app. UI written in C# (no .xaml pages).
   Editor/          PageEditor (block stream + pen routing), formatting bar, rich text, ink, image and divider blocks
   Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
   Services/        Dialogs and pickers, PDF import, update check, Explorer preview registration
-src/Quill.Shell    File Explorer thumbnail + preview pane handler for .quill files (native C++ DLL, see below)
+src/Quill.Shell    File Explorer thumbnail + preview pane handler for .quillnote files (native C++ DLL, see below)
 tests/             xUnit tests for Quill.Core
 CHANGELOG.md       User-facing release notes, embedded in the app and shown on Home. Add an entry with each change people will notice.
 scripts/           Updater for CI builds (see below), Explorer extension build and test
@@ -25,7 +25,7 @@ scripts/           Updater for CI builds (see below), Explorer extension build a
 
 ## File Explorer thumbnails and preview pane
 
-Every save stores a small PNG of the top of the page in the `.quill` file (`"preview"`, right after the header;
+Every save stores a small PNG of the top of the page in the `.quillnote` file (`"preview"`, right after the header;
 drawn by `Quill.Core/Export/PagePreview.cs` with SkiaSharp). `src/Quill.Shell` is a tiny native DLL with two COM
 classes, an `IThumbnailProvider` (Large icons, Details pane) and an `IPreviewHandler` (preview pane, Alt+P). Both
 only find that base64 string, decode it with WIC and show it, so they never need to understand the page format.

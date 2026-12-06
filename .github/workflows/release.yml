@@ -109,7 +109,7 @@ jobs:
           $uninst = Join-Path $env:LOCALAPPDATA 'Programs\Quill\unins000.exe'
           $u = Start-Process $uninst -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           Write-Host "Uninstaller exit code $($u.ExitCode)"
-          foreach ($k in 'HKCU:\Software\Classes\CLSID\{0C9290E4-9375-405C-BA3C-172EC08A2E3C}', 'HKCU:\Software\Classes\.quill\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}') {
+          foreach ($k in 'HKCU:\Software\Classes\CLSID\{0C9290E4-9375-405C-BA3C-172EC08A2E3C}', 'HKCU:\Software\Classes\.quillnote\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}') {
             if (Test-Path $k) { throw "Uninstaller left $k behind" }
           }
 

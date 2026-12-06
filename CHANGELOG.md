@@ -10,11 +10,12 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Lines snap to horizontal, vertical and 45° when you're close. Shapes have fills and a border weight slider.
 - An icon-only pen bar with three sizes each for the pen, highlighter and eraser, and a toggle to write only in drawing areas or over your text.
 - Single-key tool shortcuts when you aren't typing: Q pen, H highlighter, E eraser, L line, T shapes, S select, 1/2/3 for size. Press ? to see them all.
+- Every block has a grip: drag it to move the block (drawing areas too), or click it for the block menu.
 - A formatting bar with paragraph styles, fonts, sizes, bold, italic, colours, highlight, links, alignment and line spacing.
 - Type / for a menu of blocks: headings, lists, checklists, quotes, code, images, LaTeX equations and more.
 - A smooth text cursor, and a pencil button to rename a page so the title never changes by accident.
 - Zoom with pinch, Ctrl+scroll (it stays on the spot under the mouse) or Ctrl +/−.
-- Notebooks and folders are real folders in Documents\Quill, and each page is a .quill file. Changes in File Explorer show up straight away, with a picture of each page as its thumbnail and in the preview pane.
+- Notebooks and folders are real folders in Documents\Quill, and each page is a .quillnote file. Changes in File Explorer show up straight away, with a picture of each page as its thumbnail and in the preview pane.
 - Handwriting is searchable. Import Markdown and PDFs (pick the pages you want). Export to PDF or Markdown with drawings as pictures.
 - Automatic daily backups to any folder you choose. Nothing leaves your PC.
 - A Home page with your writing statistics, recent notes, this changelog and a feedback form that emails the developer.
