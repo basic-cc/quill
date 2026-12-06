@@ -67,6 +67,7 @@ public sealed class TextBlockView : Grid, IBlockView
     private readonly Border _quoteBar;
     private readonly Button _handle;
     private readonly StackPanel _content;
+    private readonly SmoothCaret _caret;
     private bool _updating;
 
     // Rich text state
@@ -136,7 +137,10 @@ public sealed class TextBlockView : Grid, IBlockView
             MinHeight = 0,
             IsSpellCheckEnabled = true,
         };
-        _content = new StackPanel { Children = { _box } };
+        // Quill draws the caret itself, on a layer over the editor (see SmoothCaret).
+        _caret = new SmoothCaret(_box, () => CurrentFontSize);
+        var editorHost = new Grid { Children = { _box, _caret.Layer } };
+        _content = new StackPanel { Children = { editorHost } };
         Children.Add(_content);
         SetColumn(_content, 2);
 
@@ -169,11 +173,13 @@ public sealed class TextBlockView : Grid, IBlockView
         }), true);
         ActualThemeChanged += (_, _) =>
         {
+            UpdateCaretColor();
             ApplyFormatting();
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
         };
         Loaded += (_, _) =>
         {
+            UpdateCaretColor();
             ApplyFormatting();
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
         };
@@ -229,6 +235,8 @@ public sealed class TextBlockView : Grid, IBlockView
         Block.Spans = RichText.Normalize(spans, text.Length);
         Render();
     }
+
+    private void UpdateCaretColor() => _caret.Fill = new SolidColorBrush(ToColor(DefaultTextColor));
 
     private bool IsDark => ActualTheme == ElementTheme.Dark;
     private uint DefaultTextColor => IsDark ? 0xFFFFFFFFu : 0xFF1B1B1Fu;
@@ -441,6 +449,7 @@ public sealed class TextBlockView : Grid, IBlockView
     {
         _host.BlockChanged(Block);
         _host.FormatChanged(this);
+        _caret.Update(); // a size or spacing change moves the text under the caret
     }
 
     // =====================================================================================  formatting commands (formatting bar)
