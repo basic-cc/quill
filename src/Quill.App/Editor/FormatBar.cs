@@ -50,14 +50,14 @@ public sealed class FormatBar : UserControl
     {
         _editor = editor;
         IsTabStop = false;
-        Resources.ThemeDictionaries["Light"] = ButtonBrushes(0x0F000000, 0x1A000000);
-        Resources.ThemeDictionaries["Dark"] = ButtonBrushes(0x14FFFFFF, 0x24FFFFFF);
-        Resources.ThemeDictionaries["Default"] = ButtonBrushes(0x14FFFFFF, 0x24FFFFFF);
+        Resources.ThemeDictionaries["Light"] = ButtonBrushes(0x120F172A, 0x1F0F172A, light: true);
+        Resources.ThemeDictionaries["Dark"] = ButtonBrushes(0x14FFFFFF, 0x24FFFFFF, light: false);
+        Resources.ThemeDictionaries["Default"] = ButtonBrushes(0x14FFFFFF, 0x24FFFFFF, light: false);
 
         _style = new ComboBox
         {
             Width = 136, MinWidth = 0, Height = 32, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
-            BorderThickness = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
             PlaceholderText = "Normal text", IsTabStop = false,
         };
         foreach (var s in Styles)
@@ -187,6 +187,9 @@ public sealed class FormatBar : UserControl
         };
         Content = new Border
         {
+            // Grey like the title bar and sidebar in light mode, so the bar reads as part of the window and not the
+            // page; see-through (Mica) in dark mode.
+            Background = Palette.ChromeBackground,
             Padding = new Thickness(8, 4, 8, 4),
             BorderThickness = new Thickness(0, 0, 0, 1),
             BorderBrush = InkToolbar.Res("DividerStrokeColorDefaultBrush", "CardStrokeColorDefaultBrush"),
@@ -267,7 +270,7 @@ public sealed class FormatBar : UserControl
 
     private void SetActive(Button b, bool active) =>
         b.Background = active
-            ? new SolidColorBrush(ActualTheme == ElementTheme.Dark ? ColorHelper.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : ColorHelper.FromArgb(0x1F, 0x00, 0x00, 0x00))
+            ? (ActualTheme == ElementTheme.Dark ? new SolidColorBrush(ColorHelper.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)) : Palette.Get("AccentSubtleFillBrush"))
             : new SolidColorBrush(Colors.Transparent);
 
     private void WithText(Action<TextBlockView> action)
@@ -316,7 +319,7 @@ public sealed class FormatBar : UserControl
 
     // =====================================================================================  building blocks
 
-    private static ResourceDictionary ButtonBrushes(uint hover, uint pressed)
+    private static ResourceDictionary ButtonBrushes(uint hover, uint pressed, bool light)
     {
         static SolidColorBrush B(uint argb) => new(ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
         var clear = B(0);
@@ -336,6 +339,22 @@ public sealed class FormatBar : UserControl
         d["ComboBoxBackgroundUnfocused"] = clear;
         d["ComboBoxBorderBrushFocused"] = clear;
         d["ComboBoxBorderBrushUnfocused"] = clear;
+        if (light)
+        {
+            // On the grey bar: the style dropdown and the size box get a slightly deeper grey field, icons are
+            // near-black (15.2:1), and disabled icons stay readable (3.5:1) instead of fading into the bar.
+            d["ComboBoxBackground"] = d["ComboBoxBackgroundUnfocused"] = B(Palette.Field);
+            d["ComboBoxBackgroundPointerOver"] = d["ComboBoxBackgroundFocused"] = B(Palette.FieldHover);
+            d["ComboBoxBackgroundPressed"] = B(Palette.FieldPressed);
+            d["ComboBoxBackgroundDisabled"] = B(Palette.FieldDisabled);
+            d["ComboBoxForegroundDisabled"] = d["ComboBoxDropDownGlyphForegroundDisabled"] = B(Palette.InkDisabled);
+            d["ComboBoxPlaceHolderForeground"] = B(Palette.Ink);
+            d["TextControlBackground"] = d["TextControlBackgroundFocused"] = B(Palette.Field);
+            d["TextControlBackgroundPointerOver"] = B(Palette.FieldHover);
+            d["TextControlBackgroundDisabled"] = B(Palette.FieldDisabled);
+            d["ButtonForeground"] = d["ButtonForegroundPointerOver"] = d["ButtonForegroundPressed"] = B(Palette.Ink);
+            d["ButtonForegroundDisabled"] = B(Palette.InkDisabled);
+        }
         return d;
     }
 
@@ -376,7 +395,7 @@ public sealed class FormatBar : UserControl
 
     private static TextBlock Caption(string text) => new()
     {
-        Text = text, Opacity = 0.7, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+        Text = text, Foreground = Palette.TextSecondary, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
     };
 
     private static SolidColorBrush Brush(uint argb) =>
@@ -394,7 +413,7 @@ public sealed class FormatBar : UserControl
         };
         ToolTipService.SetToolTip(b, tip);
         var flyout = new Flyout { Placement = FlyoutPlacementMode.Bottom };
-        flyout.Opening += (_, _) => flyout.Content = Palette(flyout, highlight);
+        flyout.Opening += (_, _) => flyout.Content = ColorGrid(flyout, highlight);
         b.Flyout = flyout;
         b.Loaded += (_, _) => UpdateColorBars();
         return (b, bar);
@@ -407,7 +426,7 @@ public sealed class FormatBar : UserControl
         _highlightBar.Background = Brush(TextPalette.HighlightFor(_lastHighlight, dark));
     }
 
-    private FrameworkElement Palette(Flyout flyout, bool highlight)
+    private FrameworkElement ColorGrid(Flyout flyout, bool highlight)
     {
         var dark = ActualTheme == ElementTheme.Dark;
         void Pick(uint? argb)

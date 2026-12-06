@@ -70,6 +70,8 @@ public sealed class InkToolbar : UserControl
             Translation = new Vector3(0, 0, 24),
         };
         Content = _frame;
+        Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
+        Resources.ThemeDictionaries["Default"] = new ResourceDictionary();
 
         _visual = ElementCompositionPreview.GetElementVisual(this);
         ElementCompositionPreview.SetIsTranslationEnabled(this, true);
@@ -281,7 +283,7 @@ public sealed class InkToolbar : UserControl
             lines.Children.Add(new Rectangle
             {
                 Width = horizontal ? 2.5 : 16, Height = horizontal ? 16 : 2.5, RadiusX = 1.25, RadiusY = 1.25,
-                Fill = Res("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.55,
+                Fill = Res("GripFill"),
             });
         }
         var grip = new Border
@@ -611,7 +613,7 @@ public sealed class InkToolbar : UserControl
         var pill = new Border
         {
             CornerRadius = new CornerRadius(10),
-            Background = Res("SubtleFillColorSecondaryBrush"),
+            Background = Res("ToolSelectedFill"),
             Opacity = 0,
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
         };
@@ -650,7 +652,7 @@ public sealed class InkToolbar : UserControl
         _modePill = new Border
         {
             CornerRadius = new CornerRadius(10),
-            Background = Res("SubtleFillColorSecondaryBrush"),
+            Background = Res("ToolSelectedFill"),
             Opacity = 0,
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
         };
@@ -865,20 +867,6 @@ public sealed class InkToolbar : UserControl
 
     private static SolidColorBrush Swatch(uint argb) => new(InkRenderer.ToColor(argb | 0xFF000000));
 
-    internal static Brush Res(string key, string? fallbackKey = null)
-    {
-        foreach (var k in new[] { key, fallbackKey })
-        {
-            if (k is null) continue;
-            try
-            {
-                if (Application.Current.Resources[k] is Brush b) return b;
-            }
-            catch
-            {
-                // Missing resource: try the fallback.
-            }
-        }
-        return new SolidColorBrush(Colors.Gray);
-    }
+    /// <summary>A theme-following brush (see <see cref="Palette"/>).</summary>
+    internal static Brush Res(string key, string? fallbackKey = null) => Palette.Get(key, fallbackKey);
 }

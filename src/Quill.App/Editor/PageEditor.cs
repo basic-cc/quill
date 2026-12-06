@@ -111,6 +111,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public PageEditor(InkToolState tools)
     {
         Tools = tools;
+        Background = Palette.PageBackground; // near-white paper in light mode, Mica in dark mode
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
@@ -167,7 +168,7 @@ public sealed class PageEditor : Grid, IBlockHost
             }
         };
 
-        _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Opacity = 0.6, FontSize = 12 };
+        _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
         _bottomSpacer = new Border { Height = 420, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
@@ -274,13 +275,13 @@ public sealed class PageEditor : Grid, IBlockHost
 
         _emptyState = new Grid
         {
-            Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
+            Background = Palette.Get("SolidBackgroundFillColorBaseBrush"),
             Children =
             {
                 new TextBlock
                 {
                     Text = "Pick a page on the left, or create one.",
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6, FontSize = 16,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = Palette.TextSecondary, FontSize = 16,
                 },
             },
         };
@@ -2060,7 +2061,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
         void Header(string text) => panel.Children.Add(new TextBlock
         {
-            Text = text, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Opacity = 0.7,
+            Text = text, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = Palette.TextSecondary,
             Margin = new Thickness(4, panel.Children.Count == 0 ? 0 : 10, 4, 2),
         });
 

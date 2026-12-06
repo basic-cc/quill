@@ -32,6 +32,8 @@ public sealed class App : Application, IXamlMetadataProvider
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Resources.MergedDictionaries.Add(new XamlControlsResources());
+        // Light mode: grey fields, dropdowns and menus instead of white ones (dark mode keeps the Fluent defaults).
+        Resources.ThemeDictionaries["Light"] = Palette.LightControlResources();
 
         // QUILL_DATA (for testing) puts everything in one folder. Otherwise notes go to Documents\Quill and settings and
         // the search index stay in %LOCALAPPDATA%\Quill, where older versions kept the database (migrated on first run).

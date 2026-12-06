@@ -125,7 +125,7 @@ public sealed class TextBlockView : Grid, IBlockView
         {
             Width = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 4, 0, 4), Visibility = Visibility.Collapsed,
-            Background = (Brush)Application.Current.Resources["ControlStrongStrokeColorDefaultBrush"],
+            Background = Palette.Get("ControlStrongStrokeColorDefaultBrush"),
         };
         Children.Add(_quoteBar);
         SetColumn(_quoteBar, 2);
@@ -883,7 +883,7 @@ public sealed class TextBlockView : Grid, IBlockView
         // Code, and math while you edit it, sit in a padded grey card.
         var card = Block.Type == BlockType.Code || (math && showSource);
         _content.Background = card
-            ? (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"]
+            ? Palette.Get("SubtleFillColorSecondaryBrush")
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _content.Padding = card ? new Thickness(12, 10, 12, 10) : new Thickness(0);
         _content.CornerRadius = new CornerRadius(card ? 8 : 0);

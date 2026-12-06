@@ -14,6 +14,9 @@ public sealed class Dialogs
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(_window);
     private XamlRoot Root => _window.Content.XamlRoot;
 
+    /// <summary>Dialogs don't inherit the window's theme (they'd follow the Windows setting), so pass it on.</summary>
+    private ElementTheme Theme => (_window.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
+
     public async Task<string?> PromptAsync(string title, string initial, string primary = "OK", string placeholder = "")
     {
         var box = new TextBox { Text = initial, PlaceholderText = placeholder, MinWidth = 320 };
@@ -27,6 +30,7 @@ public sealed class Dialogs
         {
             if (e.Key == Windows.System.VirtualKey.Enter) { dlg.Hide(); box.Tag = "enter"; }
         };
+        dlg.RequestedTheme = Theme;
         var result = await dlg.ShowAsync();
         if (result == ContentDialogResult.Primary || Equals(box.Tag, "enter"))
             return box.Text.Trim();
@@ -40,12 +44,14 @@ public sealed class Dialogs
             Title = title, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
             PrimaryButtonText = primary, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close, XamlRoot = Root,
         };
+        dlg.RequestedTheme = Theme;
         return await dlg.ShowAsync() == ContentDialogResult.Primary;
     }
 
     public async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
         dialog.XamlRoot = Root;
+        dialog.RequestedTheme = Theme;
         return await dialog.ShowAsync();
     }
 
