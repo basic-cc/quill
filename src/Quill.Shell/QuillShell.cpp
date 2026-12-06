@@ -1,10 +1,6 @@
-// Quill File Explorer extension: thumbnails (Large icons, Details pane) and the preview pane for .quill files.
-//
-// Quill stores a PNG of the top of each page in the file itself ("preview": "<base64>", near the start; see
-// PageFile.cs and PagePreview.cs). Both handlers just find that string, decode it with WIC and show it, so this
-// DLL never has to understand the page format and stays small. Built for x64 and ARM64 (scripts/build-shell.ps1)
-// with the static CRT, so it needs no Visual C++ runtime on the machine. Registered per user by Quill itself
-// (Services/ShellPreview.cs).
+// File Explorer thumbnail and preview pane handlers for .quill files. Both read the base64 PNG in the page's
+// "preview" property (see PageFile.cs) and show it with WIC, so the DLL never parses the page format.
+// Built for x64 and ARM64 with the static CRT (scripts/build-shell.ps1); registered by Services/ShellPreview.cs.
 
 #ifndef UNICODE
 #define UNICODE
@@ -49,8 +45,7 @@ static int B64(unsigned char c)
     return -1;
 }
 
-// Reads the stream until the "preview" string is complete and decodes it. Gives up after 8 MB or at the end of
-// the stream. Page files keep the preview right after the header, so this normally reads only the first chunk.
+// Finds the "preview" string and decodes it. Reads at most 8 MB; the preview is near the start of the file.
 static HRESULT ReadPreviewPng(IStream* stream, BYTE** png, ULONG* pngSize)
 {
     *png = nullptr;
@@ -84,8 +79,7 @@ static HRESULT ReadPreviewPng(IStream* stream, BYTE** png, ULONG* pngSize)
         buf[len] = 0;
         if (valueOff == 0)
         {
-            // Plain text search: the file is UTF-8 JSON, so it has no zero bytes. A key split across two reads is
-            // found on the next pass, since the whole buffer is searched again.
+            // The whole buffer is searched each pass, so a key split across reads is still found.
             const char* k = strstr(buf, key);
             if (!k) continue;
             const char* p = k + sizeof(key) - 1;

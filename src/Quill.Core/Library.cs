@@ -63,7 +63,26 @@ public sealed class Library : IDisposable
         }
     }
 
-    public string ResolveAttachment(string relativePath) => Path.Combine(AttachmentsPath, relativePath);
+    public string ResolveAttachment(string relativePath) => ResolveAttachment(AttachmentsPath, relativePath);
+
+    /// <summary>
+    /// Full path of an attachment, kept inside <paramref name="attachmentsPath"/>. Page files can come from anyone, so an
+    /// absolute, network (<c>\\server\share</c>) or <c>..</c> path resolves to a file that doesn't exist instead.
+    /// </summary>
+    public static string ResolveAttachment(string attachmentsPath, string relativePath)
+    {
+        var root = Path.GetFullPath(attachmentsPath);
+        var missing = Path.Combine(root, "missing");
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath)) return missing;
+        try
+        {
+            var full = Path.GetFullPath(Path.Combine(root, relativePath));
+            return full.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                ? full : missing;
+        }
+        catch (ArgumentException) { return missing; }
+        catch (NotSupportedException) { return missing; }
+    }
 
     /// <summary>Copies a file into the attachments folder and returns its relative path.</summary>
     public string ImportAttachment(string sourceFile)
