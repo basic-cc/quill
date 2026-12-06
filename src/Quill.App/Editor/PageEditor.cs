@@ -49,6 +49,8 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
     private const double OverlayBleed = 160;
     private double _wheelTarget = double.NaN;
+    /// <summary>Where an animated zoom is heading (NaN when idle), so quick wheel notches build on each other.</summary>
+    private double _zoomTarget = double.NaN, _zoomTargetH, _zoomTargetV;
     private readonly Grid _inputLayer;
     private readonly InkToolbar _toolbar;
     private readonly ContentControl _focusSink = new()
@@ -228,7 +230,13 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
         _column.SizeChanged += (_, _) => _overlay?.Invalidate();
 
-        _scrollContent = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) };
+        // Centred (but at least viewport-wide) so that when zoomed out below 100% the page shrinks into the middle
+        // instead of hugging the left edge.
+        _scrollContent = new Grid
+        {
+            Children = { _column }, Padding = new Thickness(16, 0, 16, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+        };
         _scroll = new ScrollViewer
         {
             Content = _scrollContent,
@@ -241,8 +249,15 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         _scroll.ViewChanged += (_, e) =>
         {
-            if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; }
+            if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
+        _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
+            (_, _) => _scrollContent.MinWidth = Math.Max(0, _scroll.ViewportWidth));
+        // Ctrl+wheel with a mouse or touchpad: the ScrollViewer's built-in wheel zoom doesn't keep the point under the
+        // pointer still, so take it over (the content sees the wheel before the ScrollViewer does).
+        // handledEventsToo: a text box's own scroller may already have marked the wheel handled.
+        _scrollContent.AddHandler(PointerWheelChangedEvent,
+            new PointerEventHandler((_, e) => { if (TryWheelZoom(e)) e.Handled = true; }), true);
         viewport.Children.Add(_scroll);
 
         // Pen detection: watch every pointer event (even ones text boxes already handled).
@@ -281,13 +296,8 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         _inputLayer.PointerWheelChanged += (_, e) =>
         {
+            if (TryWheelZoom(e)) { e.Handled = true; return; }
             var delta = e.GetCurrentPoint(_inputLayer).Properties.MouseWheelDelta;
-            if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
-            {
-                ZoomBy(delta > 0 ? 1.1 : 1 / 1.1, e.GetCurrentPoint(_scroll).Position);
-                e.Handled = true;
-                return;
-            }
             // Scroll smoothly like the ScrollViewer itself would; successive notches add to the running target.
             var props = e.GetCurrentPoint(_inputLayer).Properties;
             var from = double.IsNaN(_wheelTarget) ? _scroll.VerticalOffset : _wheelTarget;
@@ -384,18 +394,44 @@ public sealed class PageEditor : Grid, IBlockHost
         KeyboardAccelerators.Add(acc);
     }
 
+    /// <summary>Ctrl+wheel zooms in or out around the mouse pointer. Returns false (doing nothing) without Ctrl.</summary>
+    private bool TryWheelZoom(PointerRoutedEventArgs e)
+    {
+        if (_page is null || !e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)) return false;
+        var point = e.GetCurrentPoint(_scroll);
+        var delta = point.Properties.MouseWheelDelta;
+        if (delta == 0) return true;
+        // A mouse notch is 120; touchpads send smaller steps, so scale to keep their zoom smooth.
+        ZoomBy(Math.Pow(1.1, delta / 120.0), point.Position);
+        return true;
+    }
+
     /// <summary>Zooms by <paramref name="factor"/>, keeping the point <paramref name="anchor"/> (viewport coordinates; default: centre) still.</summary>
-    public void ZoomBy(double factor, Point? anchor = null) => ZoomTo(_scroll.ZoomFactor * factor, anchor);
+    public void ZoomBy(double factor, Point? anchor = null)
+        => ZoomTo((double.IsNaN(_zoomTarget) ? _scroll.ZoomFactor : _zoomTarget) * factor, anchor);
 
     public void ZoomTo(double zoom, Point? anchor = null)
     {
-        var z = _scroll.ZoomFactor;
+        // Build on an animation that's still running, so fast wheel notches don't lose ground or drift.
+        var animating = !double.IsNaN(_zoomTarget);
+        var z = animating ? _zoomTarget : _scroll.ZoomFactor;
+        var h0 = animating ? _zoomTargetH : _scroll.HorizontalOffset;
+        var v0 = animating ? _zoomTargetV : _scroll.VerticalOffset;
         var nz = (float)Math.Clamp(zoom, MinZoom, MaxZoom);
         if (Math.Abs(nz - 1) < 0.03) nz = 1; // snap to 100%
-        var a = anchor ?? new Point(_scroll.ViewportWidth / 2, _scroll.ViewportHeight / 2);
-        var h = (_scroll.HorizontalOffset + a.X) / z * nz - a.X;
-        var v = (_scroll.VerticalOffset + a.Y) / z * nz - a.Y;
-        _scroll.ChangeView(Math.Max(0, h), Math.Max(0, v), nz, false);
+        double vw = _scroll.ViewportWidth, vh = _scroll.ViewportHeight;
+        var a = anchor ?? new Point(vw / 2, vh / 2);
+        double cw = _scrollContent.ActualWidth, ch = _scrollContent.ActualHeight;
+        // Content narrower than the viewport is centred, which shifts it right by this much.
+        double Shift(double zf) => Math.Max(0, (vw - cw * zf) / 2);
+        // The content point under the anchor now, then the offsets that put it under the anchor at the new zoom.
+        var cx = (h0 + a.X - Shift(z)) / z;
+        var cy = (v0 + a.Y) / z;
+        var h = Math.Clamp(cx * nz + Shift(nz) - a.X, 0, Math.Max(0, cw * nz - vw));
+        var v = Math.Clamp(cy * nz - a.Y, 0, Math.Max(0, ch * nz - vh));
+        if (nz == _scroll.ZoomFactor && !animating) { _scroll.ChangeView(h, v, null, false); return; }
+        _zoomTarget = nz; _zoomTargetH = h; _zoomTargetV = v;
+        if (!_scroll.ChangeView(h, v, nz, false)) _zoomTarget = double.NaN;
     }
 
     private void OnZoomSettled()
