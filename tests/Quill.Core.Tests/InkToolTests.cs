@@ -105,6 +105,16 @@ public sealed class InkToolTests
     }
 
     [Fact]
+    public void IsMostlyInsideNeedsHalfThePoints()
+    {
+        var area = new RectF(0, 100, 800, 200); // y 100..300
+        Assert.True(InkGeometry.IsMostlyInside(new Stroke { Points = { new(10, 150), new(20, 160), new(30, 400) } }, area));
+        Assert.True(InkGeometry.IsMostlyInside(new Stroke { Points = { new(10, 150), new(30, 400) } }, area));
+        Assert.False(InkGeometry.IsMostlyInside(new Stroke { Points = { new(10, 50), new(20, 60), new(30, 150) } }, area));
+        Assert.False(InkGeometry.IsMostlyInside(new Stroke(), area));
+    }
+
+    [Fact]
     public void ShapeFillRoundTripsAndOnlyClosedShapesFill()
     {
         var rect = new Stroke { Color = 0xFF000000, Fill = 0x40808080, Uniform = true, Points = InkGeometry.Shape(ShapeKind.Rectangle, 0, 0, 40, 20) };
