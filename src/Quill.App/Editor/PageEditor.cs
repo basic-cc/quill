@@ -617,15 +617,40 @@ public sealed class PageEditor : Grid, IBlockHost
         FocusInk();
     }
 
-    /// <summary>Shrinks a drawing area to the trim margin below its lowest stroke.</summary>
+    /// <summary>
+    /// Removes empty space above and below the writing: strokes move up to the trim margin from the top
+    /// (keeping their positions relative to each other), then the area shrinks to the trim margin below the lowest stroke.
+    /// Drawing areas with a background (e.g. an imported PDF page) only trim the bottom, so ink stays on its page.
+    /// </summary>
     private void TrimInk(InkBlockView ink)
     {
-        var old = ink.Block.Height;
-        var trimmed = InkGeometry.TrimmedHeight(ink.Block.Strokes, Tools.TrimMargin);
-        if (Math.Abs(trimmed - old) < 1) return;
-        ink.SetHeight(trimmed);
-        MarkDirty();
-        Undo.Push(() => { ink.SetHeight(old); MarkDirty(); }, () => { ink.SetHeight(trimmed); MarkDirty(); });
+        var block = ink.Block;
+        var strokes = block.Strokes.ToList();
+        var dy = block.ImagePath is null ? InkGeometry.TopTrimOffset(strokes, Tools.TrimMargin) : 0f;
+        if (dy < 1) dy = 0;
+        var old = block.Height;
+        var trimmed = InkGeometry.TrimmedHeight(strokes, Tools.TrimMargin) - dy;
+        trimmed = Math.Max(80, trimmed);
+        if (dy == 0 && Math.Abs(trimmed - old) < 1) return;
+        ClearSelection();
+
+        void Apply()
+        {
+            if (dy != 0) foreach (var s in strokes) InkGeometry.Translate(s, 0, -dy);
+            ink.SetHeight(trimmed);
+            ink.Redraw();
+            MarkDirty();
+        }
+        void Revert()
+        {
+            ClearSelection();
+            if (dy != 0) foreach (var s in strokes) InkGeometry.Translate(s, 0, dy);
+            ink.SetHeight(old);
+            ink.Redraw();
+            MarkDirty();
+        }
+        Apply();
+        Undo.Push(Revert, () => { ClearSelection(); Apply(); });
         FocusInk();
     }
 
@@ -947,7 +972,7 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             Item(null, "Convert handwriting to text", "", () => _ = ConvertStrokesAsync(ink.Block.Strokes.Select(s => (ink.Block.Strokes, s, (InkBlockView?)ink)).ToList()));
             Item(null, "Clear ink", "", () => ClearInk(ink));
-            Item(null, "Trim empty space below", "\uE7A8", () => TrimInk(ink));
+            Item(null, "Trim empty space", "\uE7A8", () => TrimInk(ink));
         }
         Item(null, "Add text below", "", () => InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true));
         Item(null, "Add drawing area below", "", () =>
