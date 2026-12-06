@@ -3,6 +3,11 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Rename a page with the pencil
+- A page's title no longer turns into editable text when you tap or select it.
+- Tap the pencil next to the title to rename the page. Press Enter, tap the check or tap elsewhere to keep the name, or press Esc to cancel.
+- New pages still open with the title ready to type.
+
 ## 2026-12-06 · Drawing areas join up
 - Start writing just above or below a drawing area and your ink joins that area instead of opening a new one.
 - Write across the gap between two drawing areas and they become one.
