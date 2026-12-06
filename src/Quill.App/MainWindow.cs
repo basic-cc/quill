@@ -432,7 +432,7 @@ public sealed class MainWindow : Window
         });
 
         SettingsView.Register("About", 100, () => SettingsView.Group(
-            SettingsView.Card("Quill", UpdateChecker.InstalledVersion is { } v ? $"Build {v[..Math.Min(7, v.Length)]}" : "Developer build", null, "")));
+            SettingsView.Card("Quill", UpdateChecker.VersionLabel ?? "Developer build", null, "")));
     }
 
     // =====================================================================================  messages
@@ -841,12 +841,23 @@ public sealed class MainWindow : Window
 
     private void SetUpUpdateCheck(Microsoft.UI.Dispatching.DispatcherQueue dq)
     {
-        if (UpdateChecker.InstalledVersion is null) return; // developer build (Visual Studio): nothing to update
-        var updateNow = new Button { Content = "Update and restart", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        updateNow.Click += (_, _) =>
+        if (!UpdateChecker.CanCheck) return; // developer build (Visual Studio): nothing to update
+        string? downloadUrl = null;
+        var release = UpdateChecker.ReleaseVersion is not null;
+        var updateNow = new Button
+        {
+            Content = release ? "Download" : "Update and restart",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+        };
+        updateNow.Click += async (_, _) =>
         {
             try
             {
+                if (release)
+                {
+                    if (downloadUrl is not null) await Windows.System.Launcher.LaunchUriAsync(new Uri(downloadUrl));
+                    return;
+                }
                 _editor.Save();
                 UpdateChecker.StartUpdate();
                 Close();
@@ -862,7 +873,10 @@ public sealed class MainWindow : Window
         {
             var latest = await UpdateChecker.CheckAsync();
             if (latest is null) return;
-            _updateBar.Message = $"A newer build of Quill is ready: {latest.Title}";
+            downloadUrl = latest.Url;
+            _updateBar.Message = release
+                ? $"{latest.Title} is out. Download the installer and run it; your notes stay as they are."
+                : $"A newer build of Quill is ready: {latest.Title}";
             _updateBar.IsOpen = true;
         }
 

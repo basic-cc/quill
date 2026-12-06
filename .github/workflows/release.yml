@@ -62,6 +62,12 @@ jobs:
           -p:Version=${{ steps.version.outputs.value }}
           -o out/${{ matrix.platform }}
 
+      - name: Version stamp (lets the app show its version and look for newer releases)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: Set-Content out/${{ matrix.platform }}/release.txt -Value $env:VERSION -NoNewline
+
       - name: Install Inno Setup
         shell: pwsh
         run: |
@@ -127,6 +133,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/release-notes
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -140,10 +150,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: >
-          gh release create "$TAG"
-          dist/Quill-Setup-x64.exe dist/Quill-Setup-ARM64.exe dist/Quill-x64.zip dist/Quill-ARM64.zip dist/SHA256SUMS.txt
-          --repo "$GITHUB_REPOSITORY"
-          --title "Quill $TAG"
-          --generate-notes
-          --verify-tag
+        # Release notes come from .github/release-notes/<tag>.md when it exists, else GitHub lists the merged PRs.
+        run: |
+          notes=(--generate-notes)
+          if [ -f ".github/release-notes/$TAG.md" ]; then notes=(--notes-file ".github/release-notes/$TAG.md"); fi
+          gh release create "$TAG" \
+            dist/Quill-Setup-x64.exe dist/Quill-Setup-ARM64.exe dist/Quill-x64.zip dist/Quill-ARM64.zip dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Quill $TAG" \
+            "${notes[@]}" \
+            --verify-tag

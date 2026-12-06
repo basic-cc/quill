@@ -1,17 +1,42 @@
 using System.Diagnostics;
+using System.Net.Http;
 using System.Text.Json;
+using Quill.Core.Updates;
 
 namespace Quill.App.Services;
 
 /// <summary>
-/// Checks GitHub for a newer successful build with the GitHub CLI. Only for builds installed by the updater (they
-/// carry a version.txt next to Quill.exe).
+/// Checks GitHub for a newer Quill. Two kinds of install know their version:
+/// releases (the installer or zip from a GitHub Release, with a release.txt next to Quill.exe) look for a newer
+/// GitHub Release; builds installed by the updater script (with a version.txt) look for a newer build of main.
+/// Anything else is a developer build and never checks.
 /// </summary>
 public static class UpdateChecker
 {
     public const string Repo = "basic-cc/quill";
 
-    public sealed record LatestBuild(string Sha, string Title);
+    /// <summary>A newer build (Sha set) or a newer release (Url set, the page to download it from).</summary>
+    public sealed record LatestBuild(string Sha, string Title, string? Url = null);
+
+    /// <summary>The release version ("1.0.0") of an install from a GitHub Release, else null.</summary>
+    public static string? ReleaseVersion
+    {
+        get
+        {
+            var file = Path.Combine(AppContext.BaseDirectory, "release.txt");
+            try { return File.Exists(file) && File.ReadAllText(file).Trim() is { Length: > 0 } v ? v : null; }
+            catch (IOException) { return null; }
+        }
+    }
+
+    /// <summary>"Version 1.0.0", "Build abc1234" or null for a developer build.</summary>
+    public static string? VersionLabel =>
+        ReleaseVersion is { } r ? $"Version {r}"
+        : InstalledVersion is { Length: > 0 } v ? $"Build {v[..Math.Min(7, v.Length)]}"
+        : null;
+
+    /// <summary>True when there is something to check for: a release or an updater-installed build.</summary>
+    public static bool CanCheck => ReleaseVersion is not null || (InstalledVersion is { Length: > 0 } && File.Exists(UpdaterScript));
 
     public static string? InstalledVersion
     {
@@ -28,6 +53,7 @@ public static class UpdateChecker
     /// <summary>Returns the newer build, or null if up to date / can't tell (no gh, offline, not signed in).</summary>
     public static async Task<LatestBuild?> CheckAsync()
     {
+        if (ReleaseVersion is { } release) return await CheckReleaseAsync(release);
         var installed = InstalledVersion;
         if (string.IsNullOrEmpty(installed) || !File.Exists(UpdaterScript)) return null;
         try
@@ -53,6 +79,28 @@ public static class UpdateChecker
             var sha = run.GetProperty("headSha").GetString() ?? "";
             var title = run.GetProperty("displayTitle").GetString() ?? "";
             return sha.Length > 0 && !sha.Equals(installed, StringComparison.OrdinalIgnoreCase) ? new LatestBuild(sha, title) : null;
+        }
+        catch (Exception ex)
+        {
+            App.Log("Update check skipped: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Asks GitHub for the latest release. No sign-in needed once the repository is public.</summary>
+    private static async Task<LatestBuild?> CheckReleaseAsync(string installed)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Quill/" + installed);
+            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            using var response = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            if (!response.IsSuccessStatusCode) return null; // 404 while the repo is private or before the first release
+            var latest = Releases.Parse(await response.Content.ReadAsStringAsync());
+            return latest is not null && Releases.IsNewer(latest.Version, installed)
+                ? new LatestBuild("", $"Quill {latest.Version}", latest.Url)
+                : null;
         }
         catch (Exception ex)
         {
