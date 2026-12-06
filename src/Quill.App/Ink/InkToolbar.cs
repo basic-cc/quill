@@ -78,7 +78,13 @@ public sealed class InkToolbar : UserControl
 
         _state.Changed += Sync;
         _undo.Changed += Sync;
-        ActualThemeChanged += (_, _) => Build(false);
+        ActualThemeChanged += (_, _) =>
+        {
+            // The colour swatches show ink as it looks on this theme. The page sets this flag too, but its handler can
+            // run after this one, which left last theme's swatch colours (a black pen showing black on the dark bar).
+            InkRenderer.DarkMode = ActualTheme == ElementTheme.Dark;
+            Build(false);
+        };
         Loaded += (_, _) =>
         {
             if (!_hostHooked && Parent is FrameworkElement host)
