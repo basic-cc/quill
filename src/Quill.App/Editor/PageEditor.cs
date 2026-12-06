@@ -710,16 +710,42 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    /// <summary>
+    /// Clears a drawing area: its own strokes, plus any "write over text" ink lying mostly inside the area's bounds.
+    /// One undo brings both back, with annotations restored in their original order.
+    /// </summary>
     private void ClearInk(InkBlockView ink)
     {
-        if (ink.Block.Strokes.Count == 0) return;
+        var anns = _page?.Annotations;
+        var r = BoundsInColumn(ink);
+        var area = new RectF((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
+        var over = new List<(int Index, Stroke Stroke)>();
+        if (anns is not null)
+            for (int i = 0; i < anns.Count; i++)
+                if (InkGeometry.IsMostlyInside(anns[i], area)) over.Add((i, anns[i]));
+        if (ink.Block.Strokes.Count == 0 && over.Count == 0) return;
         ClearSelection();
         var old = ink.Block.Strokes.ToList();
-        ink.Block.Strokes.Clear();
-        ink.Redraw();
-        MarkDirty();
-        Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
-                  () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
+
+        void Apply()
+        {
+            ink.Block.Strokes.Clear();
+            if (anns is not null) foreach (var (_, st) in over) anns.Remove(st);
+            ink.Redraw();
+            _overlay.Invalidate();
+            MarkDirty();
+        }
+        void Revert()
+        {
+            ClearSelection();
+            ink.Block.Strokes.AddRange(old);
+            if (anns is not null) foreach (var (i, st) in over) anns.Insert(Math.Min(i, anns.Count), st);
+            ink.Redraw();
+            _overlay.Invalidate();
+            MarkDirty();
+        }
+        Apply();
+        Undo.Push(Revert, () => { ClearSelection(); Apply(); });
         FocusInk();
     }
 
