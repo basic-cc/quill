@@ -3,6 +3,11 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Rename a page with the pencil
+- A page's title no longer turns into editable text when you tap or select it.
+- Tap the pencil next to the title to rename the page. Press Enter, tap the check or tap elsewhere to keep the name, or press Esc to cancel.
+- New pages still open with the title ready to type.
+
 ## 2026-12-06 · Quill is open source
 - Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
 - The license and third-party notices are included next to Quill.exe.
