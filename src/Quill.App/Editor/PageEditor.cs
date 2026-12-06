@@ -94,7 +94,9 @@ public sealed class PageEditor : Grid, IBlockHost
 
     // Resize handles on the selection
     private (float X, float Y) _rotateCenter;
-    private float _rotateStartAngle;
+    private float _rotateStartAngle, _rotateBaseAngle;
+    // How far the current selection has been turned: its frame and handles turn with it.
+    private float _selAngle;
     /// <summary>When a finger or mouse last grabbed or let go of the selection (see BlockFocused).</summary>
     private long _selectionTouchedAt;
     private int _resizeHandle;
@@ -1320,11 +1322,13 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         if (_selection.Count > 0 && !_freshShape && !IsLineSelection)
         {
-            var f = InkRenderer.SelectionFrame(SelectionBounds()).Inflate(6);
+            var f = SelectionFrameLocal().Inflate(6);
+            var (fx, fy) = InkGeometry.Rotate(f.X, f.Y, _selAngle);
             _frameTarget.Width = Math.Max(0, f.Width);
             _frameTarget.Height = Math.Max(0, f.Height);
-            Canvas.SetLeft(_frameTarget, f.X + o.X);
-            Canvas.SetTop(_frameTarget, f.Y + o.Y);
+            Canvas.SetLeft(_frameTarget, fx + o.X);
+            Canvas.SetTop(_frameTarget, fy + o.Y);
+            _frameTarget.RenderTransform = new RotateTransform { Angle = _selAngle * 180 / Math.PI };
             _frameTarget.Visibility = Visibility.Visible;
         }
         else _frameTarget.Visibility = Visibility.Collapsed;
@@ -1386,7 +1390,46 @@ public sealed class PageEditor : Grid, IBlockHost
             var (ox, oy) = OwnerOffset(owner);
             return new[] { (stroke.Points[0].X + ox, stroke.Points[0].Y + oy), (stroke.Points[1].X + ox, stroke.Points[1].Y + oy) };
         }
-        return InkRenderer.SelectionHandles(SelectionBounds());
+        var f = SelectionFrameLocal();
+        return FrameHandles(f).Select(h => InkGeometry.Rotate(h.X, h.Y, _selAngle)).ToArray();
+    }
+
+    /// <summary>
+    /// The selection frame (padded) in the selection's own turned coordinates: column coordinates rotated by
+    /// -_selAngle around the origin. Map points back with InkGeometry.Rotate(x, y, _selAngle).
+    /// </summary>
+    private RectF SelectionFrameLocal()
+    {
+        if (_selAngle == 0) return InkRenderer.SelectionFrame(SelectionBounds());
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        var offsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+        foreach (var (owner, st, _) in _selection)
+        {
+            var (ox, oy) = offsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            foreach (var pt in st.Points)
+            {
+                var (x, y) = InkGeometry.Rotate(pt.X + ox, pt.Y + oy, -_selAngle);
+                minX = MathF.Min(minX, x - st.Width); maxX = MathF.Max(maxX, x + st.Width);
+                minY = MathF.Min(minY, y - st.Width); maxY = MathF.Max(maxY, y + st.Width);
+            }
+        }
+        if (minX > maxX) return default;
+        return new RectF(minX, minY, maxX - minX, maxY - minY).Inflate(InkRenderer.SelectionPad);
+    }
+
+    /// <summary>Handle positions on a frame: top-left, top, top-right, right, bottom-right, bottom, bottom-left, left.</summary>
+    private static (float X, float Y)[] FrameHandles(RectF f)
+    {
+        float cx = f.X + f.Width / 2, cy = f.Y + f.Height / 2;
+        return new[] { (f.X, f.Y), (cx, f.Y), (f.Right, f.Y), (f.Right, cy), (f.Right, f.Bottom), (cx, f.Bottom), (f.X, f.Bottom), (f.X, cy) };
+    }
+
+    /// <summary>The frame's four corners in column coordinates (clockwise from top-left).</summary>
+    private (float X, float Y)[] SelectionCorners()
+    {
+        var f = SelectionFrameLocal();
+        return new[] { (f.X, f.Y), (f.Right, f.Y), (f.Right, f.Bottom), (f.X, f.Bottom) }
+            .Select(c => InkGeometry.Rotate(c.X, c.Y, _selAngle)).ToArray();
     }
 
     /// <summary>Selects a shape or line that was just drawn, showing only its handles.</summary>
@@ -1410,21 +1453,29 @@ public sealed class PageEditor : Grid, IBlockHost
     private (float X, float Y)? RotateHandlePoint()
     {
         if (_selection.Count == 0 || IsLineSelection) return null;
-        var f = InkRenderer.SelectionFrame(SelectionBounds());
-        return (f.X + f.Width / 2, f.Y - RotateHandleOffset);
+        var f = SelectionFrameLocal();
+        return InkGeometry.Rotate(f.X + f.Width / 2, f.Y - RotateHandleOffset, _selAngle);
     }
 
     /// <summary>Turns the selection around its centre to follow the pointer (snapping to 15° steps).</summary>
     private void ApplyRotate(StrokePoint p)
     {
         var (cx, cy) = _rotateCenter;
-        var angle = InkGeometry.SnapAngle(MathF.Atan2(p.Y - cy, p.X - cx) - _rotateStartAngle);
+        var total = InkGeometry.SnapAngle(_rotateBaseAngle + MathF.Atan2(p.Y - cy, p.X - cx) - _rotateStartAngle);
+        var angle = total - _rotateBaseAngle;
+        _selAngle = total;
         foreach (var (owner, stroke, pts, _, _) in _resizeSnapshot)
         {
             var (ox, oy) = _resizeOffsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
             InkGeometry.RotateFrom(stroke, pts, cx - ox, cy - oy, angle);
         }
         foreach (var v in _resizeSnapshot.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
+    }
+
+    private bool InsideSelectionFrame(float x, float y, float margin)
+    {
+        var (lx, ly) = InkGeometry.Rotate(x, y, -_selAngle);
+        return SelectionFrameLocal().Inflate(margin).Contains(lx, ly);
     }
 
     /// <summary>Starts resizing (on a handle) or moving (inside the frame) the current selection.</summary>
@@ -1441,8 +1492,9 @@ public sealed class PageEditor : Grid, IBlockHost
             _gesture = Gesture.Rotate;
             _resizeOffsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
             _resizeSnapshot = _selection.Select(x => (x.Owner, x.Stroke, x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
-            var f = InkRenderer.SelectionFrame(SelectionBounds());
-            _rotateCenter = (f.X + f.Width / 2, f.Y + f.Height / 2);
+            var f = SelectionFrameLocal();
+            _rotateCenter = InkGeometry.Rotate(f.X + f.Width / 2, f.Y + f.Height / 2, _selAngle);
+            _rotateBaseAngle = _selAngle;
             _rotateStartAngle = MathF.Atan2(p.Y - _rotateCenter.Y, p.X - _rotateCenter.X);
             return true;
         }
@@ -1467,7 +1519,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
         var inside = line
             ? InkGeometry.HitTest(_selection[0].Stroke, p.X - OwnerOffset(_selection[0].Owner).X, p.Y - OwnerOffset(_selection[0].Owner).Y, grab * 0.75f)
-            : InkRenderer.SelectionFrame(SelectionBounds()).Inflate(6).Contains(p.X, p.Y);
+            : InsideSelectionFrame(p.X, p.Y, 6);
         if (inside)
         {
             _gesture = Gesture.MoveSelection;
@@ -1598,29 +1650,31 @@ public sealed class PageEditor : Grid, IBlockHost
             view?.Redraw();
             return;
         }
+        // Work in the frame's own (turned) axes, relative to the anchor handle.
         var (ax, ay) = _resizeAnchor;
-        var (gx, gy) = _resizeGrab;
+        var (gx, gy) = InkGeometry.Rotate(_resizeGrab.X - ax, _resizeGrab.Y - ay, -_selAngle);
+        var (px, py) = InkGeometry.Rotate(p.X - ax, p.Y - ay, -_selAngle);
         float sx = 1, sy = 1;
         if (_resizeHandle % 2 == 0 && !keepProportions)
         {
             // Corners stretch width and height independently.
-            sx = Math.Abs(gx - ax) > 1 ? (p.X - ax) / (gx - ax) : 1;
-            sy = Math.Abs(gy - ay) > 1 ? (p.Y - ay) / (gy - ay) : 1;
+            sx = Math.Abs(gx) > 1 ? px / gx : 1;
+            sy = Math.Abs(gy) > 1 ? py / gy : 1;
         }
         else if (_resizeHandle % 2 == 0)
         {
             // Shift held: keep the proportions.
-            var v0 = new Vector2(gx - ax, gy - ay);
-            var v = new Vector2(p.X - ax, p.Y - ay);
+            var v0 = new Vector2(gx, gy);
+            var v = new Vector2(px, py);
             sx = sy = v0.LengthSquared() > 1 ? Vector2.Dot(v, v0) / v0.LengthSquared() : 1;
         }
         else if (_resizeHandle is 1 or 5)
         {
-            sy = Math.Abs(gy - ay) > 1 ? (p.Y - ay) / (gy - ay) : 1;
+            sy = Math.Abs(gy) > 1 ? py / gy : 1;
         }
         else
         {
-            sx = Math.Abs(gx - ax) > 1 ? (p.X - ax) / (gx - ax) : 1;
+            sx = Math.Abs(gx) > 1 ? px / gx : 1;
         }
         sx = Math.Clamp(sx, 0.05f, 20f);
         sy = Math.Clamp(sy, 0.05f, 20f);
@@ -1628,7 +1682,7 @@ public sealed class PageEditor : Grid, IBlockHost
         foreach (var (owner, stroke, pts, width, _) in _resizeSnapshot)
         {
             var (ox, oy) = _resizeOffsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
-            InkGeometry.ScaleFrom(stroke, pts, ax - ox, ay - oy, sx, sy);
+            InkGeometry.ScaleFromRotated(stroke, pts, ax - ox, ay - oy, sx, sy, _selAngle);
             stroke.Width = Math.Max(0.3f, width * widthScale);
         }
         foreach (var v in _resizeSnapshot.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
@@ -1714,12 +1768,16 @@ public sealed class PageEditor : Grid, IBlockHost
                     _selectionTouchedAt = Environment.TickCount64;
                     var before = _resizeSnapshot;
                     var after = before.Select(x => (x.Owner, x.Stroke, Points: x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
-                    void Apply(List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> state)
+                    var angleBefore = gesture == Gesture.Rotate ? _rotateBaseAngle : _selAngle;
+                    var angleAfter = _selAngle;
+                    void Apply(List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> state, float angle)
                     {
                         foreach (var x in state) { x.Stroke.Points = new List<StrokePoint>(x.Points); x.Stroke.Width = x.Width; }
+                        // Turn the frame back too, if the same ink is still selected.
+                        if (_selection.Count == state.Count && _selection.All(sel => state.Any(x => x.Stroke == sel.Stroke))) _selAngle = angle;
                         RedrawAll(state.Select(x => x.View));
                     }
-                    Undo.Push(() => Apply(before), () => Apply(after));
+                    Undo.Push(() => Apply(before, angleBefore), () => Apply(after, angleAfter));
                     foreach (var v in after.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
                     _resizeSnapshot = new();
                     MarkDirty();
@@ -2037,6 +2095,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void ClearSelection()
     {
         _freshShape = false;
+        _selAngle = 0;
         if (_selection.Count == 0) return;
         foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct())
         {
@@ -2145,9 +2204,10 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // Keep the menu off the selection frame and every handle's grab zone (it used to open on the
         // bottom-right handle, or wherever the lasso ended).
-        var frame = InkRenderer.SelectionFrame(SelectionBounds());
-        var tl = ColumnToInputLayer(frame.X, frame.Y);
-        var br = ColumnToInputLayer(frame.Right, frame.Bottom);
+        var outline = SelectionCorners().ToList();
+        if (RotateHandlePoint() is { } rh) outline.Add(rh);
+        var tl = ColumnToInputLayer(outline.Min(c => c.X), outline.Min(c => c.Y));
+        var br = ColumnToInputLayer(outline.Max(c => c.X), outline.Max(c => c.Y));
         var clear = SelectionMenuClearance;
         var keepOut = new RectF((float)tl.X - clear, (float)tl.Y - clear,
             (float)(br.X - tl.X) + 2 * clear, (float)(br.Y - tl.Y) + 2 * clear);
@@ -2408,8 +2468,15 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_selection.Count > 0)
         {
             if (IsLineSelection) InkRenderer.DrawHandles(ds, SelectionHandlePoints(), offset);
-            else InkRenderer.DrawSelection(ds, SelectionBounds(), offset, frame: !_freshShape);
-            if (RotateHandlePoint() is { } rot) InkRenderer.DrawRotateHandle(ds, SelectionBounds(), rot, offset);
+            else
+            {
+                InkRenderer.DrawSelection(ds, SelectionCorners(), SelectionHandlePoints(), offset, frame: !_freshShape);
+                if (RotateHandlePoint() is { } rot)
+                {
+                    var f = SelectionFrameLocal();
+                    InkRenderer.DrawRotateHandle(ds, InkGeometry.Rotate(f.X + f.Width / 2, f.Y, _selAngle), rot, offset);
+                }
+            }
         }
     }
 

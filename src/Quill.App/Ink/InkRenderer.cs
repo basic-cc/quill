@@ -114,21 +114,40 @@ public static class InkRenderer
         }
     }
 
-    /// <summary>The rotate handle: a stem up from the frame's top edge to a filled circle with a turning arrow.</summary>
-    public static void DrawRotateHandle(CanvasDrawingSession ds, RectF r, (float X, float Y) at, Vector2 offset)
+    /// <summary>A turned selection: dashed outline through four corners, plus its handles.</summary>
+    public static void DrawSelection(CanvasDrawingSession ds, (float X, float Y)[] corners, IEnumerable<(float X, float Y)> handles,
+        Vector2 offset, bool frame = true)
+    {
+        var color = frame ? Color.FromArgb(255, 31, 95, 224) : Color.FromArgb(110, 31, 95, 224);
+        for (int i = 0; i < corners.Length; i++)
+        {
+            var (x1, y1) = corners[i];
+            var (x2, y2) = corners[(i + 1) % corners.Length];
+            if (frame) ds.DrawLine(x1 + offset.X, y1 + offset.Y, x2 + offset.X, y2 + offset.Y, color, 1.2f, Dash);
+            else ds.DrawLine(x1 + offset.X, y1 + offset.Y, x2 + offset.X, y2 + offset.Y, color, 1f);
+        }
+        DrawHandles(ds, handles, offset);
+    }
+
+    /// <summary>The rotate handle: a stem from the frame's top edge to a filled circle with a turning arrow.</summary>
+    public static void DrawRotateHandle(CanvasDrawingSession ds, (float X, float Y) from, (float X, float Y) at, Vector2 offset)
     {
         var accent = Color.FromArgb(255, 31, 95, 224);
-        var f = SelectionFrame(r);
         float x = at.X + offset.X, y = at.Y + offset.Y;
-        ds.DrawLine(x, f.Y + offset.Y - 7f, x, y + 9f, accent, 1.2f);
+        // Stem from just outside the top handle to the edge of the circle.
+        var dir = new Vector2(at.X - from.X, at.Y - from.Y);
+        if (dir.LengthSquared() > 1) dir = Vector2.Normalize(dir);
+        var start = new Vector2(from.X + offset.X, from.Y + offset.Y) + dir * 7f;
+        var end = new Vector2(x, y) - dir * 9f;
+        ds.DrawLine(start, end, accent, 1.2f);
         ds.FillCircle(x, y, 9f, accent);
         // A three-quarter arc with an arrowhead.
         var white = Color.FromArgb(255, 255, 255, 255);
-        using var builder = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(ds);
+        using var builder = new CanvasPathBuilder(ds);
         builder.BeginFigure(x + 4.5f, y);
         builder.AddArc(new Vector2(x, y), 4.5f, 4.5f, 0, 3 * MathF.PI / 2);
-        builder.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
-        using var arc = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(builder);
+        builder.EndFigure(CanvasFigureLoop.Open);
+        using var arc = CanvasGeometry.CreatePath(builder);
         ds.DrawGeometry(arc, white, 1.4f);
         ds.DrawLine(x + 4.5f, y, x + 2.5f, y - 2.5f, white, 1.4f);
         ds.DrawLine(x + 4.5f, y, x + 6.5f, y - 2.5f, white, 1.4f);

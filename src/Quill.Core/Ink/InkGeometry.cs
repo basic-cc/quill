@@ -151,6 +151,30 @@ public static class InkGeometry
         target.Points = pts;
     }
 
+    /// <summary>(x, y) turned by <paramref name="radians"/> around the origin (clockwise on screen).</summary>
+    public static (float X, float Y) Rotate(float x, float y, float radians)
+    {
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+        return (x * cos - y * sin, x * sin + y * cos);
+    }
+
+    /// <summary>
+    /// Like <see cref="ScaleFrom"/>, but along axes turned by <paramref name="radians"/>: how a rotated selection's
+    /// frame resizes along its own edges. With an angle of 0 it is exactly ScaleFrom.
+    /// </summary>
+    public static void ScaleFromRotated(Stroke target, IReadOnlyList<StrokePoint> source, float ax, float ay,
+        float sx, float sy, float radians)
+    {
+        var pts = new List<StrokePoint>(source.Count);
+        foreach (var p in source)
+        {
+            var (ux, uy) = Rotate(p.X - ax, p.Y - ay, -radians);
+            var (wx, wy) = Rotate(ux * sx, uy * sy, radians);
+            pts.Add(p with { X = ax + wx, Y = ay + wy });
+        }
+        target.Points = pts;
+    }
+
     /// <summary>Snaps an angle to the nearest multiple of 15° when it is within <paramref name="tolerance"/> of it.</summary>
     public static float SnapAngle(float radians, float tolerance = 0.06f)
     {

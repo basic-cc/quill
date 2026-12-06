@@ -156,4 +156,24 @@ public sealed class InkToolTests
         Assert.Equal(MathF.PI / 4, InkGeometry.SnapAngle(MathF.PI / 4 + 0.03f), 4);
         Assert.Equal(0.35f, InkGeometry.SnapAngle(0.35f), 4);
     }
+
+    [Fact]
+    public void ScaleFromRotatedStretchesAlongTheTurnedAxes()
+    {
+        // A point 10 along a 90° turned x axis (that is, straight down) doubles along that axis only.
+        var src = new List<StrokePoint> { new(0, 10), new(-5, 0) };
+        var s = new Stroke { Points = new List<StrokePoint>(src) };
+        InkGeometry.ScaleFromRotated(s, src, 0, 0, 2, 1, MathF.PI / 2);
+        Assert.Equal(0, s.Points[0].X, 3);
+        Assert.Equal(20, s.Points[0].Y, 3);
+        Assert.Equal(-5, s.Points[1].X, 3); // on the turned y axis: unchanged
+        Assert.Equal(0, s.Points[1].Y, 3);
+
+        // Angle 0 is plain ScaleFrom.
+        var t = new Stroke();
+        InkGeometry.ScaleFromRotated(t, src, 0, 0, 2, 3, 0);
+        Assert.Equal(0, t.Points[0].X, 3);
+        Assert.Equal(30, t.Points[0].Y, 3);
+        Assert.Equal(-10, t.Points[1].X, 3);
+    }
 }
