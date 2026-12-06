@@ -93,13 +93,12 @@ public sealed class MainWindow : Window
         _settings.CloseRequested += () => ShowView(View.Editor);
         RegisterSettings();
 
-        // ---------------- title bar: modern caption buttons, sidebar toggle and the pop-out explorer arrow
+        // ---------------- title bar: modern caption buttons and the sidebar toggle (the pop-out arrow sits beside search)
         _popOutButton = new Button
         {
             Content = new FontIcon { Glyph = "", FontSize = 14 },
-            Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 4, 0),
-            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(9, 7, 9, 7),
+            VerticalAlignment = VerticalAlignment.Stretch,
         };
         ToolTipService.SetToolTip(_popOutButton, "Pop out the notebook explorer");
         _popOutButton.Click += (_, _) => ShowView(_view == View.Explorer ? View.Editor : View.Explorer);
@@ -109,7 +108,6 @@ public sealed class MainWindow : Window
             Title = "Quill",
             IsPaneToggleButtonVisible = true,
             IsBackButtonVisible = false,
-            LeftHeader = _popOutButton,
             Height = 48,
         };
         _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
@@ -162,8 +160,19 @@ public sealed class MainWindow : Window
             else _newClickTimer.Start();
         };
 
-        var libraryButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Flyout = BuildLibraryMenu(), Padding = new Thickness(10, 6, 10, 6) };
-        ToolTipService.SetToolTip(libraryButton, "Import, export and backups");
+        // Dropdown arrow joined to New: import a PDF or Markdown file as new pages.
+        _newButton.CornerRadius = new CornerRadius(4, 0, 0, 4);
+        var importMenu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
+        AddItem(importMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
+        AddItem(importMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
+        var importButton = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE70D", FontSize = 10 },
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            CornerRadius = new CornerRadius(0, 4, 4, 0), Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(1, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Stretch, Flyout = importMenu,
+        };
+        ToolTipService.SetToolTip(importButton, "Import PDF or Markdown");
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
@@ -172,10 +181,13 @@ public sealed class MainWindow : Window
         var commands = new Grid { Margin = new Thickness(12, 8, 12, 12), ColumnSpacing = 6 };
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        commands.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        commands.Children.Add(_newButton);
-        commands.Children.Add(libraryButton); Grid.SetColumn(libraryButton, 1);
-        commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 2);
+        var newGroup = new Grid();
+        newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        newGroup.Children.Add(_newButton);
+        newGroup.Children.Add(importButton); Grid.SetColumn(importButton, 1);
+        commands.Children.Add(newGroup);
+        commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 1);
 
         _sidebar = new Grid
         {
@@ -190,8 +202,13 @@ public sealed class MainWindow : Window
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _search.Margin = new Thickness(12, 12, 12, 6);
-        _sidebar.Children.Add(_search);
+        _search.Margin = new Thickness(0);
+        var searchRow = new Grid { Margin = new Thickness(12, 12, 12, 6), ColumnSpacing = 6 };
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        searchRow.Children.Add(_search);
+        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 1);
+        _sidebar.Children.Add(searchRow);
         _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
         var treeScroll = new ScrollViewer { Content = _tree };
         _sidebar.Children.Add(treeScroll); Grid.SetRow(treeScroll, 2);
@@ -891,23 +908,6 @@ public sealed class MainWindow : Window
     }
 
     // =====================================================================================  import / export
-
-    private MenuFlyout BuildLibraryMenu()
-    {
-        var menu = new MenuFlyout();
-        AddItem(menu, "Import Markdown…", "", async () => await ImportMarkdownAsync());
-        AddItem(menu, "Import PDF to annotate…", "", async () => await ImportPdfAsync());
-        menu.Items.Add(new MenuFlyoutSeparator());
-        AddItem(menu, "Export this page as PDF…", "", async () => { if (_editor.Page is { } p) await ExportPdfAsync(new NavItem(NavKind.Page, p.Id, p.DisplayTitle)); });
-        AddItem(menu, "Export this page as Markdown…", "", async () => { if (_editor.Page is { } p) await ExportMarkdownAsync(new NavItem(NavKind.Page, p.Id, p.DisplayTitle)); });
-        menu.Items.Add(new MenuFlyoutSeparator());
-        AddItem(menu, "Back up now", "", async () => await BackupNowAsync());
-        AddItem(menu, "Restore from backup…", "", async () => await RestoreAsync());
-        AddItem(menu, "Backup settings…", "", async () => await BackupSettingsAsync());
-        menu.Items.Add(new MenuFlyoutSeparator());
-        AddItem(menu, "Open notes folder", "", () => ShellFiles.OpenLocation(App.Library.RootPath));
-        return menu;
-    }
 
     private async Task ImportMarkdownAsync()
     {
