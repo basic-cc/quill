@@ -200,7 +200,7 @@ public sealed class FormatBar : UserControl
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
         };
-        ActualThemeChanged += (_, _) => Update(_state);
+        ActualThemeChanged += (_, _) => { Update(_state); UpdateColorBars(); };
         OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) };
         Update(null);
     }

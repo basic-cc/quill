@@ -57,9 +57,6 @@ public sealed class InkToolState
     public ShapeKind Shape { get; private set; } = ShapeKind.Rectangle;
     public LassoMode LassoMode { get; private set; } = LassoMode.Freeform;
 
-    /// <summary>The tool to go back to when the eraser is swapped out (double-press of the pen button).</summary>
-    public InkTool PreviousTool { get; private set; } = InkTool.Pen;
-
     /// <summary>Pen writes on top of typed text (annotation layer) instead of opening a drawing area. Off by default.</summary>
     public bool WriteOverText { get; private set; }
 
@@ -67,9 +64,6 @@ public sealed class InkToolState
     public bool DrawWithMouseAndTouch { get; private set; }
 
     public PenButtonAction PenButton { get; private set; } = PenButtonAction.StraightLine;
-
-    /// <summary>Double-pressing the pen's barrel button (while hovering) swaps between the eraser and the last tool.</summary>
-    public bool DoublePressSwapsEraser { get; private set; } = true;
 
     public ToolbarDock ToolbarDock { get; private set; } = ToolbarDock.Top;
 
@@ -98,6 +92,12 @@ public sealed class InkToolState
     public uint ShapeBorder { get; private set; } = DefaultShapePresets[0].Border;
     public uint ShapeFill { get; private set; } = DefaultShapePresets[0].Fill;
 
+    /// <summary>Shape border weight range for the slider in the shape colour editor.</summary>
+    public const float MinShapeWidth = 0.5f, MaxShapeWidth = 12f;
+    private float? _shapeWidth;
+    /// <summary>Border weight for new shapes; follows the pen size until it is set with the slider.</summary>
+    public float ShapeWidth => _shapeWidth ?? Math.Max(1.5f, PenWidth * 0.9f);
+
     public uint[] ActivePresets => Tool == InkTool.Highlighter ? HighlighterPresets : PenPresets;
     public uint ActiveColor => Tool == InkTool.Highlighter ? HighlighterColor : PenColor;
 
@@ -117,15 +117,19 @@ public sealed class InkToolState
         SetShapeColors(border, fill);
     }
 
+    /// <summary>Replaces one shape colour pair and the border weight, and selects it.</summary>
+    public void SetShapePreset(int index, uint border, uint fill, float width)
+    {
+        _shapeWidth = Math.Clamp(width, MinShapeWidth, MaxShapeWidth);
+        SetShapePreset(index, border, fill);
+    }
+
     public void SetTool(InkTool tool)
     {
-        if (tool != Tool && Tool is not InkTool.Eraser) PreviousTool = Tool;
         Tool = tool;
         Save();
     }
 
-    /// <summary>Eraser ⇄ last tool (Apple Pencil style double-tap).</summary>
-    public void SwapEraser() => SetTool(Tool == InkTool.Eraser ? PreviousTool : InkTool.Eraser);
 
     public void SetPenStyle(StrokeTool style) { PenStyle = style; SetTool(InkTool.Pen); }
     public void SelectPenSize(int i) { PenSizeIndex = Math.Clamp(i, 0, 2); Save(); }
@@ -140,7 +144,6 @@ public sealed class InkToolState
     public void SetWriteOverText(bool v) { WriteOverText = v; Save(); }
     public void SetDrawWithMouseAndTouch(bool v) { DrawWithMouseAndTouch = v; Save(); }
     public void SetPenButton(PenButtonAction a) { PenButton = a; Save(); }
-    public void SetDoublePressSwapsEraser(bool v) { DoublePressSwapsEraser = v; Save(); }
     public void SetToolbarDock(ToolbarDock d) { ToolbarDock = d; Save(); }
     public void SetToolbarAutoCollapse(bool v) { ToolbarAutoCollapse = v; Save(); }
     public void SetTrimMargin(float v) { TrimMargin = v; Save(); }
@@ -169,7 +172,7 @@ public sealed class InkToolState
     public Stroke NewStroke() => Tool switch
     {
         InkTool.Highlighter => new Stroke { Tool = StrokeTool.Highlighter, Color = HighlighterColor, Width = HighlighterWidth, Uniform = true },
-        InkTool.Shape => new Stroke { Tool = StrokeTool.Pen, Color = ShapeBorder, Fill = Shape == ShapeKind.Arrow ? 0 : ShapeFill, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
+        InkTool.Shape => new Stroke { Tool = StrokeTool.Pen, Color = ShapeBorder, Fill = Shape == ShapeKind.Arrow ? 0 : ShapeFill, Width = ShapeWidth, Uniform = true },
         InkTool.Line => new Stroke { Tool = StrokeTool.Pen, Color = PenColor, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
         _ => new Stroke { Tool = PenStyle, Color = PenColor, Width = PenWidth },
     };
@@ -209,10 +212,11 @@ public sealed class InkToolState
         }
         if (uint.TryParse(Get("shapeBorder"), out var sb)) ShapeBorder = sb;
         if (uint.TryParse(Get("shapeFill"), out var sf)) ShapeFill = sf;
+        if (float.TryParse(Get("shapeWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var sw) && sw > 0)
+            _shapeWidth = Math.Clamp(sw, MinShapeWidth, MaxShapeWidth);
         LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
-        DoublePressSwapsEraser = Get("doublePressEraser") != "0";
         ToolbarAutoCollapse = Get("toolbarAutoCollapse") == "1";
     }
 
@@ -263,10 +267,10 @@ public sealed class InkToolState
         Set("shapePresets", string.Join(",", ShapePresets.Select(p => p.Border.ToString(CultureInfo.InvariantCulture) + ":" + p.Fill.ToString(CultureInfo.InvariantCulture))));
         Set("shapeBorder", ShapeBorder.ToString(CultureInfo.InvariantCulture));
         Set("shapeFill", ShapeFill.ToString(CultureInfo.InvariantCulture));
+        if (_shapeWidth is { } shapeWidth) Set("shapeWidth", shapeWidth.ToString(CultureInfo.InvariantCulture));
         Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");
-        Set("doublePressEraser", DoublePressSwapsEraser ? "1" : "0");
         Set("toolbarAutoCollapse", ToolbarAutoCollapse ? "1" : "0");
         Changed?.Invoke();
     }
