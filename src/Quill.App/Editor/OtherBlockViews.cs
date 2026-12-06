@@ -71,8 +71,8 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+            Background = Palette.Get("CardBackgroundFillColorSecondaryBrush"),
             IsHitTestVisible = false,
         };
         Children.Add(_frame);
@@ -104,7 +104,7 @@ public sealed class InkBlockView : Grid, IBlockView
             Child = new Border
             {
                 Width = 44, Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Center,
-                Background = (Brush)Application.Current.Resources["ControlStrongStrokeColorDefaultBrush"], Opacity = 0.5,
+                Background = Palette.Get("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.5,
             },
         };
         ToolTipService.SetToolTip(_resizeGrip, "Drag to resize the drawing area");
@@ -153,11 +153,14 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Orientation = Orientation.Horizontal, Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 8, 10), Opacity = 0.55,
+            // Calm at rest but still readable (icons about 7:1 in light mode, 9:1 in dark), full strength on hover.
+            Margin = new Thickness(0, 0, 8, 10), Opacity = FooterRestOpacity,
             Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
         };
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
-        _footer.PointerExited += (_, _) => _footer.Opacity = 0.55;
+        _footer.PointerExited += (_, _) => _footer.Opacity = FooterRestOpacity;
+        _footer.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
+        _footer.Resources.ThemeDictionaries["Default"] = new ResourceDictionary();
         Children.Add(_footer);
 
         // Shown (by the editor) when the block above is also a drawing area.
@@ -171,7 +174,7 @@ public sealed class InkBlockView : Grid, IBlockView
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, -CombineGap + 2, 0, 0), Height = CombineGap - 4,
             Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Background = Palette.Get("SubtleFillColorSecondaryBrush"),
             Visibility = Visibility.Collapsed, Opacity = 0.75,
         };
         _combineButton.Click += (_, _) => CombineRequested?.Invoke(this);
@@ -201,6 +204,7 @@ public sealed class InkBlockView : Grid, IBlockView
     }
 
     private const double CombineGap = 28;
+    private const double FooterRestOpacity = 0.8;
 
     /// <summary>Shows the "Combine" bar in a gap above this drawing area.</summary>
     public void ShowCombineBar(bool show)
@@ -219,7 +223,7 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Content = content,
             Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Background = Palette.Get("FooterButtonFill"),
         };
         ToolTipService.SetToolTip(b, tip);
         b.Click += (_, _) => click();
@@ -333,7 +337,7 @@ public sealed class ImageBlockView : Grid, IBlockView
         }
         else
         {
-            Children.Add(new TextBlock { Text = "Image not found", Opacity = 0.6 });
+            Children.Add(new TextBlock { Text = "Image not found", Foreground = Palette.TextSecondary });
         }
         ContextRequested += (_, e) =>
         {
@@ -357,7 +361,7 @@ public sealed class DividerBlockView : Grid, IBlockView
         Children.Add(new Border
         {
             Height = 1, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-            Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+            Background = Palette.Get("DividerStrokeColorDefaultBrush"),
         });
         ContextRequested += (_, e) =>
         {

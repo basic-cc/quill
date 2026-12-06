@@ -44,8 +44,8 @@ public sealed class SlashMenu
             Width = MenuWidth,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = (Brush)Application.Current.Resources["SurfaceStrokeColorFlyoutBrush"],
-            Background = (Brush)Application.Current.Resources["AcrylicInAppFillColorDefaultBrush"],
+            BorderBrush = Palette.Get("SurfaceStrokeColorFlyoutBrush"),
+            Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"),
             Child = _scroll,
             Shadow = new ThemeShadow(),
             Translation = new System.Numerics.Vector3(0, 0, 32),
@@ -96,13 +96,13 @@ public sealed class SlashMenu
             {
                 Width = 34, Height = 34, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 10, 0),
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+                Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
                 Child = new FontIcon { Glyph = cmd.Glyph, FontSize = 16 },
             };
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock { Text = cmd.Title, FontSize = 14 });
-            text.Children.Add(new TextBlock { Text = cmd.Description, FontSize = 12, Opacity = 0.65, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = cmd.Description, FontSize = 12, Foreground = Palette.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis });
             var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, text } };
             var button = new Button
             {
@@ -131,7 +131,7 @@ public sealed class SlashMenu
         _selected = (index % _buttons.Count + _buttons.Count) % _buttons.Count;
         for (int i = 0; i < _buttons.Count; i++)
             _buttons[i].Background = i == _selected
-                ? (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"]
+                ? Palette.Get("SubtleFillColorSecondaryBrush")
                 : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         if (bringIntoView) _buttons[_selected].StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
     }

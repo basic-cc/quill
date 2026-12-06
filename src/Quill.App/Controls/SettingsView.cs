@@ -30,7 +30,7 @@ public sealed class SettingsView : Grid
 
     public SettingsView()
     {
-        Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"];
+        Background = Palette.Get("LayerFillColorDefaultBrush");
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
@@ -64,7 +64,7 @@ public sealed class SettingsView : Grid
             });
             FrameworkElement content;
             try { content = s.Build(); }
-            catch (Exception ex) { content = new TextBlock { Text = "Couldn't show these settings: " + ex.Message, Opacity = 0.7 }; }
+            catch (Exception ex) { content = new TextBlock { Text = "Couldn't show these settings: " + ex.Message, Foreground = Palette.TextSecondary }; }
             _panel.Children.Add(content);
         }
     }
@@ -77,8 +77,8 @@ public sealed class SettingsView : Grid
         var grid = new Grid
         {
             Padding = new Thickness(16, 12, 16, 12), ColumnSpacing = 14, MinHeight = 64, CornerRadius = new CornerRadius(6),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"], BorderThickness = new Thickness(1),
+            Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 0, 3),
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -92,7 +92,7 @@ public sealed class SettingsView : Grid
             text.Children.Add(new TextBlock
             {
                 Text = description, TextWrapping = TextWrapping.Wrap, FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Foreground = Palette.Get("TextFillColorSecondaryBrush"),
             });
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
