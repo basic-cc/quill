@@ -96,9 +96,45 @@ public sealed class Icon : UserControl
         SetData(data);
         Content = new Viewbox { Child = new Canvas { Width = 24, Height = 24, Children = { _path } }, Stretch = Stretch.Uniform };
         RegisterPropertyChangedCallback(ForegroundProperty, (_, _) => UpdateStroke());
-        Loaded += (_, _) => UpdateStroke();
+        Loaded += (_, _) => { HookColourSource(); UpdateStroke(); };
+        Unloaded += (_, _) => UnhookColourSource();
+        ActualThemeChanged += (_, _) => UpdateStroke();
+        // The button's visual state (enabled, hover, pressed) settles just after IsEnabled flips.
+        IsEnabledChanged += (_, _) => DispatcherQueue?.TryEnqueue(UpdateStroke);
         UpdateStroke();
     }
+
+    // The icon takes its colour from the nearest ContentPresenter (a button's content) or control above it, watched
+    // directly. Relying on the inherited Foreground alone left icons stuck on the colour they had when first shown:
+    // after switching to light mode the formatting bar kept white icons on a light grey bar, and buttons enabled
+    // later kept their faded "disabled" grey.
+    private DependencyObject? _colourSource;
+    private long _colourToken;
+
+    private void HookColourSource()
+    {
+        var p = VisualTreeHelper.GetParent(this);
+        while (p is not null and not ContentPresenter and not Control) p = VisualTreeHelper.GetParent(p);
+        if (ReferenceEquals(p, _colourSource)) return;
+        UnhookColourSource();
+        _colourSource = p;
+        if (p is ContentPresenter cp) _colourToken = cp.RegisterPropertyChangedCallback(ContentPresenter.ForegroundProperty, (_, _) => UpdateStroke());
+        else if (p is Control c) _colourToken = c.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => UpdateStroke());
+    }
+
+    private void UnhookColourSource()
+    {
+        if (_colourSource is ContentPresenter cp) cp.UnregisterPropertyChangedCallback(ContentPresenter.ForegroundProperty, _colourToken);
+        else if (_colourSource is Control c) c.UnregisterPropertyChangedCallback(Control.ForegroundProperty, _colourToken);
+        _colourSource = null;
+    }
+
+    private Brush? SourceForeground => _colourSource switch
+    {
+        ContentPresenter cp => cp.Foreground,
+        Control c => c.Foreground,
+        _ => null,
+    };
 
     public void SetData(string data) => _path.Data = Parse(data);
 
@@ -180,5 +216,5 @@ public sealed class Icon : UserControl
         set { _tint = value; UpdateStroke(); }
     }
 
-    private void UpdateStroke() => _path.Stroke = _tint ?? Foreground;
+    private void UpdateStroke() => _path.Stroke = _tint ?? SourceForeground ?? Foreground;
 }

@@ -33,7 +33,8 @@ public static class Palette
     public const uint Divider = 0xFFE0E4EA;
     public const uint Ink = 0xFF1B1F24;           // primary text and icons: 16.3:1 on Page, 15.2:1 on Chrome
     public const uint InkMuted = 0xFF4A5361;      // subtext: 7.6:1 on Page, 7.1:1 on Chrome, 6.5:1 on Field
-    public const uint InkDisabled = 0xFF7A8391;   // disabled icons: 3.6:1 on Chrome (still clearly "off")
+    public const uint InkDisabled = 0xFF7A8391;   // disabled icons: 3.5:1 on Chrome (still clearly "off")
+    public const uint InkResting = 0xFF5B6472;    // formatting-bar icons with no text selected: 5.5:1 on Chrome
     public const uint Grip = 0xFF7F8897;          // drag grips and handles: 3.4:1 on Raised
 
     private sealed record Entry(SolidColorBrush Brush, uint Light, uint Dark);
