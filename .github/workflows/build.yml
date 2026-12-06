@@ -32,6 +32,24 @@ jobs:
           Copy-Item scripts/update-quill.ps1, 'scripts/Update Quill.cmd' artifacts/Quill-${{ matrix.platform }}/
           Set-Content artifacts/Quill-${{ matrix.platform }}/version.txt -Value '${{ github.sha }}' -NoNewline
 
+      - name: Launch test (start Quill, stay up for 20 s)
+        if: matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path artifacts/Quill-x64/Quill.exe
+          $data = Join-Path $env:RUNNER_TEMP 'quill-data'
+          New-Item -ItemType Directory $data -Force | Out-Null
+          $env:QUILL_DATA = $data
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          $log = Join-Path $data 'quill.log'
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.HasExited) { throw "Quill exited during startup (code $($p.ExitCode))." }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'Unhandled' -Quiet)) { throw 'Quill logged an unhandled exception during startup.' }
+          Write-Host "Quill is running (pid $($p.Id))."
+          Stop-Process -Id $p.Id -Force
+
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
