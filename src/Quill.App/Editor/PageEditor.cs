@@ -1561,7 +1561,7 @@ public sealed class PageEditor : Grid, IBlockHost
                     break;
                 }
             case Gesture.Resize:
-                ApplyResize(cp);
+                ApplyResize(cp, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift));
                 break;
             case Gesture.Rotate:
                 ApplyRotate(cp);
@@ -1572,8 +1572,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _overlay.Invalidate();
     }
 
-    /// <summary>Scales the selection from the handle opposite the one being dragged (corners keep proportions).</summary>
-    private void ApplyResize(StrokePoint p)
+    /// <summary>Scales the selection from the handle opposite the one being dragged (corners scale both ways; Shift keeps proportions).</summary>
+    private void ApplyResize(StrokePoint p, bool keepProportions = false)
     {
         if (_resizeHandle >= LineEndHandle)
         {
@@ -1590,8 +1590,15 @@ public sealed class PageEditor : Grid, IBlockHost
         var (ax, ay) = _resizeAnchor;
         var (gx, gy) = _resizeGrab;
         float sx = 1, sy = 1;
-        if (_resizeHandle % 2 == 0)
+        if (_resizeHandle % 2 == 0 && !keepProportions)
         {
+            // Corners stretch width and height independently.
+            sx = Math.Abs(gx - ax) > 1 ? (p.X - ax) / (gx - ax) : 1;
+            sy = Math.Abs(gy - ay) > 1 ? (p.Y - ay) / (gy - ay) : 1;
+        }
+        else if (_resizeHandle % 2 == 0)
+        {
+            // Shift held: keep the proportions.
             var v0 = new Vector2(gx - ax, gy - ay);
             var v = new Vector2(p.X - ax, p.Y - ay);
             sx = sy = v0.LengthSquared() > 1 ? Vector2.Dot(v, v0) / v0.LengthSquared() : 1;
