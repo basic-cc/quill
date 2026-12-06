@@ -41,6 +41,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextBlock _dateLine;
     private readonly Border _bottomSpacer;
     private readonly CanvasVirtualControl _overlay;
+    // Invisible touch targets over the selection handles (see SyncHandleTargets).
+    private readonly Canvas _handleTargets = new() { Background = null };
     /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
     private const double OverlayBleed = 160;
     private double _wheelTarget = double.NaN;
@@ -216,6 +218,13 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_overlay);
         SetRowSpan(_overlay, 4);
 
+        // A finger on a handle used to start the ScrollViewer's own panning before our press handler could stop
+        // it, so handles only worked with a pen or mouse. These targets sit over each handle and opt out of system
+        // manipulation, so a touch that starts on a handle never pans and reaches TryTouchSelect instead.
+        Canvas.SetZIndex(_handleTargets, 11);
+        _column.Children.Add(_handleTargets);
+        SetRowSpan(_handleTargets, 4);
+
         _inputLayer = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false };
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
         _inputLayer.PointerMoved += (_, e) =>
@@ -356,6 +365,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _zoomPill.Content = $"{Math.Round(z * 100)}%";
         _zoomPill.Visibility = Math.Abs(z - 1) > 0.005 ? Visibility.Visible : Visibility.Collapsed;
         UpdateInkResolution();
+        SyncHandleTargets(); // the grab size is in screen pixels
     }
 
     /// <summary>
@@ -1195,9 +1205,41 @@ public sealed class PageEditor : Grid, IBlockHost
             _scroll.VerticalScrollMode = ScrollMode.Disabled;
             _scroll.HorizontalScrollMode = ScrollMode.Disabled;
             _scrollLocked = true;
+            _scroll.CancelDirectManipulations(); // in case a pan already started from under the finger
         }
         e.Handled = true;
         _overlay.Invalidate();
+    }
+
+    /// <summary>Screen pixels around a handle that a finger can grab (matches TryBeginSelectionEdit's touch zone).</summary>
+    private const float TouchHandleGrab = 26;
+
+    /// <summary>Keeps one invisible touch target over each selection handle (none when nothing is selected).</summary>
+    private void SyncHandleTargets()
+    {
+        var handles = _selection.Count > 0 ? SelectionHandlePoints() : Array.Empty<(float X, float Y)>();
+        var kids = _handleTargets.Children;
+        while (kids.Count > handles.Length) kids.RemoveAt(kids.Count - 1);
+        while (kids.Count < handles.Length)
+            kids.Add(new Border
+            {
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                CornerRadius = new CornerRadius(999),
+                // Anything but System: the ScrollViewer won't pan or zoom for a contact that starts here.
+                ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY,
+            });
+        if (handles.Length == 0) return;
+        Point o; // column coordinates -> canvas coordinates (the column's padding)
+        try { o = _column.TransformToVisual(_handleTargets).TransformPoint(new Point(0, 0)); }
+        catch { return; }
+        var r = TouchHandleGrab / Math.Max(0.25f, _scroll.ZoomFactor); // column units (the column is zoomed)
+        for (int i = 0; i < handles.Length; i++)
+        {
+            var t = (Border)kids[i];
+            t.Width = t.Height = 2 * r;
+            Canvas.SetLeft(t, handles[i].X - r + o.X);
+            Canvas.SetTop(t, handles[i].Y - r + o.Y);
+        }
     }
 
     /// <summary>The selection is a single straight line: it gets a handle on each end instead of a frame.</summary>
@@ -2138,6 +2180,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void OnOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
+        SyncHandleTargets();
         foreach (var region in args.InvalidatedRegions)
         {
             using var ds = sender.CreateDrawingSession(region);
