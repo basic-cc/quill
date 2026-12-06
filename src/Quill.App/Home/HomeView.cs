@@ -322,7 +322,7 @@ public sealed class HomeView : Grid
 
         var outer = new StackPanel { Spacing = 10 };
         outer.Children.Add(new ScrollViewer { Content = panel, MaxHeight = 360 });
-        outer.Children.Add(Muted(UpdateChecker.InstalledVersion is { Length: > 0 } v ? $"You're on build {v[..Math.Min(7, v.Length)]}." : "Developer build."));
+        outer.Children.Add(Muted(UpdateChecker.VersionLabel is { } v ? $"You're on {v.ToLowerInvariant()}." : "Developer build."));
         return outer;
     }
 
@@ -467,7 +467,7 @@ public sealed class HomeView : Grid
 
     private static string AppInfo()
     {
-        var build = UpdateChecker.InstalledVersion is { Length: > 0 } v ? v[..Math.Min(7, v.Length)] : "developer build";
+        var build = UpdateChecker.ReleaseVersion ?? (UpdateChecker.InstalledVersion is { Length: > 0 } v ? v[..Math.Min(7, v.Length)] : "developer build");
         return $"Quill {build} · {RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture}";
     }
 
