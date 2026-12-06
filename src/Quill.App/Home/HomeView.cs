@@ -19,8 +19,11 @@ namespace Quill.App.Home;
 public sealed class HomeView : Grid
 {
     public const string LayoutSetting = "home.widgets";
-    private const string StatsKey = "stats", RecentKey = "recent", ChangelogKey = "changelog", FeedbackKey = "feedback";
-    private static readonly string[] DefaultOrder = { StatsKey, RecentKey, ChangelogKey, FeedbackKey };
+    private const string StatsKey = "stats", RecentKey = "recent", UpdatesKey = "updates";
+    private static readonly string[] DefaultOrder = { StatsKey, RecentKey, UpdatesKey };
+
+    /// <summary>Changelog and Submit feedback used to be separate widgets; a saved layout puts the combined one where the first of them was.</summary>
+    private static readonly Dictionary<string, string> RenamedKeys = new() { ["changelog"] = UpdatesKey, ["feedback"] = UpdatesKey };
     private const int RecentCount = 7;
 
     private readonly NotebookStore _store;
@@ -57,9 +60,8 @@ public sealed class HomeView : Grid
         _board.Margin = new Thickness(32, 8, 32, 40);
         _board.Add(Wrap(StatsKey, "Statistics", "", BuildStats, w => w.AddAction("", "Recount", RefreshStats)));
         _board.Add(Wrap(RecentKey, "Recent notes", "", BuildRecent));
-        _board.Add(Wrap(ChangelogKey, "Changelog", "", BuildChangelog));
-        _board.Add(Wrap(FeedbackKey, "Submit feedback", "", BuildFeedback));
-        _board.SetOrder(WidgetLayout.Resolve(_store.GetSetting(LayoutSetting), DefaultOrder));
+        _board.Add(Wrap(UpdatesKey, "Changelog and feedback", "\uE946", BuildUpdates));
+        _board.SetOrder(WidgetLayout.Resolve(_store.GetSetting(LayoutSetting), DefaultOrder, RenamedKeys));
         _board.OrderChanged += () => _store.SetSetting(LayoutSetting, WidgetLayout.Serialize(_board.Order));
 
         var scroll = new ScrollViewer { Content = _board };
@@ -241,7 +243,52 @@ public sealed class HomeView : Grid
         return b;
     }
 
-    // =====================================================================  changelog
+    // =====================================================================  changelog and feedback
+
+    /// <summary>Changelog and Submit feedback stacked in one widget, each a section that starts collapsed.</summary>
+    private FrameworkElement BuildUpdates()
+    {
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(Collapsible("Changelog", "What's new in each update", "\uE81C", BuildChangelog()));
+        panel.Children.Add(new Border { Height = 1, Background = Palette.Get("DividerStrokeColorDefaultBrush"), Margin = new Thickness(0, 2, 0, 2) });
+        panel.Children.Add(Collapsible("Submit feedback", "Report a bug or share an idea", "\uED15", BuildFeedback()));
+        return panel;
+    }
+
+    /// <summary>A header you tap to show or hide <paramref name="body"/>. Starts collapsed.</summary>
+    private static FrameworkElement Collapsible(string title, string hint, string glyph, FrameworkElement body)
+    {
+        var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 12, Foreground = Palette.TextSecondary, VerticalAlignment = VerticalAlignment.Center };
+        var head = new Grid { ColumnSpacing = 10 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, Foreground = Palette.TextSecondary, VerticalAlignment = VerticalAlignment.Center });
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = title, Foreground = Palette.TextPrimary, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        text.Children.Add(new TextBlock { Text = hint, FontSize = 12, Foreground = Palette.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(text, 1);
+        head.Children.Add(text);
+        Grid.SetColumn(chevron, 2);
+        head.Children.Add(chevron);
+
+        var toggle = new Button
+        {
+            Content = head, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(8, 6, 8, 6), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+        };
+        body.Visibility = Visibility.Collapsed;
+        body.Margin = new Thickness(8, 6, 8, 8);
+        AutomationProperties.SetName(toggle, $"{title}, collapsed");
+        toggle.Click += (_, _) =>
+        {
+            var open = body.Visibility != Visibility.Visible;
+            body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            chevron.Glyph = open ? "\uE70D" : "\uE76C";
+            AutomationProperties.SetName(toggle, $"{title}, {(open ? "expanded" : "collapsed")}");
+        };
+        return new StackPanel { Children = { toggle, body } };
+    }
 
     private FrameworkElement BuildChangelog()
     {
