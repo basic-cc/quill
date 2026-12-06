@@ -636,17 +636,21 @@ public sealed class PageEditor : Grid, IBlockHost
 
         void Apply()
         {
+            var from = ink.ActualHeight > 0 ? ink.ActualHeight : old;
             if (dy != 0) foreach (var s in strokes) InkGeometry.Translate(s, 0, -dy);
             ink.SetHeight(trimmed);
             ink.Redraw();
+            ink.AnimateLayoutFrom(from, dy);
             MarkDirty();
         }
         void Revert()
         {
             ClearSelection();
+            var from = ink.ActualHeight > 0 ? ink.ActualHeight : trimmed;
             if (dy != 0) foreach (var s in strokes) InkGeometry.Translate(s, 0, dy);
             ink.SetHeight(old);
             ink.Redraw();
+            ink.AnimateLayoutFrom(from, -dy);
             MarkDirty();
         }
         Apply();
