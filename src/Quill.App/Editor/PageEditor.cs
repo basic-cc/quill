@@ -3,6 +3,7 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -38,6 +39,10 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
+    private readonly Button _titleEditButton;
+    private readonly Icon _titleEditIcon;
+    private bool _editingTitle;
+    private string _titleBeforeEdit = "";
     private readonly TextBlock _dateLine;
     private readonly Border _bottomSpacer;
     private readonly CanvasVirtualControl _overlay;
@@ -135,6 +140,8 @@ public sealed class PageEditor : Grid, IBlockHost
         // The formatting bar hides while the pen is in use; typing brings it back.
         AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => _formatBar.SetHiddenForPen(false)), true);
 
+        // The title is read-only until its pencil button is pressed. Selecting it used to look like selecting body text,
+        // but the formatting bar never applies to the title, which confused people.
         _title = new TextBox
         {
             PlaceholderText = "Untitled page",
@@ -143,6 +150,7 @@ public sealed class PageEditor : Grid, IBlockHost
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
             TextWrapping = TextWrapping.Wrap,
+            MaxWidth = PageLayout.ContentWidth - 48,
         };
         _title.TextChanged += (_, _) =>
         {
@@ -155,10 +163,54 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             if (e.Key is VirtualKey.Enter or VirtualKey.Down)
             {
+                EndTitleEdit(true);
                 FocusNeighbour(null, 1, false);
                 e.Handled = true;
             }
+            else if (e.Key == VirtualKey.Escape)
+            {
+                EndTitleEdit(false);
+                _focusSink.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
         };
+        // Leaving the title (tapping the page, the pen, another control) keeps the new name. The text box's own
+        // menus take focus while open, so wait for them to close before deciding.
+        _title.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(CommitTitleIfUnfocused);
+        if (_title.ContextFlyout is { } titleMenu) titleMenu.Closed += (_, _) => CommitTitleIfUnfocused();
+        if (_title.SelectionFlyout is { } titleSelectionMenu) titleSelectionMenu.Closed += (_, _) => CommitTitleIfUnfocused();
+
+        _titleEditIcon = new Icon(IconPaths.Pencil, 16);
+        _titleEditButton = new Button
+        {
+            Content = _titleEditIcon,
+            Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4, 16, 0, 0),
+            Opacity = 0.7,
+            // Pressing it must not pull focus out of the title, or "Done" would first commit and then reopen editing.
+            AllowFocusOnInteraction = false,
+            IsTabStop = false,
+        };
+        _titleEditButton.Click += (_, _) =>
+        {
+            if (_editingTitle)
+            {
+                EndTitleEdit(true);
+                _focusSink.Focus(FocusState.Programmatic);
+            }
+            else BeginTitleEdit();
+        };
+        SetTitleLocked(true);
+
+        var titleRow = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.Children.Add(_title);
+        titleRow.Children.Add(_titleEditButton); Grid.SetColumn(_titleEditButton, 1);
+        _titleEditButton.HorizontalAlignment = HorizontalAlignment.Left;
 
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
@@ -170,7 +222,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _column.Children.Add(_title);
+        _column.Children.Add(titleRow);
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
@@ -435,6 +487,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _emptyState.Visibility = page is null ? Visibility.Visible : Visibility.Collapsed;
         if (page is not null)
         {
+            EndTitleEdit(true);
             _title.Text = page.Title;
             _dateLine.Text = page.CreatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy  h:mm tt");
             if (page.Blocks.Count == 0) page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Paragraph });
@@ -453,9 +506,51 @@ public sealed class PageEditor : Grid, IBlockHost
         _formatBar.Update(null);
     }
 
+    /// <summary>A new, untitled page opens with its title ready to type into.</summary>
     public void FocusTitleIfEmpty()
     {
-        if (_page is not null && string.IsNullOrEmpty(_page.Title)) _title.Focus(FocusState.Programmatic);
+        if (_page is not null && string.IsNullOrEmpty(_page.Title)) BeginTitleEdit();
+    }
+
+    private void BeginTitleEdit()
+    {
+        if (_page is null) return;
+        if (!_editingTitle)
+        {
+            _titleBeforeEdit = _title.Text;
+            _editingTitle = true;
+            SetTitleLocked(false);
+        }
+        _title.Focus(FocusState.Programmatic);
+        _title.SelectAll();
+    }
+
+    /// <summary>Locks the title again, keeping the typed name or (on Esc) putting the old one back.</summary>
+    private void EndTitleEdit(bool keep)
+    {
+        if (!_editingTitle) return;
+        _editingTitle = false;
+        if (!keep && _title.Text != _titleBeforeEdit) _title.Text = _titleBeforeEdit;
+        _title.Select(0, 0);
+        SetTitleLocked(true);
+    }
+
+    private void CommitTitleIfUnfocused()
+    {
+        if (!_editingTitle || _title.FocusState != FocusState.Unfocused) return;
+        if (_title.ContextFlyout?.IsOpen == true || _title.SelectionFlyout?.IsOpen == true) return;
+        EndTitleEdit(true);
+    }
+
+    private void SetTitleLocked(bool locked)
+    {
+        _title.IsReadOnly = locked;
+        // Locked, the title can't be clicked into, selected or tabbed to; taps fall through to the row behind it.
+        _title.IsHitTestVisible = !locked;
+        _title.IsTabStop = !locked;
+        _titleEditIcon.SetData(locked ? IconPaths.Pencil : IconPaths.Check);
+        ToolTipService.SetToolTip(_titleEditButton, locked ? "Rename page" : "Done");
+        AutomationProperties.SetName(_titleEditButton, locked ? "Rename page" : "Done renaming");
     }
 
     public void MarkDirty()
@@ -611,16 +706,42 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    /// <summary>
+    /// Clears a drawing area: its own strokes, plus any "write over text" ink lying mostly inside the area's bounds.
+    /// One undo brings both back, with annotations restored in their original order.
+    /// </summary>
     private void ClearInk(InkBlockView ink)
     {
-        if (ink.Block.Strokes.Count == 0) return;
+        var anns = _page?.Annotations;
+        var r = BoundsInColumn(ink);
+        var area = new RectF((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
+        var over = new List<(int Index, Stroke Stroke)>();
+        if (anns is not null)
+            for (int i = 0; i < anns.Count; i++)
+                if (InkGeometry.IsMostlyInside(anns[i], area)) over.Add((i, anns[i]));
+        if (ink.Block.Strokes.Count == 0 && over.Count == 0) return;
         ClearSelection();
         var old = ink.Block.Strokes.ToList();
-        ink.Block.Strokes.Clear();
-        ink.Redraw();
-        MarkDirty();
-        Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
-                  () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
+
+        void Apply()
+        {
+            ink.Block.Strokes.Clear();
+            if (anns is not null) foreach (var (_, st) in over) anns.Remove(st);
+            ink.Redraw();
+            _overlay.Invalidate();
+            MarkDirty();
+        }
+        void Revert()
+        {
+            ClearSelection();
+            ink.Block.Strokes.AddRange(old);
+            if (anns is not null) foreach (var (i, st) in over) anns.Insert(Math.Min(i, anns.Count), st);
+            ink.Redraw();
+            _overlay.Invalidate();
+            MarkDirty();
+        }
+        Apply();
+        Undo.Push(Revert, () => { ClearSelection(); Apply(); });
         FocusInk();
     }
 
@@ -812,7 +933,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 return;
             }
         }
-        if (direction < 0) _title.Focus(FocusState.Programmatic);
+        if (direction < 0 && _editingTitle) _title.Focus(FocusState.Programmatic);
     }
 
     public void ChangeType(TextBlockView view, BlockType type)
