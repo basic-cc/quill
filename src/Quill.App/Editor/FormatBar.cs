@@ -143,9 +143,7 @@ public sealed class FormatBar : UserControl
         ToolTipService.SetToolTip(_linkOpen, "Open link");
         _linkOpen.Click += async (_, _) =>
         {
-            var url = _linkUrl.Text.Trim();
-            if (!url.Contains("://") && !url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri)) await Launcher.LaunchUriAsync(uri);
+            if (Quill.Core.Text.Links.ToOpenableUri(_linkUrl.Text) is { } uri) await Launcher.LaunchUriAsync(uri);
         };
         foreach (var box in new[] { _linkText, _linkUrl })
             box.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) { ApplyLink(); e.Handled = true; } };

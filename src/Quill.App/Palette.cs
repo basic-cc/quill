@@ -6,17 +6,9 @@ using Color = Windows.UI.Color;
 namespace Quill.App;
 
 /// <summary>
-/// The app's own colours, for brushes assigned from C#.
-/// <para>
-/// <c>Application.Current.Resources["…Brush"]</c> always answers with the brush for the <em>application</em> theme
-/// (the Windows setting), not the theme the window asks for. So with Windows in dark mode and Quill set to light,
-/// every brush looked up that way was a dark-mode brush: dark toolbars under dark icons, near-white subtext on a
-/// light page. These brushes are shared instances whose colours are switched in place by <see cref="Apply"/>
-/// whenever the window's theme changes, so everything using them follows along without being rebuilt.
-/// </para>
-/// Light mode is a cold, quiet slate: grey chrome (title bar, sidebar, formatting bar, pen bar), a near-white page,
-/// and text and icons that meet WCAG AA (text 4.5:1, icons and control edges 3:1). Dark mode keeps the Fluent
-/// values the app was designed with.
+/// The app's own colours, for brushes assigned from C#. <c>Application.Current.Resources</c> follows the Windows
+/// theme, not the window's, so these shared brushes are recoloured in place by <see cref="Apply"/> when the window's
+/// theme changes. Light mode is a slate palette meeting WCAG AA; dark mode keeps the Fluent values.
 /// </summary>
 public static class Palette
 {

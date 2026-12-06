@@ -74,7 +74,8 @@ $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { 
 $artifact = if ($arch -eq 'ARM64') { 'Quill-ARM64' } else { 'Quill-x64' }
 
 Say "Checking $Repo for the newest successful build ($artifact)..."
-$runsJson = gh run list --repo $Repo --workflow build.yml --branch $Branch --status success --limit 1 --json databaseId,headSha,createdAt,displayTitle
+# --event push: only builds of commits pushed to main, never a pull request from a fork whose branch is also named main.
+$runsJson = gh run list --repo $Repo --workflow build.yml --branch $Branch --event push --status success --limit 1 --json databaseId,headSha,createdAt,displayTitle
 if ($LASTEXITCODE -ne 0) { Say 'Could not reach GitHub.' Red; Finish 1 }
 $run = ($runsJson | ConvertFrom-Json) | Select-Object -First 1
 if (-not $run) { Say 'No successful builds found yet.' Yellow; Finish 1 }

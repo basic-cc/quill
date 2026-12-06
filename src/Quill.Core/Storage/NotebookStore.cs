@@ -9,20 +9,11 @@ using Quill.Core.Model;
 namespace Quill.Core.Storage;
 
 /// <summary>
-/// All persistence for notebooks, sections, pages and blocks.
-/// <para>
-/// The notes are plain folders and files so they show up in File Explorer:
-/// <c>&lt;root&gt;\&lt;Notebook&gt;\&lt;Section&gt;\&lt;Page&gt;.quill</c>. A notebook or section folder holds a small hidden
-/// <c>.quill.json</c> (id, colour, sort order). Each page is one JSON file (see <see cref="PageFile"/>).
-/// The folder tree is the source of truth: renaming, moving or deleting things in Explorer is picked up by
-/// <see cref="Rescan"/>.
-/// </para>
-/// <para>
-/// A SQLite database (kept outside the notes folder, so cloud sync never touches it) holds settings, the full-text
-/// search index and a cache of page headers so start-up doesn't have to parse every page. It can be deleted at any
-/// time and is rebuilt from the files.
-/// </para>
-/// Thread-safe: every call takes a lock, so the UI thread and background backups can share it.
+/// All persistence for notebooks, sections, pages and blocks. Notes are plain folders and files
+/// (<c>&lt;root&gt;\&lt;Notebook&gt;\&lt;Section&gt;\&lt;Page&gt;.quill</c>, plus a hidden <c>.quill.json</c> per folder), and
+/// the folder tree is the source of truth (<see cref="Rescan"/> picks up changes made in Explorer). A SQLite database
+/// outside the notes folder holds settings, the search index and a header cache; it can be deleted and rebuilt.
+/// Thread-safe: every call takes a lock.
 /// </summary>
 public sealed class NotebookStore : IDisposable
 {
@@ -587,7 +578,7 @@ public sealed class NotebookStore : IDisposable
     /// <summary>PNG preview of a page, or null if it couldn't be drawn (a preview must never stop a save).</summary>
     private byte[]? RenderPreview(Page page)
     {
-        try { return PagePreview.Render(page, rel => Path.Combine(AttachmentsPath, rel)); }
+        try { return PagePreview.Render(page, rel => Library.ResolveAttachment(AttachmentsPath, rel)); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             PreviewError?.Invoke(ex);
