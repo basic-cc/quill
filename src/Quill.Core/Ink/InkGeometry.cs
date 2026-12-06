@@ -165,6 +165,28 @@ public static class InkGeometry
     /// <summary>Freehand writing (pressure strokes), as opposed to shapes, straight lines and highlights.</summary>
     public static bool IsHandwriting(Stroke s) => !s.Uniform && s.Tool != StrokeTool.Highlighter;
 
+    /// <summary>How close (degrees) a line must be to horizontal, vertical or 45° before it snaps there.</summary>
+    public const float LineSnapDegrees = 6f;
+
+    /// <summary>
+    /// Snaps the end of a line from (x1,y1) to the nearest multiple of 45° when it is within
+    /// <see cref="LineSnapDegrees"/> of it, keeping the line's length. Otherwise returns the end unchanged.
+    /// </summary>
+    public static (float X, float Y) SnapLineEnd(float x1, float y1, float x2, float y2, float toleranceDegrees = LineSnapDegrees)
+    {
+        float dx = x2 - x1, dy = y2 - y1;
+        var len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-3f) return (x2, y2);
+        var step = MathF.PI / 4;
+        var ang = MathF.Atan2(dy, dx);
+        var snapped = MathF.Round(ang / step) * step;
+        if (MathF.Abs(ang - snapped) > toleranceDegrees * MathF.PI / 180) return (x2, y2);
+        // Exact axis values for 0/90/180/270 so the line is pixel-straight.
+        var cos = MathF.Round(MathF.Cos(snapped), 6);
+        var sin = MathF.Round(MathF.Sin(snapped), 6);
+        return (x1 + len * cos, y1 + len * sin);
+    }
+
     /// <summary>Builds the point list for a shape dragged from (x1,y1) to (x2,y2).</summary>
     public static List<StrokePoint> Shape(ShapeKind kind, float x1, float y1, float x2, float y2)
     {
