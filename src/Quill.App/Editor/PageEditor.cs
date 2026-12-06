@@ -3,6 +3,7 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -32,18 +33,30 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
+    private readonly Button _titleEditButton;
+    private readonly Icon _titleEditIcon;
+    private bool _editingTitle;
+    private string _titleBeforeEdit = "";
     private readonly TextBlock _dateLine;
     private readonly Border _bottomSpacer;
     private readonly CanvasVirtualControl _overlay;
+    // Invisible touch targets over shapes, the selection frame and its handles (see SyncTouchTargets).
+    private readonly Canvas _shapeTargets = new() { Background = null };
+    private readonly Canvas _handleTargets = new() { Background = null };
+    private readonly List<Border> _handleBorders = new();
+    private readonly Border _frameTarget = NewTouchTarget();
+    private int _shapeTargetsKey;
     /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
     private const double OverlayBleed = 160;
     private double _wheelTarget = double.NaN;
+    /// <summary>Where an animated zoom is heading (NaN when idle), so quick wheel notches build on each other.</summary>
+    private double _zoomTarget = double.NaN, _zoomTargetH, _zoomTargetV;
     private readonly Grid _inputLayer;
     private readonly InkToolbar _toolbar;
     private readonly ContentControl _focusSink = new()
@@ -55,6 +68,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Grid _scrollContent;
     private readonly Grid _emptyState;
     private readonly DispatcherQueueTimer _saveTimer;
+    private readonly DispatcherQueueTimer _previewTimer;
+    private int _previewRunning;
     private readonly DispatcherQueueTimer _recognizeTimer;
     private readonly HashSet<Block> _recognizeQueue = new();
     private readonly List<IBlockView> _views = new();
@@ -82,11 +97,15 @@ public sealed class PageEditor : Grid, IBlockHost
     private bool _freshShape;
     private const int LineEndHandle = 100; // _resizeHandle values 100/101: dragging a line's first/last point
 
-    // Pen barrel button: double-press (while hovering) swaps eraser and last tool.
-    private bool _barrelDown;
-    private long _lastBarrelPress;
-
     // Resize handles on the selection
+    private (float X, float Y) _rotateCenter;
+    private float _rotateStartAngle, _rotateBaseAngle;
+    // How far the current selection has been turned: its frame and handles turn with it.
+    private float _selAngle;
+    /// <summary>When a finger or mouse last grabbed or let go of the selection (see BlockFocused).</summary>
+    private long _selectionTouchedAt;
+    /// <summary>The finger whose tap outside the selection is deselecting it (see TryTouchSelect).</summary>
+    private uint? _dismissPointer;
     private int _resizeHandle;
     private (float X, float Y) _resizeAnchor, _resizeGrab;
     private Dictionary<object, (float X, float Y)> _resizeOffsets = new();
@@ -137,8 +156,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _formatBar = new FormatBar(this);
         Children.Add(_formatBar);
         // The formatting bar hides while the pen is in use; typing brings it back.
-        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => _formatBar.SetHiddenForPen(false)), true);
+        // Tool shortcut keys (Q, T, ...) aren't typing, so they leave it hidden.
+        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => { if (ToolShortcuts.IsTyping(XamlRoot)) _formatBar.SetHiddenForPen(false); }), true);
 
+        // The title is read-only until its pencil button is pressed. Selecting it used to look like selecting body text,
+        // but the formatting bar never applies to the title, which confused people.
         _title = new TextBox
         {
             PlaceholderText = "Untitled page",
@@ -147,6 +169,7 @@ public sealed class PageEditor : Grid, IBlockHost
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
             TextWrapping = TextWrapping.Wrap,
+            MaxWidth = PageLayout.ContentWidth - 48,
         };
         _title.TextChanged += (_, _) =>
         {
@@ -159,10 +182,54 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             if (e.Key is VirtualKey.Enter or VirtualKey.Down)
             {
+                EndTitleEdit(true);
                 FocusNeighbour(null, 1, false);
                 e.Handled = true;
             }
+            else if (e.Key == VirtualKey.Escape)
+            {
+                EndTitleEdit(false);
+                _focusSink.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
         };
+        // Leaving the title (tapping the page, the pen, another control) keeps the new name. The text box's own
+        // menus take focus while open, so wait for them to close before deciding.
+        _title.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(CommitTitleIfUnfocused);
+        if (_title.ContextFlyout is { } titleMenu) titleMenu.Closed += (_, _) => CommitTitleIfUnfocused();
+        if (_title.SelectionFlyout is { } titleSelectionMenu) titleSelectionMenu.Closed += (_, _) => CommitTitleIfUnfocused();
+
+        _titleEditIcon = new Icon(IconPaths.Pencil, 16);
+        _titleEditButton = new Button
+        {
+            Content = _titleEditIcon,
+            Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4, 16, 0, 0),
+            Opacity = 0.7,
+            // Pressing it must not pull focus out of the title, or "Done" would first commit and then reopen editing.
+            AllowFocusOnInteraction = false,
+            IsTabStop = false,
+        };
+        _titleEditButton.Click += (_, _) =>
+        {
+            if (_editingTitle)
+            {
+                EndTitleEdit(true);
+                _focusSink.Focus(FocusState.Programmatic);
+            }
+            else BeginTitleEdit();
+        };
+        SetTitleLocked(true);
+
+        var titleRow = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.Children.Add(_title);
+        titleRow.Children.Add(_titleEditButton); Grid.SetColumn(_titleEditButton, 1);
+        _titleEditButton.HorizontalAlignment = HorizontalAlignment.Left;
 
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
@@ -174,13 +241,27 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _column.Children.Add(_title);
+        _column.Children.Add(titleRow);
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
         _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+        // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
+        // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
+        _column.BringIntoViewRequested += (_, a) =>
+        {
+            if (_gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection || _dismissPointer is not null
+                || Environment.TickCount64 - _selectionTouchedAt < 600)
+                a.Handled = true;
+        };
 
-        _scrollContent = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) };
+        // Centred (but at least viewport-wide) so that when zoomed out below 100% the page shrinks into the middle
+        // instead of hugging the left edge.
+        _scrollContent = new Grid
+        {
+            Children = { _column }, Padding = new Thickness(16, 0, 16, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+        };
         _scroll = new ScrollViewer
         {
             Content = _scrollContent,
@@ -193,8 +274,15 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         _scroll.ViewChanged += (_, e) =>
         {
-            if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; }
+            if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
+        _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
+            (_, _) => _scrollContent.MinWidth = Math.Max(0, _scroll.ViewportWidth));
+        // Ctrl+wheel with a mouse or touchpad: the ScrollViewer's built-in wheel zoom doesn't keep the point under the
+        // pointer still, so take it over (the content sees the wheel before the ScrollViewer does).
+        // handledEventsToo: a text box's own scroller may already have marked the wheel handled.
+        _scrollContent.AddHandler(PointerWheelChangedEvent,
+            new PointerEventHandler((_, e) => { if (TryWheelZoom(e)) e.Handled = true; }), true);
         viewport.Children.Add(_scroll);
 
         // Pen detection: watch every pointer event (even ones text boxes already handled).
@@ -202,6 +290,16 @@ public sealed class PageEditor : Grid, IBlockHost
         _scroll.AddHandler(PointerEnteredEvent, new PointerEventHandler(OnPagePointer), true);
         _scroll.AddHandler(PointerExitedEvent, new PointerEventHandler((_, _) => UpdateInkHover(null)), true);
         _scroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPagePointerPressed), true);
+        // When a deselecting finger lifts, the text box under it takes focus: keep the page still for a moment.
+        PointerEventHandler endDismiss = (_, e) =>
+        {
+            if (_dismissPointer != e.Pointer.PointerId) return;
+            _dismissPointer = null;
+            _selectionTouchedAt = Environment.TickCount64;
+        };
+        _scroll.AddHandler(PointerReleasedEvent, endDismiss, true);
+        _scroll.AddHandler(PointerCanceledEvent, endDismiss, true);
+        _scroll.AddHandler(PointerCaptureLostEvent, endDismiss, true);
 
         // The overlay (ink on top of text, live strokes, selection frames) lives inside the scrolled content, so it
         // moves with the page on the compositor. Redrawing a fixed viewport-sized canvas on every scroll event
@@ -216,11 +314,25 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_overlay);
         SetRowSpan(_overlay, 4);
 
+        // A finger on a shape or a handle used to start the ScrollViewer's own panning before our press handler
+        // could stop it: the page jumped and the shape didn't move, and handles only worked with a pen or mouse.
+        // These targets sit over shapes, the selection frame and each handle, and opt out of system manipulation,
+        // so a touch that starts on one never pans and reaches TryTouchSelect instead.
+        Canvas.SetZIndex(_shapeTargets, 11);
+        _column.Children.Add(_shapeTargets);
+        SetRowSpan(_shapeTargets, 4);
+        Canvas.SetZIndex(_handleTargets, 12);
+        _column.Children.Add(_handleTargets);
+        SetRowSpan(_handleTargets, 4);
+        _frameTarget.CornerRadius = new CornerRadius(0);
+        _frameTarget.Visibility = Visibility.Collapsed;
+        _handleTargets.Children.Add(_frameTarget);
+
         _inputLayer = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false };
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
         _inputLayer.PointerMoved += (_, e) =>
         {
-            if (_gesture == Gesture.None) { TrackBarrel(e); UpdateInkHover(ToPoint(e.GetCurrentPoint(_column))); }
+            if (_gesture == Gesture.None) UpdateInkHover(ToPoint(e.GetCurrentPoint(_column)));
             ContinueInput(e);
         };
         _inputLayer.PointerReleased += (_, e) => EndInput(e);
@@ -233,13 +345,8 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         _inputLayer.PointerWheelChanged += (_, e) =>
         {
+            if (TryWheelZoom(e)) { e.Handled = true; return; }
             var delta = e.GetCurrentPoint(_inputLayer).Properties.MouseWheelDelta;
-            if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
-            {
-                ZoomBy(delta > 0 ? 1.1 : 1 / 1.1, e.GetCurrentPoint(_scroll).Position);
-                e.Handled = true;
-                return;
-            }
             // Scroll smoothly like the ScrollViewer itself would; successive notches add to the running target.
             var props = e.GetCurrentPoint(_inputLayer).Properties;
             var from = double.IsNaN(_wheelTarget) ? _scroll.VerticalOffset : _wheelTarget;
@@ -292,6 +399,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _saveTimer.IsRepeating = false;
         _saveTimer.Tick += (_, _) => Save();
 
+        // The Explorer preview picture is drawn in the background once writing pauses, never during a save.
+        _previewTimer = dq.CreateTimer();
+        _previewTimer.Interval = TimeSpan.FromSeconds(3);
+        _previewTimer.IsRepeating = false;
+        _previewTimer.Tick += (_, _) => RefreshPreviewsInBackground();
+
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
@@ -316,6 +429,7 @@ public sealed class PageEditor : Grid, IBlockHost
         AddZoomAccelerator(VirtualKey.Subtract, () => ZoomBy(1 / 1.25));
         AddZoomAccelerator(VirtualKey.Number0, () => ZoomTo(1));
         AddZoomAccelerator(VirtualKey.NumberPad0, () => ZoomTo(1));
+        AddToolShortcuts();
 
         Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
     }
@@ -336,18 +450,44 @@ public sealed class PageEditor : Grid, IBlockHost
         KeyboardAccelerators.Add(acc);
     }
 
+    /// <summary>Ctrl+wheel zooms in or out around the mouse pointer. Returns false (doing nothing) without Ctrl.</summary>
+    private bool TryWheelZoom(PointerRoutedEventArgs e)
+    {
+        if (_page is null || !e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)) return false;
+        var point = e.GetCurrentPoint(_scroll);
+        var delta = point.Properties.MouseWheelDelta;
+        if (delta == 0) return true;
+        // A mouse notch is 120; touchpads send smaller steps, so scale to keep their zoom smooth.
+        ZoomBy(Math.Pow(1.1, delta / 120.0), point.Position);
+        return true;
+    }
+
     /// <summary>Zooms by <paramref name="factor"/>, keeping the point <paramref name="anchor"/> (viewport coordinates; default: centre) still.</summary>
-    public void ZoomBy(double factor, Point? anchor = null) => ZoomTo(_scroll.ZoomFactor * factor, anchor);
+    public void ZoomBy(double factor, Point? anchor = null)
+        => ZoomTo((double.IsNaN(_zoomTarget) ? _scroll.ZoomFactor : _zoomTarget) * factor, anchor);
 
     public void ZoomTo(double zoom, Point? anchor = null)
     {
-        var z = _scroll.ZoomFactor;
+        // Build on an animation that's still running, so fast wheel notches don't lose ground or drift.
+        var animating = !double.IsNaN(_zoomTarget);
+        var z = animating ? _zoomTarget : _scroll.ZoomFactor;
+        var h0 = animating ? _zoomTargetH : _scroll.HorizontalOffset;
+        var v0 = animating ? _zoomTargetV : _scroll.VerticalOffset;
         var nz = (float)Math.Clamp(zoom, MinZoom, MaxZoom);
         if (Math.Abs(nz - 1) < 0.03) nz = 1; // snap to 100%
-        var a = anchor ?? new Point(_scroll.ViewportWidth / 2, _scroll.ViewportHeight / 2);
-        var h = (_scroll.HorizontalOffset + a.X) / z * nz - a.X;
-        var v = (_scroll.VerticalOffset + a.Y) / z * nz - a.Y;
-        _scroll.ChangeView(Math.Max(0, h), Math.Max(0, v), nz, false);
+        double vw = _scroll.ViewportWidth, vh = _scroll.ViewportHeight;
+        var a = anchor ?? new Point(vw / 2, vh / 2);
+        double cw = _scrollContent.ActualWidth, ch = _scrollContent.ActualHeight;
+        // Content narrower than the viewport is centred, which shifts it right by this much.
+        double Shift(double zf) => Math.Max(0, (vw - cw * zf) / 2);
+        // The content point under the anchor now, then the offsets that put it under the anchor at the new zoom.
+        var cx = (h0 + a.X - Shift(z)) / z;
+        var cy = (v0 + a.Y) / z;
+        var h = Math.Clamp(cx * nz + Shift(nz) - a.X, 0, Math.Max(0, cw * nz - vw));
+        var v = Math.Clamp(cy * nz - a.Y, 0, Math.Max(0, ch * nz - vh));
+        if (nz == _scroll.ZoomFactor && !animating) { _scroll.ChangeView(h, v, null, false); return; }
+        _zoomTarget = nz; _zoomTargetH = h; _zoomTargetV = v;
+        if (!_scroll.ChangeView(h, v, nz, false)) _zoomTarget = double.NaN;
     }
 
     private void OnZoomSettled()
@@ -356,6 +496,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _zoomPill.Content = $"{Math.Round(z * 100)}%";
         _zoomPill.Visibility = Math.Abs(z - 1) > 0.005 ? Visibility.Visible : Visibility.Collapsed;
         UpdateInkResolution();
+        SyncTouchTargets(); // the grab size is in screen pixels
     }
 
     /// <summary>
@@ -424,11 +565,98 @@ public sealed class PageEditor : Grid, IBlockHost
         KeyboardAccelerators.Add(acc);
     }
 
+    // =====================================================================================  single-key tool shortcuts
+
+    /// <summary>Q pen, H highlighter, E eraser, L line, T shape, S select, 1-3 sizes, W write over text, ? help.</summary>
+    private void AddToolShortcuts()
+    {
+        AddToolKey(VirtualKey.Q, () => Tools.SetTool(InkTool.Pen));
+        AddToolKey(VirtualKey.H, () => Tools.SetTool(InkTool.Highlighter));
+        AddToolKey(VirtualKey.E, () => Tools.SetTool(InkTool.Eraser));
+        AddToolKey(VirtualKey.L, () => Tools.SetTool(InkTool.Line));
+        // Pressing T again steps through the shapes, S again flips between lasso and rectangle select.
+        AddToolKey(VirtualKey.T, () =>
+        {
+            if (Tools.Tool != InkTool.Shape) { Tools.SetTool(InkTool.Shape); return; }
+            Tools.SetShape(Tools.Shape switch
+            {
+                ShapeKind.Rectangle => ShapeKind.Ellipse,
+                ShapeKind.Ellipse => ShapeKind.Triangle,
+                ShapeKind.Triangle => ShapeKind.Arrow,
+                _ => ShapeKind.Rectangle,
+            });
+        });
+        AddToolKey(VirtualKey.S, () =>
+        {
+            if (Tools.Tool != InkTool.Lasso) Tools.SetTool(InkTool.Lasso);
+            else Tools.SetLassoMode(Tools.LassoMode == LassoMode.Freeform ? LassoMode.Rectangle : LassoMode.Freeform);
+        });
+        AddToolKey(VirtualKey.W, () =>
+        {
+            Tools.SetWriteOverText(!Tools.WriteOverText);
+            Message?.Invoke(Tools.WriteOverText ? "Writing on top of text" : "Writing only in drawing areas", InfoBarSeverity.Informational);
+        });
+        foreach (var (key, index) in ToolShortcuts.SizeKeys)
+            AddToolKey(key, () => SelectSize(index));
+        AddToolKey((VirtualKey)191, () => _ = ShowShortcutsAsync(), VirtualKeyModifiers.Shift); // "?" (Shift + /)
+        AddToolKey(VirtualKey.F1, () => _ = ShowShortcutsAsync());
+    }
+
+    private void SelectSize(int index)
+    {
+        switch (Tools.Tool)
+        {
+            case InkTool.Highlighter: Tools.SelectHighlighterSize(index); break;
+            case InkTool.Eraser: Tools.SelectEraserSize(index); break;
+            case InkTool.Lasso: return;
+            default: Tools.SelectPenSize(index); break; // pen, line and shape all follow the pen size
+        }
+        string[] names = { "Fine", "Medium", "Bold" };
+        Message?.Invoke($"{names[index]} size", InfoBarSeverity.Informational);
+    }
+
+    /// <summary>A shortcut that never fires while a text box has focus, so the key types as usual.</summary>
+    private void AddToolKey(VirtualKey key, Action action, VirtualKeyModifiers mods = VirtualKeyModifiers.None)
+    {
+        var acc = new KeyboardAccelerator { Key = key, Modifiers = mods };
+        acc.Invoked += (_, args) =>
+        {
+            if (_page is null || Visibility != Visibility.Visible || ToolShortcuts.IsTyping(XamlRoot)) { args.Handled = false; return; }
+            action();
+            args.Handled = true;
+        };
+        KeyboardAccelerators.Add(acc);
+    }
+
+    private bool _shortcutsOpen;
+
+    private async Task ShowShortcutsAsync()
+    {
+        if (_shortcutsOpen || XamlRoot is null) return;
+        _shortcutsOpen = true;
+        try
+        {
+            var dlg = new ContentDialog
+            {
+                Title = "Keyboard shortcuts",
+                Content = new ScrollViewer { Content = ToolShortcuts.Panel(), MaxHeight = 520 },
+                CloseButtonText = "Close",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
+            };
+            await dlg.ShowAsync();
+        }
+        catch (Exception ex) { App.Log("Shortcuts dialog failed: " + ex.Message); }
+        finally { _shortcutsOpen = false; }
+    }
+
     // =====================================================================================  page loading / saving
 
     public void LoadPage(Page? page)
     {
         Save();
+        RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
         Undo.Clear();
         _page = page;
@@ -439,6 +667,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _emptyState.Visibility = page is null ? Visibility.Visible : Visibility.Collapsed;
         if (page is not null)
         {
+            EndTitleEdit(true);
             _title.Text = page.Title;
             _dateLine.Text = page.CreatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy  h:mm tt");
             if (page.Blocks.Count == 0) page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Paragraph });
@@ -457,9 +686,51 @@ public sealed class PageEditor : Grid, IBlockHost
         _formatBar.Update(null);
     }
 
+    /// <summary>A new, untitled page opens with its title ready to type into.</summary>
     public void FocusTitleIfEmpty()
     {
-        if (_page is not null && string.IsNullOrEmpty(_page.Title)) _title.Focus(FocusState.Programmatic);
+        if (_page is not null && string.IsNullOrEmpty(_page.Title)) BeginTitleEdit();
+    }
+
+    private void BeginTitleEdit()
+    {
+        if (_page is null) return;
+        if (!_editingTitle)
+        {
+            _titleBeforeEdit = _title.Text;
+            _editingTitle = true;
+            SetTitleLocked(false);
+        }
+        _title.Focus(FocusState.Programmatic);
+        _title.SelectAll();
+    }
+
+    /// <summary>Locks the title again, keeping the typed name or (on Esc) putting the old one back.</summary>
+    private void EndTitleEdit(bool keep)
+    {
+        if (!_editingTitle) return;
+        _editingTitle = false;
+        if (!keep && _title.Text != _titleBeforeEdit) _title.Text = _titleBeforeEdit;
+        _title.Select(0, 0);
+        SetTitleLocked(true);
+    }
+
+    private void CommitTitleIfUnfocused()
+    {
+        if (!_editingTitle || _title.FocusState != FocusState.Unfocused) return;
+        if (_title.ContextFlyout?.IsOpen == true || _title.SelectionFlyout?.IsOpen == true) return;
+        EndTitleEdit(true);
+    }
+
+    private void SetTitleLocked(bool locked)
+    {
+        _title.IsReadOnly = locked;
+        // Locked, the title can't be clicked into, selected or tabbed to; taps fall through to the row behind it.
+        _title.IsHitTestVisible = !locked;
+        _title.IsTabStop = !locked;
+        _titleEditIcon.SetData(locked ? IconPaths.Pencil : IconPaths.Check);
+        ToolTipService.SetToolTip(_titleEditButton, locked ? "Rename page" : "Done");
+        AutomationProperties.SetName(_titleEditButton, locked ? "Rename page" : "Done renaming");
     }
 
     public void MarkDirty()
@@ -471,6 +742,10 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Writes pending changes to the database now.</summary>
+    /// <remarks>
+    /// Saves skip drawing the Explorer preview picture (a Skia render and PNG encode that used to run on the UI thread
+    /// every time you paused writing); it is drawn in the background a few seconds later instead.
+    /// </remarks>
     public void Save()
     {
         _saveTimer.Stop();
@@ -478,14 +753,38 @@ public sealed class PageEditor : Grid, IBlockHost
         try
         {
             SyncBlockOrder();
-            App.Library.Store.SavePage(_page);
+            App.Library.Store.SavePage(_page, touch: true, preview: false);
             _dirty = false;
+            _previewTimer.Stop();
+            _previewTimer.Start();
         }
         catch (Exception ex)
         {
             App.Log("Save failed: " + ex);
             Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>Draws the preview pictures of pages saved since their last one, on a background thread.</summary>
+    private void RefreshPreviewsInBackground()
+    {
+        var store = App.Library.Store;
+        if (store.StalePreviews().Count == 0) return;
+        if (Interlocked.Exchange(ref _previewRunning, 1) == 1) { _previewTimer.Start(); return; } // one run at a time
+        _ = Task.Run(() =>
+        {
+            try { foreach (var id in store.StalePreviews()) store.RefreshPreview(id); }
+            catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
+            finally { Volatile.Write(ref _previewRunning, 0); }
+        });
+    }
+
+    /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>
+    public void FlushPreview()
+    {
+        _previewTimer.Stop();
+        try { foreach (var id in App.Library.Store.StalePreviews()) App.Library.Store.RefreshPreview(id); }
+        catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
     }
 
     private void SyncBlockOrder()
@@ -615,16 +914,42 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    /// <summary>
+    /// Clears a drawing area: its own strokes, plus any "write over text" ink lying mostly inside the area's bounds.
+    /// One undo brings both back, with annotations restored in their original order.
+    /// </summary>
     private void ClearInk(InkBlockView ink)
     {
-        if (ink.Block.Strokes.Count == 0) return;
+        var anns = _page?.Annotations;
+        var r = BoundsInColumn(ink);
+        var area = new RectF((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
+        var over = new List<(int Index, Stroke Stroke)>();
+        if (anns is not null)
+            for (int i = 0; i < anns.Count; i++)
+                if (InkGeometry.IsMostlyInside(anns[i], area)) over.Add((i, anns[i]));
+        if (ink.Block.Strokes.Count == 0 && over.Count == 0) return;
         ClearSelection();
         var old = ink.Block.Strokes.ToList();
-        ink.Block.Strokes.Clear();
-        ink.Redraw();
-        MarkDirty();
-        Undo.Push(() => { ink.Block.Strokes.AddRange(old); ink.Redraw(); MarkDirty(); },
-                  () => { ink.Block.Strokes.Clear(); ink.Redraw(); MarkDirty(); });
+
+        void Apply()
+        {
+            ink.Block.Strokes.Clear();
+            if (anns is not null) foreach (var (_, st) in over) anns.Remove(st);
+            ink.Redraw();
+            _overlay.Invalidate();
+            MarkDirty();
+        }
+        void Revert()
+        {
+            ClearSelection();
+            ink.Block.Strokes.AddRange(old);
+            if (anns is not null) foreach (var (i, st) in over) anns.Insert(Math.Min(i, anns.Count), st);
+            ink.Redraw();
+            _overlay.Invalidate();
+            MarkDirty();
+        }
+        Apply();
+        Undo.Push(Revert, () => { ClearSelection(); Apply(); });
         FocusInk();
     }
 
@@ -726,7 +1051,11 @@ public sealed class PageEditor : Grid, IBlockHost
     public void BlockFocused(IBlockView view)
     {
         _focused = view;
-        if (_selection.Count > 0) ClearSelection();
+        // A mouse or finger press on the selection also lands on the text box under it, which takes focus a moment
+        // later. That used to clear the selection right after a handle drag (or even mid-drag).
+        var touchedSelection = _gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection
+            || Environment.TickCount64 - _selectionTouchedAt < 600;
+        if (_selection.Count > 0 && !touchedSelection) ClearSelection();
         if (view is not TextBlockView) _formatBar.Update(null);
         else _formatBar.SetHiddenForPen(false);
     }
@@ -816,7 +1145,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 return;
             }
         }
-        if (direction < 0) _title.Focus(FocusState.Programmatic);
+        if (direction < 0 && _editingTitle) _title.Focus(FocusState.Programmatic);
     }
 
     public void ChangeType(TextBlockView view, BlockType type)
@@ -1031,7 +1360,6 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             SetInputLayer(true);
             _formatBar.SetHiddenForPen(true);
-            if (_gesture == Gesture.None) TrackBarrel(e);
         }
         else if (_gesture == Gesture.None)
         {
@@ -1056,26 +1384,6 @@ public sealed class PageEditor : Grid, IBlockHost
             _formatBar.SetHiddenForPen(false);
             TryTouchSelect(e);
         }
-    }
-
-    /// <summary>
-    /// Double-pressing the pen's barrel button while hovering swaps between the eraser and the last tool
-    /// (like double-tapping an Apple Pencil). Presses while the pen touches the page are ignored here.
-    /// </summary>
-    private void TrackBarrel(PointerRoutedEventArgs e)
-    {
-        if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) return;
-        var pressed = e.GetCurrentPoint(this).Properties.IsBarrelButtonPressed;
-        if (pressed == _barrelDown) return;
-        _barrelDown = pressed;
-        if (!pressed || e.Pointer.IsInContact) return;
-        var now = Environment.TickCount64;
-        if (now - _lastBarrelPress < 450)
-        {
-            _lastBarrelPress = 0;
-            if (Tools.DoublePressSwapsEraser) Tools.SwapEraser();
-        }
-        else _lastBarrelPress = now;
     }
 
     private bool AcceptsDevice(PointerRoutedEventArgs e) =>
@@ -1176,19 +1484,37 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
             var touch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch;
-            var hit = HitStroke(p, (touch ? 18f : 8f) / Math.Max(0.25f, _scroll.ZoomFactor));
+            var onShapeTarget = e.OriginalSource is FrameworkElement { Tag: var tag } && tag == ShapeTargetTag;
+            var hit = HitStroke(p, (onShapeTarget ? TouchGrab : touch ? 18f : 8f) / Math.Max(0.25f, _scroll.ZoomFactor));
             if (hit is null)
             {
-                if (_selection.Count > 0) ClearSelection();
-                return;
+                if (_selection.Count > 0)
+                {
+                    // A finger tapping outside the selection deselects it. The text box under the finger focuses
+                    // when it lifts, and the ScrollViewer used to scroll to it: the page jumped after a resize.
+                    if (touch) _dismissPointer = e.Pointer.PointerId;
+                    ClearSelection();
+                }
+                if (!StartsMouseRectSelect(e, p)) return;
             }
-            SelectAround(hit.Value);
-            _gesture = Gesture.MoveSelection;
-            _moveDx = _moveDy = 0;
+            else
+            {
+                SelectAround(hit.Value);
+                _gesture = Gesture.MoveSelection;
+                _moveDx = _moveDy = 0;
+            }
         }
 
+        if (_gesture != Gesture.Lasso) _selectionTouchedAt = Environment.TickCount64;
         SetInputLayer(true);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
+        {
+            // Stop any pan that already started from under the finger (this must be called on an element
+            // inside the ScrollViewer), before locking scrolling, so the page doesn't jump.
+            (e.OriginalSource as UIElement ?? _column).CancelDirectManipulations();
+        }
         Capture(e, pp);
+        if (_gesture == Gesture.Lasso) _live.Add(p); // Capture cleared it
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
         {
             // Keep the finger from panning the page while it drags the selection.
@@ -1199,6 +1525,127 @@ public sealed class PageEditor : Grid, IBlockHost
         e.Handled = true;
         _overlay.Invalidate();
     }
+
+    // A mouse rectangle select that started on the empty space below the page (a click there still adds a line).
+    private bool _mouseRectFromSpacer;
+
+    /// <summary>
+    /// A mouse press on the page that isn't on text or a control (blank space, a drawing area) starts a rectangle
+    /// select, like a desktop: drag a box around ink to select it. Presses on text keep selecting text.
+    /// </summary>
+    private bool StartsMouseRectSelect(PointerRoutedEventArgs e, StrokePoint p)
+    {
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return false;
+        if (e.Handled) return false; // a text box, button or other control already took the press
+        _mouseRectFromSpacer = false;
+        for (var d = e.OriginalSource as DependencyObject; d is not null && d != _scroll; d = VisualTreeHelper.GetParent(d))
+        {
+            if (d is TextBox or RichEditBox or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return false;
+            if (d == _bottomSpacer) _mouseRectFromSpacer = true;
+        }
+        _gesture = Gesture.Lasso;
+        _rectSelect = true;
+        _shapeStart = p;
+        return true;
+    }
+
+    /// <summary>Screen pixels around a handle or shape that a finger can grab (TryBeginSelectionEdit's touch zone).</summary>
+    private const float TouchGrab = 26;
+
+    private static Border NewTouchTarget() => new()
+    {
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        CornerRadius = new CornerRadius(999),
+        // Anything but System: the ScrollViewer won't pan or zoom for a contact that starts here.
+        ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY,
+    };
+
+    /// <summary>
+    /// Keeps invisible touch targets over every shape and line, and over the selection's frame and handles,
+    /// so touch on them moves or resizes ink instead of panning the page.
+    /// </summary>
+    private void SyncTouchTargets()
+    {
+        if (_page is null) return;
+        Point o; // column coordinates -> canvas coordinates (the column's padding)
+        try { o = _column.TransformToVisual(_handleTargets).TransformPoint(new Point(0, 0)); }
+        catch { return; }
+        var zoom = Math.Max(0.25f, _scroll.ZoomFactor);
+        var r = TouchGrab / zoom; // column units (the column is zoomed)
+
+        // Selection handles and frame.
+        var handles = _selection.Count > 0 ? SelectionHandlePoints() : Array.Empty<(float X, float Y)>();
+        if (RotateHandlePoint() is { } rot) handles = handles.Append(rot).ToArray();
+        while (_handleBorders.Count > handles.Length)
+        {
+            _handleTargets.Children.Remove(_handleBorders[^1]);
+            _handleBorders.RemoveAt(_handleBorders.Count - 1);
+        }
+        while (_handleBorders.Count < handles.Length)
+        {
+            var t = NewTouchTarget();
+            Canvas.SetZIndex(t, 1);
+            _handleBorders.Add(t);
+            _handleTargets.Children.Add(t);
+        }
+        for (int i = 0; i < handles.Length; i++)
+        {
+            var t = _handleBorders[i];
+            t.Width = t.Height = 2 * r;
+            Canvas.SetLeft(t, handles[i].X - r + o.X);
+            Canvas.SetTop(t, handles[i].Y - r + o.Y);
+        }
+        if (_selection.Count > 0 && !_freshShape && !IsLineSelection)
+        {
+            var f = SelectionFrameLocal().Inflate(6);
+            var (fx, fy) = InkGeometry.Rotate(f.X, f.Y, _selAngle);
+            _frameTarget.Width = Math.Max(0, f.Width);
+            _frameTarget.Height = Math.Max(0, f.Height);
+            Canvas.SetLeft(_frameTarget, fx + o.X);
+            Canvas.SetTop(_frameTarget, fy + o.Y);
+            _frameTarget.RenderTransform = new RotateTransform { Angle = _selAngle * 180 / Math.PI };
+            _frameTarget.Visibility = Visibility.Visible;
+        }
+        else _frameTarget.Visibility = Visibility.Collapsed;
+
+        // Shapes and lines: a transparent outline as wide as the touch grab zone. Rebuilt only when one changes.
+        var shapes = new List<(Stroke S, float Ox, float Oy)>();
+        var key = new HashCode();
+        key.Add(zoom); key.Add(o.X); key.Add(o.Y);
+        foreach (var (owner, _, ox, oy) in InkOwners())
+            foreach (var st in owner)
+            {
+                if (InkGeometry.IsHandwriting(st) || st.Tool == StrokeTool.Highlighter || st.Points.Count < 2) continue;
+                shapes.Add((st, ox, oy));
+                key.Add(st); key.Add(ox); key.Add(oy); key.Add(st.Points.Count);
+                key.Add(st.Points[0].X); key.Add(st.Points[0].Y); key.Add(st.Points[^1].X); key.Add(st.Points[^1].Y);
+            }
+        // Don't swap targets out from under a finger mid-drag (a removed element can hand the contact back to the
+        // ScrollViewer); EndInput redraws, which rebuilds them.
+        if (_gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection) return;
+        var k = key.ToHashCode();
+        if (k == _shapeTargetsKey && _shapeTargets.Children.Count == shapes.Count) return;
+        _shapeTargetsKey = k;
+        _shapeTargets.Children.Clear();
+        var brush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var (st, ox, oy) in shapes)
+        {
+            var seg = new PolyLineSegment();
+            foreach (var pt in st.Points.Skip(1)) seg.Points.Add(new Point(pt.X + ox + o.X, pt.Y + oy + o.Y));
+            var fig = new PathFigure { StartPoint = new Point(st.Points[0].X + ox + o.X, st.Points[0].Y + oy + o.Y), IsFilled = false };
+            fig.Segments.Add(seg);
+            var geo = new PathGeometry();
+            geo.Figures.Add(fig);
+            _shapeTargets.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = geo, Stroke = brush, StrokeThickness = 2 * r, Tag = ShapeTargetTag,
+                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY,
+            });
+        }
+    }
+
+    private static readonly object ShapeTargetTag = new();
 
     /// <summary>The selection is a single straight line: it gets a handle on each end instead of a frame.</summary>
     private bool IsLineSelection => _selection.Count == 1 && _selection[0].Stroke.Points.Count == 2;
@@ -1218,7 +1665,46 @@ public sealed class PageEditor : Grid, IBlockHost
             var (ox, oy) = OwnerOffset(owner);
             return new[] { (stroke.Points[0].X + ox, stroke.Points[0].Y + oy), (stroke.Points[1].X + ox, stroke.Points[1].Y + oy) };
         }
-        return InkRenderer.SelectionHandles(SelectionBounds());
+        var f = SelectionFrameLocal();
+        return FrameHandles(f).Select(h => InkGeometry.Rotate(h.X, h.Y, _selAngle)).ToArray();
+    }
+
+    /// <summary>
+    /// The selection frame (padded) in the selection's own turned coordinates: column coordinates rotated by
+    /// -_selAngle around the origin. Map points back with InkGeometry.Rotate(x, y, _selAngle).
+    /// </summary>
+    private RectF SelectionFrameLocal()
+    {
+        if (_selAngle == 0) return InkRenderer.SelectionFrame(SelectionBounds());
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        var offsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+        foreach (var (owner, st, _) in _selection)
+        {
+            var (ox, oy) = offsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            foreach (var pt in st.Points)
+            {
+                var (x, y) = InkGeometry.Rotate(pt.X + ox, pt.Y + oy, -_selAngle);
+                minX = MathF.Min(minX, x - st.Width); maxX = MathF.Max(maxX, x + st.Width);
+                minY = MathF.Min(minY, y - st.Width); maxY = MathF.Max(maxY, y + st.Width);
+            }
+        }
+        if (minX > maxX) return default;
+        return new RectF(minX, minY, maxX - minX, maxY - minY).Inflate(InkRenderer.SelectionPad);
+    }
+
+    /// <summary>Handle positions on a frame: top-left, top, top-right, right, bottom-right, bottom, bottom-left, left.</summary>
+    private static (float X, float Y)[] FrameHandles(RectF f)
+    {
+        float cx = f.X + f.Width / 2, cy = f.Y + f.Height / 2;
+        return new[] { (f.X, f.Y), (cx, f.Y), (f.Right, f.Y), (f.Right, cy), (f.Right, f.Bottom), (cx, f.Bottom), (f.X, f.Bottom), (f.X, cy) };
+    }
+
+    /// <summary>The frame's four corners in column coordinates (clockwise from top-left).</summary>
+    private (float X, float Y)[] SelectionCorners()
+    {
+        var f = SelectionFrameLocal();
+        return new (float X, float Y)[] { (f.X, f.Y), (f.Right, f.Y), (f.Right, f.Bottom), (f.X, f.Bottom) }
+            .Select(c => InkGeometry.Rotate(c.X, c.Y, _selAngle)).ToArray();
     }
 
     /// <summary>Selects a shape or line that was just drawn, showing only its handles.</summary>
@@ -1235,6 +1721,38 @@ public sealed class PageEditor : Grid, IBlockHost
         _overlay.Invalidate();
     }
 
+    /// <summary>Column-unit gap between the frame's top edge and the rotate handle above it.</summary>
+    private const float RotateHandleOffset = 36;
+
+    /// <summary>The rotate handle above the selection frame (none for a single straight line: drag its ends).</summary>
+    private (float X, float Y)? RotateHandlePoint()
+    {
+        if (_selection.Count == 0 || IsLineSelection) return null;
+        var f = SelectionFrameLocal();
+        return InkGeometry.Rotate(f.X + f.Width / 2, f.Y - RotateHandleOffset, _selAngle);
+    }
+
+    /// <summary>Turns the selection around its centre to follow the pointer (snapping to 15° steps).</summary>
+    private void ApplyRotate(StrokePoint p)
+    {
+        var (cx, cy) = _rotateCenter;
+        var total = InkGeometry.SnapAngle(_rotateBaseAngle + MathF.Atan2(p.Y - cy, p.X - cx) - _rotateStartAngle);
+        var angle = total - _rotateBaseAngle;
+        _selAngle = total;
+        foreach (var (owner, stroke, pts, _, _) in _resizeSnapshot)
+        {
+            var (ox, oy) = _resizeOffsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            InkGeometry.RotateFrom(stroke, pts, cx - ox, cy - oy, angle);
+        }
+        foreach (var v in _resizeSnapshot.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
+    }
+
+    private bool InsideSelectionFrame(float x, float y, float margin)
+    {
+        var (lx, ly) = InkGeometry.Rotate(x, y, -_selAngle);
+        return SelectionFrameLocal().Inflate(margin).Contains(lx, ly);
+    }
+
     /// <summary>Starts resizing (on a handle) or moving (inside the frame) the current selection.</summary>
     private bool TryBeginSelectionEdit(StrokePoint p, PointerDeviceType device = PointerDeviceType.Pen)
     {
@@ -1243,6 +1761,18 @@ public sealed class PageEditor : Grid, IBlockHost
         var grab = (device == PointerDeviceType.Mouse ? 14f : 26f) / Math.Max(0.25f, _scroll.ZoomFactor);
         var handles = SelectionHandlePoints();
         var line = IsLineSelection;
+        float D2((float X, float Y) h) => (h.X - p.X) * (h.X - p.X) + (h.Y - p.Y) * (h.Y - p.Y);
+        if (RotateHandlePoint() is { } rot && D2(rot) <= grab * grab && handles.All(h => D2(rot) < D2(h)))
+        {
+            _gesture = Gesture.Rotate;
+            _resizeOffsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+            _resizeSnapshot = _selection.Select(x => (x.Owner, x.Stroke, x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
+            var f = SelectionFrameLocal();
+            _rotateCenter = InkGeometry.Rotate(f.X + f.Width / 2, f.Y + f.Height / 2, _selAngle);
+            _rotateBaseAngle = _selAngle;
+            _rotateStartAngle = MathF.Atan2(p.Y - _rotateCenter.Y, p.X - _rotateCenter.X);
+            return true;
+        }
         for (int i = 0; i < handles.Length; i++)
         {
             var (hx, hy) = handles[i];
@@ -1264,7 +1794,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
         var inside = line
             ? InkGeometry.HitTest(_selection[0].Stroke, p.X - OwnerOffset(_selection[0].Owner).X, p.Y - OwnerOffset(_selection[0].Owner).Y, grab * 0.75f)
-            : InkRenderer.SelectionFrame(SelectionBounds()).Inflate(6).Contains(p.X, p.Y);
+            : InsideSelectionFrame(p.X, p.Y, 6);
         if (inside)
         {
             _gesture = Gesture.MoveSelection;
@@ -1316,6 +1846,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private void ContinueInput(PointerRoutedEventArgs e)
     {
         if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
+        var liveBefore = _live.Count;
         var points = e.GetIntermediatePoints(_column);
         for (int i = points.Count - 1; i >= 0; i--) // oldest first
         {
@@ -1352,9 +1883,15 @@ public sealed class PageEditor : Grid, IBlockHost
         switch (_gesture)
         {
             case Gesture.Shape:
-                _live.Clear();
-                _live.AddRange(InkGeometry.Shape(_shapeKind, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
-                break;
+                {
+                    _live.Clear();
+                    float ex = cp.X, ey = cp.Y;
+                    // Lines and arrows snap to horizontal, vertical or 45° when drawn close to one.
+                    if (_shapeKind is ShapeKind.Line or ShapeKind.Arrow)
+                        (ex, ey) = InkGeometry.SnapLineEnd(_shapeStart.X, _shapeStart.Y, ex, ey);
+                    _live.AddRange(InkGeometry.Shape(_shapeKind, _shapeStart.X, _shapeStart.Y, ex, ey));
+                    break;
+                }
             case Gesture.Lasso when _rectSelect:
                 _live.Clear();
                 _live.AddRange(InkGeometry.Shape(ShapeKind.Rectangle, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
@@ -1369,16 +1906,43 @@ public sealed class PageEditor : Grid, IBlockHost
                     break;
                 }
             case Gesture.Resize:
-                ApplyResize(cp);
+                ApplyResize(cp, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift));
+                break;
+            case Gesture.Rotate:
+                ApplyRotate(cp);
                 break;
         }
         _lastPoint = cur.Position;
         e.Handled = true;
-        _overlay.Invalidate();
+        // Plain writing only adds segments at the end of the live stroke: redraw just the box around them instead of the
+        // whole page of ink, many times a second. Everything else (shapes, lasso, erasing, moving) redraws it all.
+        if (_gesture == Gesture.Stroke && _liveStroke is not null && liveBefore > 0)
+        {
+            if (_live.Count > liveBefore) InvalidateLive(liveBefore - 1);
+        }
+        else _overlay.Invalidate();
     }
 
-    /// <summary>Scales the selection from the handle opposite the one being dragged (corners keep proportions).</summary>
-    private void ApplyResize(StrokePoint p)
+    /// <summary>Redraws only the overlay area covering the live stroke from point <paramref name="from"/> on.</summary>
+    private void InvalidateLive(int from)
+    {
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        for (int i = from; i < _live.Count; i++)
+        {
+            var p = _live[i];
+            minX = MathF.Min(minX, p.X); minY = MathF.Min(minY, p.Y);
+            maxX = MathF.Max(maxX, p.X); maxY = MathF.Max(maxY, p.Y);
+        }
+        Point o;
+        try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
+        catch { _overlay.Invalidate(); return; }
+        // The widest a pressure stroke gets is twice its nominal width (half of that each side), plus antialiasing.
+        var pad = _liveStroke!.Width + 3;
+        _overlay.Invalidate(new Rect(minX - pad + o.X, minY - pad + o.Y, maxX - minX + 2 * pad, maxY - minY + 2 * pad));
+    }
+
+    /// <summary>Scales the selection from the handle opposite the one being dragged (corners scale both ways; Shift keeps proportions).</summary>
+    private void ApplyResize(StrokePoint p, bool keepProportions = false)
     {
         if (_resizeHandle >= LineEndHandle)
         {
@@ -1392,22 +1956,31 @@ public sealed class PageEditor : Grid, IBlockHost
             view?.Redraw();
             return;
         }
+        // Work in the frame's own (turned) axes, relative to the anchor handle.
         var (ax, ay) = _resizeAnchor;
-        var (gx, gy) = _resizeGrab;
+        var (gx, gy) = InkGeometry.Rotate(_resizeGrab.X - ax, _resizeGrab.Y - ay, -_selAngle);
+        var (px, py) = InkGeometry.Rotate(p.X - ax, p.Y - ay, -_selAngle);
         float sx = 1, sy = 1;
-        if (_resizeHandle % 2 == 0)
+        if (_resizeHandle % 2 == 0 && !keepProportions)
         {
-            var v0 = new Vector2(gx - ax, gy - ay);
-            var v = new Vector2(p.X - ax, p.Y - ay);
+            // Corners stretch width and height independently.
+            sx = Math.Abs(gx) > 1 ? px / gx : 1;
+            sy = Math.Abs(gy) > 1 ? py / gy : 1;
+        }
+        else if (_resizeHandle % 2 == 0)
+        {
+            // Shift held: keep the proportions.
+            var v0 = new Vector2(gx, gy);
+            var v = new Vector2(px, py);
             sx = sy = v0.LengthSquared() > 1 ? Vector2.Dot(v, v0) / v0.LengthSquared() : 1;
         }
         else if (_resizeHandle is 1 or 5)
         {
-            sy = Math.Abs(gy - ay) > 1 ? (p.Y - ay) / (gy - ay) : 1;
+            sy = Math.Abs(gy) > 1 ? py / gy : 1;
         }
         else
         {
-            sx = Math.Abs(gx - ax) > 1 ? (p.X - ax) / (gx - ax) : 1;
+            sx = Math.Abs(gx) > 1 ? px / gx : 1;
         }
         sx = Math.Clamp(sx, 0.05f, 20f);
         sy = Math.Clamp(sy, 0.05f, 20f);
@@ -1415,7 +1988,7 @@ public sealed class PageEditor : Grid, IBlockHost
         foreach (var (owner, stroke, pts, width, _) in _resizeSnapshot)
         {
             var (ox, oy) = _resizeOffsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
-            InkGeometry.ScaleFrom(stroke, pts, ax - ox, ay - oy, sx, sy);
+            InkGeometry.ScaleFromRotated(stroke, pts, ax - ox, ay - oy, sx, sy, _selAngle);
             stroke.Width = Math.Max(0.3f, width * widthScale);
         }
         foreach (var v in _resizeSnapshot.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
@@ -1457,6 +2030,13 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.Lasso:
+                if (_mouseRectFromSpacer && IsTap(_live))
+                {
+                    _mouseRectFromSpacer = false;
+                    FocusEndOfPage(); // the click the spacer's Tapped handler would have handled
+                    break;
+                }
+                _mouseRectFromSpacer = false;
                 if (IsTap(_live))
                 {
                     // A tap with the select tool picks up the single object under the pen.
@@ -1471,6 +2051,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.MoveSelection:
+                _selectionTouchedAt = Environment.TickCount64;
                 if (_moveDx != 0 || _moveDy != 0)
                 {
                     var moved = _selection.ToList();
@@ -1488,15 +2069,21 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.Resize:
+            case Gesture.Rotate:
                 {
+                    _selectionTouchedAt = Environment.TickCount64;
                     var before = _resizeSnapshot;
                     var after = before.Select(x => (x.Owner, x.Stroke, Points: x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
-                    void Apply(List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> state)
+                    var angleBefore = gesture == Gesture.Rotate ? _rotateBaseAngle : _selAngle;
+                    var angleAfter = _selAngle;
+                    void Apply(List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> state, float angle)
                     {
                         foreach (var x in state) { x.Stroke.Points = new List<StrokePoint>(x.Points); x.Stroke.Width = x.Width; }
+                        // Turn the frame back too, if the same ink is still selected.
+                        if (_selection.Count == state.Count && _selection.All(sel => state.Any(x => x.Stroke == sel.Stroke))) _selAngle = angle;
                         RedrawAll(state.Select(x => x.View));
                     }
-                    Undo.Push(() => Apply(before), () => Apply(after));
+                    Undo.Push(() => Apply(before, angleBefore), () => Apply(after, angleAfter));
                     foreach (var v in after.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
                     _resizeSnapshot = new();
                     MarkDirty();
@@ -1814,6 +2401,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void ClearSelection()
     {
         _freshShape = false;
+        _selAngle = 0;
         if (_selection.Count == 0) return;
         foreach (var v in _selection.Select(x => x.View).OfType<InkBlockView>().Distinct())
         {
@@ -1922,9 +2510,10 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // Keep the menu off the selection frame and every handle's grab zone (it used to open on the
         // bottom-right handle, or wherever the lasso ended).
-        var frame = InkRenderer.SelectionFrame(SelectionBounds());
-        var tl = ColumnToInputLayer(frame.X, frame.Y);
-        var br = ColumnToInputLayer(frame.Right, frame.Bottom);
+        var outline = SelectionCorners().ToList();
+        if (RotateHandlePoint() is { } rh) outline.Add(rh);
+        var tl = ColumnToInputLayer(outline.Min(c => c.X), outline.Min(c => c.Y));
+        var br = ColumnToInputLayer(outline.Max(c => c.X), outline.Max(c => c.Y));
         var clear = SelectionMenuClearance;
         var keepOut = new RectF((float)tl.X - clear, (float)tl.Y - clear,
             (float)(br.X - tl.X) + 2 * clear, (float)(br.Y - tl.Y) + 2 * clear);
@@ -2138,15 +2727,17 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void OnOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
+        SyncTouchTargets();
         foreach (var region in args.InvalidatedRegions)
         {
             using var ds = sender.CreateDrawingSession(region);
             ds.Clear(Microsoft.UI.Colors.Transparent);
-            DrawOverlay(ds);
+            DrawOverlay(ds, region);
         }
     }
 
-    private void DrawOverlay(Microsoft.Graphics.Canvas.CanvasDrawingSession ds)
+    /// <param name="region">The overlay area being redrawn (overlay coordinates). Strokes outside it are skipped.</param>
+    private void DrawOverlay(Microsoft.Graphics.Canvas.CanvasDrawingSession ds, Rect region)
     {
         if (_page is null) return;
         Point o;
@@ -2155,10 +2746,15 @@ public sealed class PageEditor : Grid, IBlockHost
         // Column coordinates -> overlay coordinates (both are inside the zoomed content, so no zoom factor here).
         ds.Transform = Matrix3x2.CreateTranslation((float)o.X, (float)o.Y);
         var offset = Vector2.Zero;
+        // The redrawn region in column coordinates. While the pen writes only a small box around the newest segment is
+        // redrawn, so skipping strokes outside it keeps each frame cheap however much ink the page holds.
+        var clip = new RectF((float)(region.X - o.X), (float)(region.Y - o.Y), (float)region.Width, (float)region.Height);
+        var selected = _selection.Count > 0 ? _selection.Select(x => x.Stroke).ToHashSet() : null;
 
         foreach (var s in _page.Annotations)
         {
-            if (_selection.Any(x => x.Stroke == s))
+            if (!InkGeometry.Bounds(s).Inflate(4).Intersects(clip)) continue; // Bounds pads by the widest pressure width; 4 covers the halo
+            if (selected?.Contains(s) == true)
             {
                 var halo = s.Clone();
                 halo.Color = 0x551F5FE0; halo.Width += 6; halo.Uniform = true; halo.Fill = 0; halo.Tool = StrokeTool.Pen;
@@ -2176,15 +2772,23 @@ public sealed class PageEditor : Grid, IBlockHost
             else if (_liveStroke is not null)
             {
                 var tmp = _liveStroke.Clone();
-                tmp.Points = new List<StrokePoint>(_live);
-                InkRenderer.DrawStroke(ds, tmp, offset, adaptive: _liveAdaptive);
+                tmp.Points = _live; // drawn right away and not kept, so no copy of the points is needed
+                InkRenderer.DrawStroke(ds, tmp, offset, adaptive: _liveAdaptive, clip: clip);
             }
         }
 
         if (_selection.Count > 0)
         {
             if (IsLineSelection) InkRenderer.DrawHandles(ds, SelectionHandlePoints(), offset);
-            else InkRenderer.DrawSelection(ds, SelectionBounds(), offset, frame: !_freshShape);
+            else
+            {
+                InkRenderer.DrawSelection(ds, SelectionCorners(), SelectionHandlePoints(), offset, frame: !_freshShape);
+                if (RotateHandlePoint() is { } rot)
+                {
+                    var f = SelectionFrameLocal();
+                    InkRenderer.DrawRotateHandle(ds, InkGeometry.Rotate(f.X + f.Width / 2, f.Y, _selAngle), rot, offset);
+                }
+            }
         }
     }
 
@@ -2259,7 +2863,6 @@ public sealed class PageEditor : Grid, IBlockHost
         Choice("Hold while writing", new[] { "Straight line", "Lasso select" },
             () => Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
             i => Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine));
-        Toggle("Double-press to swap eraser and last tool", () => Tools.DoublePressSwapsEraser, Tools.SetDoublePressSwapsEraser);
 
         Header("Toolbar and drawing areas");
         Choice("Toolbar while writing", new[] { "Stay open", "Shrink to tool" },
@@ -2274,6 +2877,7 @@ public sealed class PageEditor : Grid, IBlockHost
         Command(IconPaths.Trash, "Delete selection", DeleteSelection);
         Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
         Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
+        Command(IconPaths.Keyboard, "Keyboard shortcuts  ·  ?", () => _ = ShowShortcutsAsync());
 
         flyout.Content = new ScrollViewer { Content = panel, MaxHeight = 640, Padding = new Thickness(0, 0, 8, 0) };
         flyout.Opening += (_, _) => { foreach (var r in refresh) r(); };

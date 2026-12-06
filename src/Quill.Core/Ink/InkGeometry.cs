@@ -13,6 +13,7 @@ public readonly record struct RectF(float X, float Y, float Width, float Height)
 
     public RectF Inflate(float d) => new(X - d, Y - d, Width + 2 * d, Height + 2 * d);
     public bool Contains(float x, float y) => x >= X && x <= Right && y >= Y && y <= Bottom;
+    public bool Intersects(RectF o) => X <= o.Right && o.X <= Right && Y <= o.Bottom && o.Y <= Bottom;
 
     public RectF Union(RectF o)
     {
@@ -115,6 +116,14 @@ public static class InkGeometry
         return inside >= Math.Max(1, s.Points.Count * threshold);
     }
 
+    /// <summary>True when at least <paramref name="threshold"/> of the stroke's points lie inside <paramref name="r"/>.</summary>
+    public static bool IsMostlyInside(Stroke s, RectF r, double threshold = 0.5)
+    {
+        if (s.Points.Count == 0) return false;
+        int inside = s.Points.Count(p => r.Contains(p.X, p.Y));
+        return inside >= Math.Max(1, s.Points.Count * threshold);
+    }
+
     public static void Translate(Stroke s, float dx, float dy)
     {
         for (int i = 0; i < s.Points.Count; i++)
@@ -133,6 +142,54 @@ public static class InkGeometry
         var pts = new List<StrokePoint>(source.Count);
         foreach (var p in source) pts.Add(p with { X = ax + (p.X - ax) * sx, Y = ay + (p.Y - ay) * sy });
         target.Points = pts;
+    }
+
+    /// <summary>
+    /// Sets <paramref name="target"/>'s points to <paramref name="source"/> rotated by <paramref name="radians"/>
+    /// (clockwise on screen) around (cx, cy). Used by the selection's rotate handle.
+    /// </summary>
+    public static void RotateFrom(Stroke target, IReadOnlyList<StrokePoint> source, float cx, float cy, float radians)
+    {
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+        var pts = new List<StrokePoint>(source.Count);
+        foreach (var p in source)
+        {
+            float dx = p.X - cx, dy = p.Y - cy;
+            pts.Add(p with { X = cx + dx * cos - dy * sin, Y = cy + dx * sin + dy * cos });
+        }
+        target.Points = pts;
+    }
+
+    /// <summary>(x, y) turned by <paramref name="radians"/> around the origin (clockwise on screen).</summary>
+    public static (float X, float Y) Rotate(float x, float y, float radians)
+    {
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+        return (x * cos - y * sin, x * sin + y * cos);
+    }
+
+    /// <summary>
+    /// Like <see cref="ScaleFrom"/>, but along axes turned by <paramref name="radians"/>: how a rotated selection's
+    /// frame resizes along its own edges. With an angle of 0 it is exactly ScaleFrom.
+    /// </summary>
+    public static void ScaleFromRotated(Stroke target, IReadOnlyList<StrokePoint> source, float ax, float ay,
+        float sx, float sy, float radians)
+    {
+        var pts = new List<StrokePoint>(source.Count);
+        foreach (var p in source)
+        {
+            var (ux, uy) = Rotate(p.X - ax, p.Y - ay, -radians);
+            var (wx, wy) = Rotate(ux * sx, uy * sy, radians);
+            pts.Add(p with { X = ax + wx, Y = ay + wy });
+        }
+        target.Points = pts;
+    }
+
+    /// <summary>Snaps an angle to the nearest multiple of 15° when it is within <paramref name="tolerance"/> of it.</summary>
+    public static float SnapAngle(float radians, float tolerance = 0.06f)
+    {
+        const float step = MathF.PI / 12;
+        var nearest = MathF.Round(radians / step) * step;
+        return MathF.Abs(radians - nearest) <= tolerance ? nearest : radians;
     }
 
     /// <summary>Height a drawing area is trimmed to: <paramref name="margin"/> below the lowest stroke, never below <paramref name="minimum"/>.</summary>
@@ -164,6 +221,28 @@ public static class InkGeometry
 
     /// <summary>Freehand writing (pressure strokes), as opposed to shapes, straight lines and highlights.</summary>
     public static bool IsHandwriting(Stroke s) => !s.Uniform && s.Tool != StrokeTool.Highlighter;
+
+    /// <summary>How close (degrees) a line must be to horizontal, vertical or 45° before it snaps there.</summary>
+    public const float LineSnapDegrees = 6f;
+
+    /// <summary>
+    /// Snaps the end of a line from (x1,y1) to the nearest multiple of 45° when it is within
+    /// <see cref="LineSnapDegrees"/> of it, keeping the line's length. Otherwise returns the end unchanged.
+    /// </summary>
+    public static (float X, float Y) SnapLineEnd(float x1, float y1, float x2, float y2, float toleranceDegrees = LineSnapDegrees)
+    {
+        float dx = x2 - x1, dy = y2 - y1;
+        var len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-3f) return (x2, y2);
+        var step = MathF.PI / 4;
+        var ang = MathF.Atan2(dy, dx);
+        var snapped = MathF.Round(ang / step) * step;
+        if (MathF.Abs(ang - snapped) > toleranceDegrees * MathF.PI / 180) return (x2, y2);
+        // Exact axis values for 0/90/180/270 so the line is pixel-straight.
+        var cos = MathF.Round(MathF.Cos(snapped), 6);
+        var sin = MathF.Round(MathF.Sin(snapped), 6);
+        return (x1 + len * cos, y1 + len * sin);
+    }
 
     /// <summary>Builds the point list for a shape dragged from (x1,y1) to (x2,y2).</summary>
     public static List<StrokePoint> Shape(ShapeKind kind, float x1, float y1, float x2, float y2)

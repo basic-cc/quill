@@ -8,7 +8,7 @@ namespace Quill.App.Controls;
 /// The settings page (gear button in the sidebar). Sections are registered with <see cref="Register"/>, so any part of
 /// the app can add its own toggles:
 /// <code>
-/// SettingsView.Register("Pen", 20, () => SettingsView.Toggle("Double-tap the pen to switch to the eraser", get, set));
+/// SettingsView.Register("Pen", 20, () => SettingsView.Toggle("Write over text", get, set));
 /// </code>
 /// Each section's builder runs every time the page opens, so it always shows current values.
 /// </summary>

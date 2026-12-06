@@ -46,7 +46,9 @@ public static class InkRenderer
     }
 
     /// <param name="adaptive">Invert dark ink in dark mode (false on top of a light background such as a PDF page).</param>
-    public static void DrawStroke(CanvasDrawingSession ds, Stroke s, Vector2 offset = default, float extraOpacity = 1f, bool adaptive = true)
+    /// <param name="clip">Only segments touching this rectangle (stroke coordinates) are drawn; the rest would be clipped away anyway.</param>
+    public static void DrawStroke(CanvasDrawingSession ds, Stroke s, Vector2 offset = default, float extraOpacity = 1f, bool adaptive = true,
+        RectF? clip = null)
     {
         if (s.Points.Count == 0) return;
         var color = ToColor(DisplayColor(s.Color, adaptive) | 0xFF000000);
@@ -82,10 +84,14 @@ public static class InkRenderer
             return;
         }
 
+        // A clip padded by the widest a pressure stroke gets (2x nominal), so a segment's round cap is never cut short.
+        var c = clip?.Inflate(s.Width + 1);
         for (int i = 1; i < s.Points.Count; i++)
         {
             var a = s.Points[i - 1];
             var b = s.Points[i];
+            if (c is { } r && (MathF.Max(a.X, b.X) < r.X || MathF.Min(a.X, b.X) > r.Right
+                               || MathF.Max(a.Y, b.Y) < r.Y || MathF.Min(a.Y, b.Y) > r.Bottom)) continue;
             ds.DrawLine(a.X + offset.X, a.Y + offset.Y, b.X + offset.X, b.Y + offset.Y, color, s.WidthAt(b), Round);
         }
     }
@@ -112,6 +118,45 @@ public static class InkRenderer
             ds.FillCircle(hx + offset.X, hy + offset.Y, 7f, fill);
             ds.DrawCircle(hx + offset.X, hy + offset.Y, 7f, accent, 1.8f);
         }
+    }
+
+    /// <summary>A turned selection: dashed outline through four corners, plus its handles.</summary>
+    public static void DrawSelection(CanvasDrawingSession ds, (float X, float Y)[] corners, IEnumerable<(float X, float Y)> handles,
+        Vector2 offset, bool frame = true)
+    {
+        var color = frame ? Color.FromArgb(255, 31, 95, 224) : Color.FromArgb(110, 31, 95, 224);
+        for (int i = 0; i < corners.Length; i++)
+        {
+            var (x1, y1) = corners[i];
+            var (x2, y2) = corners[(i + 1) % corners.Length];
+            if (frame) ds.DrawLine(x1 + offset.X, y1 + offset.Y, x2 + offset.X, y2 + offset.Y, color, 1.2f, Dash);
+            else ds.DrawLine(x1 + offset.X, y1 + offset.Y, x2 + offset.X, y2 + offset.Y, color, 1f);
+        }
+        DrawHandles(ds, handles, offset);
+    }
+
+    /// <summary>The rotate handle: a stem from the frame's top edge to a filled circle with a turning arrow.</summary>
+    public static void DrawRotateHandle(CanvasDrawingSession ds, (float X, float Y) from, (float X, float Y) at, Vector2 offset)
+    {
+        var accent = Color.FromArgb(255, 31, 95, 224);
+        float x = at.X + offset.X, y = at.Y + offset.Y;
+        // Stem from just outside the top handle to the edge of the circle.
+        var dir = new Vector2(at.X - from.X, at.Y - from.Y);
+        if (dir.LengthSquared() > 1) dir = Vector2.Normalize(dir);
+        var start = new Vector2(from.X + offset.X, from.Y + offset.Y) + dir * 7f;
+        var end = new Vector2(x, y) - dir * 9f;
+        ds.DrawLine(start, end, accent, 1.2f);
+        ds.FillCircle(x, y, 9f, accent);
+        // A three-quarter arc with an arrowhead.
+        var white = Color.FromArgb(255, 255, 255, 255);
+        using var builder = new CanvasPathBuilder(ds);
+        builder.BeginFigure(x + 4.5f, y);
+        builder.AddArc(new Vector2(x, y), 4.5f, 4.5f, 0, 3 * MathF.PI / 2);
+        builder.EndFigure(CanvasFigureLoop.Open);
+        using var arc = CanvasGeometry.CreatePath(builder);
+        ds.DrawGeometry(arc, white, 1.4f);
+        ds.DrawLine(x + 4.5f, y, x + 2.5f, y - 2.5f, white, 1.4f);
+        ds.DrawLine(x + 4.5f, y, x + 6.5f, y - 2.5f, white, 1.4f);
     }
 
     public static RectF SelectionFrame(RectF r) => r.Inflate(SelectionPad);

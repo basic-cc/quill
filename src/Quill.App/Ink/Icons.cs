@@ -33,14 +33,17 @@ public static class IconPaths
     public const string Pipette = "M 12 9 l -8.414 8.414 A 2 2 0 0 0 3 18.828 v 1.344 a 2 2 0 0 1 -0.586 1.414 A 2 2 0 0 1 3.828 21 h 1.344 a 2 2 0 0 0 1.414 -0.586 L 15 12 M 18 9 l 0.4 0.4 a 1 1 0 1 1 -3 3 l -3.8 -3.8 a 1 1 0 1 1 3 -3 l 0.4 0.4 l 3.4 -3.4 a 1 1 0 1 1 3 3 z M 2 22 l 0.414 -0.414";
     public const string Copy = "M 10 8 H 20 A 2.0 2.0 0 0 1 22 10 V 20 A 2.0 2.0 0 0 1 20 22 H 10 A 2.0 2.0 0 0 1 8 20 V 10 A 2.0 2.0 0 0 1 10 8 Z M 4 16 c -1.1 0 -2 -0.9 -2 -2 V 4 c 0 -1.1 0.9 -2 2 -2 h 10 c 1.1 0 2 0.9 2 2";
     public const string Scissors = "M 3 6 A 3 3 0 1 0 9 6 A 3 3 0 1 0 3 6 Z M 8.12 8.12 L 12 12 M 20 4 L 8.12 15.88 M 3 18 A 3 3 0 1 0 9 18 A 3 3 0 1 0 3 18 Z M 14.8 14.8 L 20 20";
-    public const string WriteOverText = "M 12.83 2.18 a 2 2 0 0 0 -1.66 0 L 2.6 6.08 a 1 1 0 0 0 0 1.83 l 8.58 3.91 a 2 2 0 0 0 1.66 0 l 8.58 -3.9 a 1 1 0 0 0 0 -1.83 z M 2 12 a 1 1 0 0 0 0.58 0.91 l 8.6 3.91 a 2 2 0 0 0 1.65 0 l 8.58 -3.9 A 1 1 0 0 0 22 12 M 2 17 a 1 1 0 0 0 0.58 0.91 l 8.6 3.91 a 2 2 0 0 0 1.65 0 l 8.58 -3.9 A 1 1 0 0 0 22 17";
+    // Pen over a letter A: the lucide square-pen pencil (scaled 0.85 toward the top-right corner) resting on an "A".
+    public const string WriteOverText = "M 2 22 L 7.5 8 L 13 22 M 4.2 17 h 6.6 M 18.919 2.531 a 0.85 0.85 0 0 1 2.55 2.55 l -7.661 7.662 a 1.7 1.7 0 0 1 -0.725 0.429 l -2.442 0.714 a 0.425 0.425 0 0 1 -0.527 -0.527 l 0.714 -2.442 a 1.7 1.7 0 0 1 0.43 -0.724 z";
     public const string Pencil = "M 21.174 6.812 a 1 1 0 0 0 -3.986 -3.987 L 3.842 16.174 a 2 2 0 0 0 -0.5 0.83 l -1.321 4.352 a 0.5 0.5 0 0 0 0.623 0.622 l 4.353 -1.32 a 2 2 0 0 0 0.83 -0.497 z M 15 5 l 4 4";
     public const string Fountain = "M 15.707 21.293 a 1 1 0 0 1 -1.414 0 l -1.586 -1.586 a 1 1 0 0 1 0 -1.414 l 5.586 -5.586 a 1 1 0 0 1 1.414 0 l 1.586 1.586 a 1 1 0 0 1 0 1.414 z M 18 13 l -1.375 -6.874 a 1 1 0 0 0 -0.746 -0.776 L 3.235 2.028 a 1 1 0 0 0 -1.207 1.207 L 5.35 15.879 a 1 1 0 0 0 0.776 0.746 L 13 18 M 2.3 2.3 l 7.286 7.286 M 9 11 a 2 2 0 1 0 4 0 a 2 2 0 1 0 -4 0";
+    public const string Keyboard = "M 4 5 H 20 A 2 2 0 0 1 22 7 V 17 A 2 2 0 0 1 20 19 H 4 A 2 2 0 0 1 2 17 V 7 A 2 2 0 0 1 4 5 Z M 6 9 h 0.01 M 10 9 h 0.01 M 14 9 h 0.01 M 18 9 h 0.01 M 6 13 h 0.01 M 18 13 h 0.01 M 10 13 h 4 M 8 16 h 8";
     public const string Type = "M 12 4 v 16 M 4 7 V 5 a 1 1 0 0 1 1 -1 h 14 a 1 1 0 0 1 1 1 v 2 M 9 20 h 6";
     public const string Scaling = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 14 15 H 9 v -5 M 16 3 h 5 v 5 M 21 3 L 9 15";
     public const string ChevronUp = "M 18 15 l -6 -6 l -6 6";
     public const string Line = "M 5 19 L 19 5";
     public const string Close = "M 18 6 L 6 18 M 6 6 l 12 12";
+    public const string Check = "M 20 6 L 9 17 l -5 -5";
     public const string ImageDown = "M 10.3 21 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 14 a 2 2 0 0 1 2 2 v 10 l -3.1 -3.1 a 2 2 0 0 0 -2.814 0.014 L 6 21 M 14 19 l 3 3 v -5.5 M 17 22 l 3 -3 M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z";
     public const string ArrowUpToLine = "M 5 3 h 14 M 18 13 l -6 -6 l -6 6 M 12 7 v 14";
     public const string Image = "M 5 3 H 19 A 2.0 2.0 0 0 1 21 5 V 19 A 2.0 2.0 0 0 1 19 21 H 5 A 2.0 2.0 0 0 1 3 19 V 5 A 2.0 2.0 0 0 1 5 3 Z M 7 9 A 2 2 0 1 0 11 9 A 2 2 0 1 0 7 9 Z M 21 15 l -3.086 -3.086 a 2 2 0 0 0 -2.828 0 L 6 21";

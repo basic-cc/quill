@@ -26,6 +26,31 @@ public sealed class InkToolTests
     }
 
     [Fact]
+    public void LinesSnapToHorizontalVerticalAndDiagonal()
+    {
+        // 3° off horizontal snaps flat, keeping the length.
+        var (x, y) = InkGeometry.SnapLineEnd(10, 10, 10 + 100 * MathF.Cos(0.0524f), 10 + 100 * MathF.Sin(0.0524f));
+        Assert.Equal(10f, y);
+        Assert.Equal(110f, x, 3);
+
+        // Nearly vertical, drawn upwards.
+        (x, y) = InkGeometry.SnapLineEnd(0, 0, 4, -80);
+        Assert.Equal(0f, x);
+        Assert.True(y < -79);
+
+        // Close to 45° lands on the exact diagonal.
+        (x, y) = InkGeometry.SnapLineEnd(0, 0, 50, 46);
+        Assert.Equal(x, y, 3);
+
+        // Clearly angled lines (20°, 30°) are left alone.
+        Assert.Equal((100f, 36f), InkGeometry.SnapLineEnd(0, 0, 100, 36));
+        Assert.Equal((-50f, 29f), InkGeometry.SnapLineEnd(0, 0, -50, 29));
+
+        // A zero-length line is unchanged.
+        Assert.Equal((5f, 5f), InkGeometry.SnapLineEnd(5, 5, 5, 5));
+    }
+
+    [Fact]
     public void ScaleFromAnchorsTheOppositeCorner()
     {
         var src = new List<StrokePoint> { new(10, 10, 0.3f), new(30, 50, 0.7f) };
@@ -77,6 +102,16 @@ public sealed class InkToolTests
         Assert.Equal(1, Motion.EaseOutCubic(2), 6);
         Assert.Equal(0, Motion.EaseOutCubic(-1), 6);
         Assert.True(Motion.EaseOutCubic(0.5) > 0.8);
+    }
+
+    [Fact]
+    public void IsMostlyInsideNeedsHalfThePoints()
+    {
+        var area = new RectF(0, 100, 800, 200); // y 100..300
+        Assert.True(InkGeometry.IsMostlyInside(new Stroke { Points = { new(10, 150), new(20, 160), new(30, 400) } }, area));
+        Assert.True(InkGeometry.IsMostlyInside(new Stroke { Points = { new(10, 150), new(30, 400) } }, area));
+        Assert.False(InkGeometry.IsMostlyInside(new Stroke { Points = { new(10, 50), new(20, 60), new(30, 150) } }, area));
+        Assert.False(InkGeometry.IsMostlyInside(new Stroke(), area));
     }
 
     [Fact]
@@ -139,5 +174,41 @@ public sealed class InkToolTests
         at = InkGeometry.PlaceMenuOutside(keep, menuW, menuH, viewW, viewH);
         Assert.False(Overlaps(keep, at));
         Assert.True(at.X >= 0);
+    }
+
+    [Fact]
+    public void RotateFromTurnsAroundTheCentre()
+    {
+        var src = new List<StrokePoint> { new(10, 0), new(0, 10) };
+        var s = new Stroke { Points = new List<StrokePoint>(src) };
+        InkGeometry.RotateFrom(s, src, 0, 0, MathF.PI / 2); // a quarter turn clockwise (y points down)
+        Assert.Equal(0, s.Points[0].X, 3);
+        Assert.Equal(10, s.Points[0].Y, 3);
+        Assert.Equal(-10, s.Points[1].X, 3);
+        Assert.Equal(0, s.Points[1].Y, 3);
+        Assert.Equal(10, src[0].X); // the snapshot is untouched
+
+        Assert.Equal(MathF.PI / 4, InkGeometry.SnapAngle(MathF.PI / 4 + 0.03f), 4);
+        Assert.Equal(0.35f, InkGeometry.SnapAngle(0.35f), 4);
+    }
+
+    [Fact]
+    public void ScaleFromRotatedStretchesAlongTheTurnedAxes()
+    {
+        // A point 10 along a 90° turned x axis (that is, straight down) doubles along that axis only.
+        var src = new List<StrokePoint> { new(0, 10), new(-5, 0) };
+        var s = new Stroke { Points = new List<StrokePoint>(src) };
+        InkGeometry.ScaleFromRotated(s, src, 0, 0, 2, 1, MathF.PI / 2);
+        Assert.Equal(0, s.Points[0].X, 3);
+        Assert.Equal(20, s.Points[0].Y, 3);
+        Assert.Equal(-5, s.Points[1].X, 3); // on the turned y axis: unchanged
+        Assert.Equal(0, s.Points[1].Y, 3);
+
+        // Angle 0 is plain ScaleFrom.
+        var t = new Stroke();
+        InkGeometry.ScaleFromRotated(t, src, 0, 0, 2, 3, 0);
+        Assert.Equal(0, t.Points[0].X, 3);
+        Assert.Equal(30, t.Points[0].Y, 3);
+        Assert.Equal(-10, t.Points[1].X, 3);
     }
 }

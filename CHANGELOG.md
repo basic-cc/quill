@@ -7,6 +7,25 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Quill installed from a GitHub Release shows its version in Settings and on Home.
 - When a newer release is out, a bar at the top offers to download it.
 
+## 2026-12-06 · Keyboard shortcuts for tools
+- Press Q for the pen, H highlighter, E eraser, L straight line, T shapes and S select. Press T or S again to switch the shape or the select mode.
+- Press 1, 2 or 3 for a fine, medium or bold size, and W to turn writing on top of text on or off.
+- These keys only work when you aren't typing, so a "q" in your notes, the title or search always types as usual.
+- Press ? on a page to see every shortcut. They're also in Settings and in the toolbar tooltips.
+
+## 2026-12-06 · Pen double-press removed
+- Double-pressing the pen button no longer swaps to the eraser, and its setting is gone. Flip the pen or tap the eraser in the toolbar instead.
+
+## 2026-12-06 · A smoother text cursor
+- The text cursor no longer flickers into a small dot. It stays a full bar on empty lines and after changing the text size or style.
+- The cursor glides to its new place as you type, use the arrow keys or start a new line. It stays solid while moving and blinks once it rests.
+- With animation effects turned off in Windows, the cursor jumps straight to its place instead.
+
+## 2026-12-06 · Rename a page with the pencil
+- A page's title no longer turns into editable text when you tap or select it.
+- Tap the pencil next to the title to rename the page. Press Enter, tap the check or tap elsewhere to keep the name, or press Esc to cancel.
+- New pages still open with the title ready to type.
+
 ## 2026-12-06 · Quill is open source
 - Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
 - The license and third-party notices are included next to Quill.exe.

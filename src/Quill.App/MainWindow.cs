@@ -271,6 +271,7 @@ public sealed class MainWindow : Window
         {
             _watcher?.Dispose();
             _editor.Save();
+            _editor.FlushPreview();
             App.Library.Dispose();
         };
 
@@ -394,8 +395,6 @@ public sealed class MainWindow : Window
                 new[] { "Straight line", "Lasso select" },
                 () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
                 i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
-            SettingsView.Toggle("Double-press the pen button to swap eraser and last tool", "Press the barrel button twice while the pen hovers over the page.",
-                () => _editor.Tools.DoublePressSwapsEraser, v => _editor.Tools.SetDoublePressSwapsEraser(v), "\uE75C"),
             SettingsView.Choice("Toolbar", "Drag the toolbar by its grip to any edge of the page. Tap the grip to shrink it.",
                 new[] { "Always stay open", "Shrink to the current tool while writing" },
                 () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
@@ -404,6 +403,14 @@ public sealed class MainWindow : Window
                 new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
                 () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
                 i => _editor.Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }), "\uE7A8")));
+
+        SettingsView.Register("Keyboard shortcuts", 30, () => new Border
+        {
+            Padding = new Thickness(16, 12, 16, 14), CornerRadius = new CornerRadius(6),
+            Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            Child = ToolShortcuts.Panel(),
+        });
 
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
             SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quill file. Changes you make in File Explorer show up here.",

@@ -29,7 +29,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 
 - **Text and ink on the same page.** You type by default. When the pen touches the page, it writes. Below a block, between blocks, or over text.
 - **Ink that grows.** Drawing areas open where the pen lands and extend as you write.
-- **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines, double-press it for the eraser. Fingers scroll, they don't scribble.
+- **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines. Fingers scroll, they don't scribble.
 - **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
 - **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
 - **Formatting bar.** A slim bar above the page for paragraph styles (Normal text, Title, Subtitle, Headings), font size, bold, italic, underline, text colour, highlight, links, images, alignment, line spacing, lists, indent and clear formatting.
@@ -79,6 +79,22 @@ Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, lin
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 
 Markdown shortcuts work at the start of a block. `/` works at the start of a block or after a space; keep typing to filter (`/h2`, `/latex`, `/todo`), Enter to pick, Esc to dismiss.
+
+### Tool shortcuts
+
+These single keys work whenever you aren't typing in a text box, so they never get in the way of your writing. Press `?` (or `F1`) on a page to see them in the app.
+
+| Key | Tool |
+| --- | --- |
+| `Q` | Pen |
+| `H` | Highlighter |
+| `E` | Eraser |
+| `L` | Straight line |
+| `T` | Shapes (press again to switch shape) |
+| `S` | Select (press again for lasso or rectangle) |
+| `1` `2` `3` | Fine / medium / bold size for the current tool |
+| `W` | Write on top of text on / off |
+| `?` / `F1` | Show the shortcuts |
 
 Formatting exports to Markdown as `**bold**`, `*italic*`, `~~strikethrough~~` and `[links](…)`, and Markdown imports keep them. Colours, highlights, sizes and underline stay in Quill (PDF export is plain text for now).
 
