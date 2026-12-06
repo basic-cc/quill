@@ -115,6 +115,14 @@ public static class InkGeometry
         return inside >= Math.Max(1, s.Points.Count * threshold);
     }
 
+    /// <summary>True when at least <paramref name="threshold"/> of the stroke's points lie inside <paramref name="r"/>.</summary>
+    public static bool IsMostlyInside(Stroke s, RectF r, double threshold = 0.5)
+    {
+        if (s.Points.Count == 0) return false;
+        int inside = s.Points.Count(p => r.Contains(p.X, p.Y));
+        return inside >= Math.Max(1, s.Points.Count * threshold);
+    }
+
     public static void Translate(Stroke s, float dx, float dy)
     {
         for (int i = 0; i < s.Points.Count; i++)
