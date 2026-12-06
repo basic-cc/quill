@@ -1228,7 +1228,7 @@ public sealed class PageEditor : Grid, IBlockHost
             }
         }
 
-        _selectionTouchedAt = Environment.TickCount64;
+        if (_gesture != Gesture.Lasso) _selectionTouchedAt = Environment.TickCount64;
         SetInputLayer(true);
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
         {
