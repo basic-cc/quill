@@ -16,6 +16,25 @@ $dll = (Get-ItemProperty "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32").'
 if (-not (Test-Path $dll)) { throw "Registered DLL not found: $dll" }
 Write-Host "Registered: $dll"
 
+# GitHub's Windows runners run elevated, and COM ignores per-user (HKCU) class registrations in elevated processes
+# (a guard against elevation hijacks). Explorer runs unelevated on a normal desktop, where HKCU is what counts. So to
+# exercise the handlers here, mirror the same keys into HKLM for the duration of the test.
+$elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$mirrored = @()
+if ($elevated) {
+    $previewClsidForMirror = (Get-ItemProperty $previewKey).'(default)'
+    foreach ($sub in "Software\Classes\CLSID\$clsid", "Software\Classes\CLSID\$previewClsidForMirror",
+                     'Software\Classes\.quill\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}',
+                     'Software\Classes\.quill\ShellEx\{8895B1C6-B41F-4C1C-A562-0D564250836F}') {
+        if (Test-Path "HKLM:\$sub") { continue }
+        & reg.exe copy "HKCU\$sub" "HKLM\$sub" /s /f | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't mirror $sub to HKLM" }
+        $mirrored += $sub
+    }
+    Write-Host "Elevated runner: mirrored $($mirrored.Count) per-user keys to HKLM for this test."
+}
+
+try {
 $page = Get-ChildItem $DataDir -Recurse -Filter *.quill | Where-Object { $_.Extension -eq '.quill' } | Select-Object -First 1
 if (-not $page) { throw "No .quill file found in $DataDir" }
 $head = [IO.File]::ReadAllText($page.FullName).Substring(0, [Math]::Min(4096, $page.Length))
@@ -152,3 +171,7 @@ Set-Content $plain '{ "format": "quill-page", "version": 1, "title": "x", "block
 try { [QuillShellTest]::Thumbnail($plain, 96) | Out-Null; throw 'Expected no thumbnail for a file without a preview.' }
 catch { if ($_.Exception.Message -like 'Expected*') { throw } ; Write-Host "File without preview: no thumbnail, as expected." }
 Write-Host 'Explorer extension OK.'
+}
+finally {
+    foreach ($sub in $mirrored) { & reg.exe delete "HKLM\$sub" /f | Out-Null }
+}
