@@ -1210,11 +1210,14 @@ public sealed class PageEditor : Grid, IBlockHost
             if (hit is null)
             {
                 if (_selection.Count > 0) ClearSelection();
-                return;
+                if (!StartsMouseRectSelect(e, p)) return;
             }
-            SelectAround(hit.Value);
-            _gesture = Gesture.MoveSelection;
-            _moveDx = _moveDy = 0;
+            else
+            {
+                SelectAround(hit.Value);
+                _gesture = Gesture.MoveSelection;
+                _moveDx = _moveDy = 0;
+            }
         }
 
         _selectionTouchedAt = Environment.TickCount64;
@@ -1226,6 +1229,7 @@ public sealed class PageEditor : Grid, IBlockHost
             (e.OriginalSource as UIElement ?? _column).CancelDirectManipulations();
         }
         Capture(e, pp);
+        if (_gesture == Gesture.Lasso) _live.Add(p); // Capture cleared it
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
         {
             // Keep the finger from panning the page while it drags the selection.
@@ -1235,6 +1239,29 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         e.Handled = true;
         _overlay.Invalidate();
+    }
+
+    // A mouse rectangle select that started on the empty space below the page (a click there still adds a line).
+    private bool _mouseRectFromSpacer;
+
+    /// <summary>
+    /// A mouse press on the page that isn't on text or a control (blank space, a drawing area) starts a rectangle
+    /// select, like a desktop: drag a box around ink to select it. Presses on text keep selecting text.
+    /// </summary>
+    private bool StartsMouseRectSelect(PointerRoutedEventArgs e, StrokePoint p)
+    {
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return false;
+        if (e.Handled) return false; // a text box, button or other control already took the press
+        _mouseRectFromSpacer = false;
+        for (var d = e.OriginalSource as DependencyObject; d is not null && d != _scroll; d = VisualTreeHelper.GetParent(d))
+        {
+            if (d is TextBox or RichEditBox or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return false;
+            if (d == _bottomSpacer) _mouseRectFromSpacer = true;
+        }
+        _gesture = Gesture.Lasso;
+        _rectSelect = true;
+        _shapeStart = p;
+        return true;
     }
 
     /// <summary>Screen pixels around a handle or shape that a finger can grab (TryBeginSelectionEdit's touch zone).</summary>
@@ -1625,6 +1652,13 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.Lasso:
+                if (_mouseRectFromSpacer && IsTap(_live))
+                {
+                    _mouseRectFromSpacer = false;
+                    FocusEndOfPage(); // the click the spacer's Tapped handler would have handled
+                    break;
+                }
+                _mouseRectFromSpacer = false;
                 if (IsTap(_live))
                 {
                     // A tap with the select tool picks up the single object under the pen.
