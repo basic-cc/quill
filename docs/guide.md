@@ -44,11 +44,12 @@ Right-click any notebook, folder or page, or use its **⋯** button.
 Documents\Quill\
   My Notebook\                 a notebook
     Quick Notes\               a folder (section)
-      Welcome to Quill.quill   a page
+      Welcome to Quill.quillnote   a page
   .quill\attachments\          images and imported PDF pages (hidden)
 ```
 
-- A `.quill` page is UTF-8 JSON: title, blocks and ink strokes. Notebooks and folders carry a hidden `.quill.json` (id, colour, order).
+- A `.quillnote` page is UTF-8 JSON: title, blocks and ink strokes. Notebooks and folders carry a hidden `.quill.json` (id, colour, order).
+- Pages saved by earlier test builds as `.quill` files are renamed to `.quillnote` the next time Quill starts.
 - Changes made in File Explorer (rename, move, copy, delete) are picked up immediately. Deleting inside Quill uses the Recycle Bin.
 - `%LOCALAPPDATA%\Quill\` holds settings, the search index (`index.db`) and the log. It is rebuilt from the files if deleted.
 - Upgrading from a build with `quill.db`: the first launch converts it to folders and files and keeps it as `quill-v1-before-folders.db`. Old backups still restore.

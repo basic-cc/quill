@@ -55,8 +55,8 @@ Type: filesandordirs; Name: "{app}\*"
 ; copy of the DLL in %LOCALAPPDATA%\Quill\Shell; listed here only so the uninstaller removes them.
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{0C9290E4-9375-405C-BA3C-172EC08A2E3C}"; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{1D093725-E966-49D5-A38B-D06031DFAD07}"; Flags: dontcreatekey uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\.quill\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; Flags: dontcreatekey uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\.quill\ShellEx\{{8895B1C6-B41F-4C1C-A562-0D564250836F}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\.quillnote\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\.quillnote\ShellEx\{{8895B1C6-B41F-4C1C-A562-0D564250836F}"; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers"; ValueType: string; ValueName: "{{1D093725-E966-49D5-A38B-D06031DFAD07}"; ValueData: "Quill preview handler"; Flags: uninsdeletevalue
 
 [UninstallDelete]
