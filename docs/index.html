@@ -46,17 +46,17 @@ nav .links .btn{color:#fff;min-height:38px;padding:0 16px;font-size:14px}
 .doo svg{width:100%;height:100%;display:block}
 .doo text{font:600 44px Caveat,cursive;fill:var(--ink);opacity:.11}
 .doo text.b{fill:var(--bink);opacity:.2}
-.doo path{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:.12;stroke-dasharray:1;stroke-dashoffset:0}
+.doo path{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:.12;stroke-dasharray:1 1.2;stroke-dashoffset:0}
 .doo path.b{stroke:var(--bink);opacity:.22}
 .doo .fl{animation:float 9s ease-in-out infinite alternate;will-change:transform}
 html.js .hero:not(.in) .doo *{animation-play-state:paused}
 .doo .dw{animation:doodle 14s ease-in-out infinite}
 @keyframes float{from{transform:translateY(-7px) rotate(-2deg)}to{transform:translateY(7px) rotate(2deg)}}
-@keyframes doodle{0%{stroke-dashoffset:1}25%,80%{stroke-dashoffset:0}100%{stroke-dashoffset:-1}}
+@keyframes doodle{0%{stroke-dashoffset:1.05}25%,80%{stroke-dashoffset:0}100%{stroke-dashoffset:-1}}
 h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-height:1.06;max-width:13ch}
 .act{position:relative;white-space:nowrap}
 .act svg{position:absolute;left:-3%;bottom:-.1em;width:106%;height:.32em;overflow:visible}
-.act path{fill:none;stroke:var(--bink);stroke-width:7;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:0;animation:draw 1.1s .5s cubic-bezier(.6,0,.2,1) both}
+.act path{fill:none;stroke:var(--bink);stroke-width:7;stroke-linecap:round;stroke-dasharray:1 1.2;stroke-dashoffset:0;animation:draw 1.1s .5s cubic-bezier(.6,0,.2,1) both}
 .lede{display:flex;flex-wrap:wrap;gap:20px 48px;align-items:flex-end;justify-content:space-between;margin-top:clamp(24px,3vw,40px)}
 .lede p{margin:0;font-size:clamp(17px,1.6vw,20px);color:var(--mute);max-width:34em}
 .lede p b{color:var(--ink);font-weight:600}
@@ -128,12 +128,31 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .bl{fill:var(--bink)!important}
 .bs{stroke:var(--bink);fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .is{stroke:var(--ink);fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.dr{stroke-dasharray:1;stroke-dashoffset:0}
+.dr{stroke-dasharray:1 1.2;stroke-dashoffset:0}
 .mono{font-family:"JetBrains Mono",monospace!important}
 .hand{font-family:Caveat,cursive!important;font-weight:600}
 .sel{fill:var(--sel)}
 .dark-pg{fill:#141722;stroke:#2a2e44}
 .v{transform-box:view-box}
+/* handwriting demo, 9s */
+.tgt{fill:var(--bink)}
+.anim .tgt{animation:tgt 9s infinite}
+.anim .tgk{animation:tgk 9s infinite}
+.anim .hwa{animation:hwa 9s infinite}
+.anim .ohl{animation:ohl 9s infinite}
+.anim .ocirc{animation:ocirc 9s infinite}
+.anim .onote{animation:onote 9s infinite}
+@keyframes tgt{0%,44%{fill:var(--line)}48%,100%{fill:var(--bink)}}
+@keyframes tgk{0%,44%{transform:translateX(-12px)}48%,100%{transform:none}}
+@keyframes hwa{0%,6%{clip-path:inset(0 100% 0 0)}30%,100%{clip-path:inset(0 0 0 0)}}
+@keyframes ohl{0%,52%{stroke-dashoffset:1.05}62%,100%{stroke-dashoffset:0}}
+@keyframes ocirc{0%,62%{stroke-dashoffset:1.05}74%,100%{stroke-dashoffset:0}}
+@keyframes onote{0%,74%{clip-path:inset(0 100% 0 0)}84%,100%{clip-path:inset(0 0 0 0)}}
+/* free demo, 7s */
+.anim .fcirc{animation:fcirc 7s infinite}
+.anim .fwipe{animation:fwipe 7s infinite}
+@keyframes fcirc{0%,40%{stroke-dashoffset:1.05}54%,100%{stroke-dashoffset:0}}
+@keyframes fwipe{0%,54%{clip-path:inset(0 100% 0 0)}72%,100%{clip-path:inset(0 0 0 0)}}
 /* download */
 .dl{background:linear-gradient(160deg,#6585ff,#3a46d4);color:#fff}
 .dl .wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:center}
@@ -158,7 +177,7 @@ footer .brand{color:var(--ink);font-size:17px}
 footer .brand img{width:22px;height:22px;border-radius:6px}
 footer nav{all:unset;display:flex;gap:20px;margin-left:auto}
 /* motion: base styles are the finished state; keyframes play only while a demo is on screen */
-@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes draw{from{stroke-dashoffset:1.05}to{stroke-dashoffset:0}}
 html.js .anim:not(.in) *{animation-play-state:paused!important}
 .anim *{animation-fill-mode:both}
 /* hero, 12s */
@@ -177,7 +196,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 @keyframes car2{0%,63%{opacity:0}64%,94%{opacity:1}95%,100%{opacity:0}}
 @keyframes grow{0%,24%{max-height:0}30%,100%{max-height:200px}}
 @keyframes wipe{0%,30%{clip-path:inset(0 100% 0 0)}50%,100%{clip-path:inset(0 0 0 0)}}
-@keyframes circ{0%,50%{stroke-dashoffset:1}60%,100%{stroke-dashoffset:0}}
+@keyframes circ{0%,50%{stroke-dashoffset:1.05}60%,100%{stroke-dashoffset:0}}
 @keyframes hpen{0%,26%{opacity:0;transform:translate(40px,60px)}30%{opacity:1;transform:translate(40px,60px)}50%{opacity:1;transform:translate(430px,60px)}52%{opacity:1;transform:translate(70px,20px)}55%{transform:translate(120px,40px)}57%{transform:translate(60px,105px)}60%{opacity:1;transform:translate(22px,40px)}64%,100%{opacity:0;transform:translate(10px,10px)}}
 @keyframes pfade{0%,95%{opacity:1}98%{opacity:0}100%{opacity:1}}
 @keyframes penon{0%,26%{background:transparent;color:var(--mute)}28%,62%{background:var(--sel);color:var(--bink)}64%,100%{background:transparent;color:var(--mute)}}
@@ -197,11 +216,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 .anim .sbox{animation:sbox 8s infinite}
 .anim .sgrp{animation:sgrp 8s infinite}
 .sgrp{transform-origin:186px 50px}
-@keyframes sd1{0%,2%{stroke-dashoffset:1}12%,100%{stroke-dashoffset:0}}
-@keyframes sd2{0%,12%{stroke-dashoffset:1}22%,100%{stroke-dashoffset:0}}
-@keyframes sd3{0%,22%{stroke-dashoffset:1}32%,100%{stroke-dashoffset:0}}
-@keyframes sd4{0%,32%{stroke-dashoffset:1}40%,100%{stroke-dashoffset:0}}
-@keyframes lasso{0%,42%{stroke-dashoffset:1;opacity:1}54%{stroke-dashoffset:0;opacity:1}60%,100%{stroke-dashoffset:0;opacity:0}}
+@keyframes sd1{0%,2%{stroke-dashoffset:1.05}12%,100%{stroke-dashoffset:0}}
+@keyframes sd2{0%,12%{stroke-dashoffset:1.05}22%,100%{stroke-dashoffset:0}}
+@keyframes sd3{0%,22%{stroke-dashoffset:1.05}32%,100%{stroke-dashoffset:0}}
+@keyframes sd4{0%,32%{stroke-dashoffset:1.05}40%,100%{stroke-dashoffset:0}}
+@keyframes lasso{0%,42%{stroke-dashoffset:1.05;opacity:1}54%{stroke-dashoffset:0;opacity:1}60%,100%{stroke-dashoffset:0;opacity:0}}
 @keyframes sbox{0%,56%{opacity:0}60%,100%{opacity:1}}
 @keyframes sgrp{0%,64%{transform:scale(1)}74%,86%{transform:scale(1.14)}96%,100%{transform:scale(1)}}
 /* convert demo, 7s */
@@ -212,7 +231,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 .chip,.cl{opacity:0}
 .cw{opacity:0}
 @keyframes cwipe{0%,4%{clip-path:inset(0 100% 0 0);opacity:1}28%,58%{clip-path:inset(0 0 0 0);opacity:1}66%,100%{clip-path:inset(0 0 0 0);opacity:0}}
-@keyframes classo{0%,30%{stroke-dashoffset:1;opacity:1}42%,58%{stroke-dashoffset:0;opacity:1}64%,100%{opacity:0;stroke-dashoffset:0}}
+@keyframes classo{0%,30%{stroke-dashoffset:1.05;opacity:1}42%,58%{stroke-dashoffset:0;opacity:1}64%,100%{opacity:0;stroke-dashoffset:0}}
 @keyframes chip{0%,44%{opacity:0;transform:translateY(6px)}48%,60%{opacity:1;transform:none}64%,100%{opacity:0}}
 @keyframes ctxt{0%,62%{opacity:0;transform:translateY(6px)}70%,100%{opacity:1;transform:none}}
 /* dark ink demo, 7s */
@@ -406,52 +425,46 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     </div>
     <div class="feats">
 
-      <section class="feat" data-end="0.62"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>A toolbar that gets out of the way.</h3>
-        <p>It floats. Drag it by the grip to any edge and it springs into place. Pen, highlighter, eraser, shapes, lasso, three colours.</p></div>
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="The toolbar is dragged from the bottom edge to the right edge and springs into place.">
+      <section class="feat" data-end=".98"><div class="pin"><div class="cur">
+        <div class="txt"><div class="prog"><i></i></div><h3>Handwriting beside your text, or right on top of it.</h3>
+        <p>Pick up the pen anywhere and write between typed lines. The drawing area opens where the pen lands and grows as you write. Flip on <b>Write over text</b> to mark up the words themselves.</p></div>
+        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Handwriting is written between typed lines, then the Write over text toggle is switched on and the text is marked up.">
           <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
-          <rect class="ln" x="40" y="38" width="170" height="12" rx="3"/><rect class="ln" x="40" y="60" width="240" height="8" rx="3"/><rect class="ln" x="40" y="76" width="210" height="8" rx="3"/>
-          <path class="bs" d="M44 120 C 70 100, 90 140, 116 118 S 160 104, 186 124"/>
-          <g class="tbg v">
-            <rect x="-80" y="-16" width="160" height="32" rx="12" fill="var(--paper)" stroke="var(--line)"/>
-            <g fill="var(--mute)"><circle cx="-70" cy="-5" r="1.6"/><circle cx="-70" cy="5" r="1.6"/><circle cx="-64" cy="-5" r="1.6"/><circle cx="-64" cy="5" r="1.6"/></g>
-            <rect x="-50" y="-11" width="22" height="22" rx="6" class="sel"/>
-            <path class="bs" d="M-45 6 L-33 -6"/>
-            <path class="is" style="stroke:var(--mute);stroke-width:2" d="M-16 6 L-4 -6 M10 -6 h12 v12 h-12z"/>
-            <circle cx="40" cy="0" r="6" fill="var(--ink)"/><circle cx="56" cy="0" r="6" fill="var(--bink)"/><circle cx="72" cy="0" r="6" fill="#e0483c"/>
-            <circle class="grab" cx="-67" cy="0" r="9" fill="var(--bink)"/>
-          </g>
-        </svg></div>
-      </div><div class="peek" aria-hidden="true"></div></div></section>
-
-      <section class="feat" data-end="0.9"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>Shapes, lasso, selection.</h3>
-        <p>Line, rectangle, ellipse, triangle, arrow. Circle anything with the lasso, then move, recolour, copy or resize it by its handles.</p></div>
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="A rectangle, ellipse, triangle and arrow are drawn, lassoed and resized by their handles.">
-          <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
-          <rect class="is dr s1" pathLength="1" x="46" y="44" width="100" height="64" rx="3"/>
-          <path class="is dr s3" pathLength="1" d="M60 196 L104 128 L148 196 Z"/>
-          <g class="sgrp v">
-            <ellipse class="bs dr s2" pathLength="1" cx="246" cy="88" rx="52" ry="32"/>
-            <path class="bs dr s4" pathLength="1" d="M214 184 L322 148 M306 142 L322 148 L311 162"/>
-            <g class="sbox"><rect x="186" y="50" width="152" height="148" fill="none" stroke="var(--bink)" stroke-dasharray="5 4" stroke-width="1.5"/>
-              <g fill="var(--paper)" stroke="var(--bink)" stroke-width="1.5"><rect x="182" y="46" width="8" height="8"/><rect x="258" y="46" width="8" height="8"/><rect x="334" y="46" width="8" height="8"/><rect x="182" y="120" width="8" height="8"/><rect x="334" y="120" width="8" height="8"/><rect x="182" y="194" width="8" height="8"/><rect x="258" y="194" width="8" height="8"/><rect x="334" y="194" width="8" height="8"/></g></g>
-          </g>
-          <path class="dr lasso" pathLength="1" style="opacity:0" fill="none" stroke="var(--bink)" stroke-width="1.6" d="M190 70 C 200 36, 300 34, 320 62 C 350 100, 350 180, 322 196 C 280 214, 212 206, 196 178 C 180 150, 178 100, 190 70"/>
+          <text x="36" y="48" font-size="16" font-weight="700">Gibbs free energy</text>
+          <text x="262" y="41" font-size="10.5" class="mu">Write over text</text>
+          <rect class="tgt" x="340" y="30" width="28" height="16" rx="8"/>
+          <circle class="tgk" cx="360" cy="38" r="6" fill="#fff"/>
+          <text x="36" y="74" font-size="12.5">A reaction is spontaneous when ΔG &lt; 0.</text>
+          <text class="hand bl hwa" x="44" y="128" font-size="34">ΔG = ΔH − TΔS</text>
+          <text x="36" y="168" font-size="12.5">Temperature decides the sign.</text>
+          <text x="36" y="190" font-size="12.5">Entropy wins when TΔS is large.</text>
+          <path class="dr ohl" pathLength="1" d="M156 186 H 223" stroke="var(--bink)" stroke-width="13" stroke-linecap="round" fill="none" opacity=".22"/>
+          <ellipse class="bs dr ocirc" pathLength="1" cx="255" cy="70" rx="33" ry="13" transform="rotate(-4 255 70)"/>
+          <g class="onote"><path class="bs" d="M290 62 C 302 54, 308 58, 312 68"/><text class="hand bl" x="314" y="86" font-size="24">key!</text></g>
         </svg></div>
       </div><div class="peek" aria-hidden="true"></div></div></section>
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>Handwriting becomes text.</h3>
-        <p>Ink is recognised in the background, so search finds it. Lasso a line and convert it when you want it typed.</p></div>
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Handwriting is lassoed and converted to typed text.">
+        <div class="txt"><div class="prog"><i></i></div><h3>Import PDFs, Markdown, and soon slides.</h3>
+        <p>Pick the PDF pages you need from thumbnails, then write right on them. Markdown comes in as real notes. Slides import is coming soon.</p></div>
+        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="A PDF page picker: three pages are ticked, then imported.">
           <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
-          <rect class="ln" x="40" y="38" width="120" height="12" rx="3"/>
-          <text class="hand bl cw" x="52" y="124" font-size="46">buy graph paper</text>
-          <path class="dr cl" pathLength="1" fill="none" stroke="var(--bink)" stroke-width="1.6" d="M44 96 C 90 70, 300 70, 330 98 C 350 126, 320 146, 200 146 C 90 148, 30 130, 44 96"/>
-          <g class="chip"><rect x="232" y="156" width="124" height="30" rx="8" fill="var(--ink)"/><text x="294" y="176" text-anchor="middle" font-size="13" font-weight="600" style="fill:var(--bg)">Convert to text</text></g>
-          <text class="ctxt" x="52" y="118" font-size="26" font-weight="500">Buy graph paper</text>
+          <text x="36" y="44" font-size="14" font-weight="700">Import lecture-4.pdf</text>
+          <defs><g id="th">
+            <rect x="0" y="0" width="56" height="70" rx="4" fill="var(--bg)" stroke="var(--line)"/><rect class="ln" x="8" y="10" width="30" height="6" rx="2"/><rect class="ln" x="8" y="22" width="40" height="4" rx="2"/><rect class="ln" x="8" y="30" width="36" height="4" rx="2"/><rect class="ln" x="8" y="38" width="40" height="4" rx="2"/><rect class="ln" x="8" y="52" width="24" height="10" rx="2"/>
+          </g></defs>
+          <use href="#th" x="36" y="60"/><use href="#th" x="104" y="60"/><use href="#th" x="172" y="60"/><use href="#th" x="240" y="60"/><use href="#th" x="308" y="60"/>
+          <rect class="ck ck1" x="34" y="58" width="60" height="74" rx="6" fill="none" stroke="var(--bink)" stroke-width="2.5"/>
+          <rect class="ck ck2" x="102" y="58" width="60" height="74" rx="6" fill="none" stroke="var(--bink)" stroke-width="2.5"/>
+          <rect class="ck ck3" x="238" y="58" width="60" height="74" rx="6" fill="none" stroke="var(--bink)" stroke-width="2.5"/>
+          <g class="ck ck1"><circle cx="86" cy="66" r="9" fill="var(--bink)"/><path d="M82 66 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/></g>
+          <g class="ck ck2"><circle cx="154" cy="66" r="9" fill="var(--bink)"/><path d="M150 66 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/></g>
+          <g class="ck ck3"><circle cx="290" cy="66" r="9" fill="var(--bink)"/><path d="M286 66 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/></g>
+          <g><rect x="36" y="178" width="46" height="26" rx="7" fill="var(--sel)"/><text x="59" y="195" text-anchor="middle" font-size="11.5" font-weight="600" class="bl">.pdf</text></g>
+          <g><rect x="88" y="178" width="42" height="26" rx="7" fill="var(--sel)"/><text x="109" y="195" text-anchor="middle" font-size="11.5" font-weight="600" class="bl">.md</text></g>
+          <g><rect x="136" y="178" width="96" height="26" rx="7" fill="none" stroke="var(--line)" stroke-dasharray="4 3"/><text x="184" y="195" text-anchor="middle" font-size="11" class="mu">Slides · soon</text></g>
+          <text x="36" y="156" font-size="12" class="mu">Pages 1, 2, 4 of 5</text>
+          <g class="ibtn"><rect x="246" y="176" width="118" height="32" rx="8" fill="#4a5ef0"/><text x="305" y="197" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:#fff">Import 3 pages</text></g>
         </svg></div>
       </div><div class="peek" aria-hidden="true"></div></div></section>
 
@@ -498,50 +511,8 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       </div><div class="peek" aria-hidden="true"></div></div></section>
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>Bring the PDF. Keep the pages you need.</h3>
-        <p>Import a PDF to write on. Pick pages from thumbnails first, so a 200-page deck doesn't become a 200-page note.</p></div>
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="A PDF page picker: three pages are ticked, then imported.">
-          <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
-          <text x="36" y="44" font-size="14" font-weight="700">Import lecture-4.pdf</text>
-          <defs><g id="th">
-            <rect x="0" y="0" width="56" height="70" rx="4" fill="var(--bg)" stroke="var(--line)"/><rect class="ln" x="8" y="10" width="30" height="6" rx="2"/><rect class="ln" x="8" y="22" width="40" height="4" rx="2"/><rect class="ln" x="8" y="30" width="36" height="4" rx="2"/><rect class="ln" x="8" y="38" width="40" height="4" rx="2"/><rect class="ln" x="8" y="52" width="24" height="10" rx="2"/>
-          </g></defs>
-          <use href="#th" x="36" y="60"/><use href="#th" x="104" y="60"/><use href="#th" x="172" y="60"/><use href="#th" x="240" y="60"/><use href="#th" x="308" y="60"/>
-          <rect class="ck ck1" x="34" y="58" width="60" height="74" rx="6" fill="none" stroke="var(--bink)" stroke-width="2.5"/>
-          <rect class="ck ck2" x="102" y="58" width="60" height="74" rx="6" fill="none" stroke="var(--bink)" stroke-width="2.5"/>
-          <rect class="ck ck3" x="238" y="58" width="60" height="74" rx="6" fill="none" stroke="var(--bink)" stroke-width="2.5"/>
-          <g class="ck ck1"><circle cx="86" cy="66" r="9" fill="var(--bink)"/><path d="M82 66 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/></g>
-          <g class="ck ck2"><circle cx="154" cy="66" r="9" fill="var(--bink)"/><path d="M150 66 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/></g>
-          <g class="ck ck3"><circle cx="290" cy="66" r="9" fill="var(--bink)"/><path d="M286 66 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/></g>
-          <text x="36" y="156" font-size="12" class="mu">Pages 1, 2, 4 of 5</text>
-          <g class="ibtn"><rect x="246" y="176" width="118" height="32" rx="8" fill="#4a5ef0"/><text x="305" y="197" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:#fff">Import 3 pages</text></g>
-        </svg></div>
-      </div><div class="peek" aria-hidden="true"></div></div></section>
-
-      <section class="feat" data-end="0.6"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>Zoom everything at once.</h3>
-        <p>Pinch, <code>Ctrl</code>+wheel or <code>Ctrl</code> <code>+</code>/<code>−</code>. Text, ink and PDF pages scale together and stay sharp.</p></div>
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Text, ink and a PDF page zoom in together with a pinch.">
-          <defs><clipPath id="zc"><rect x="16" y="14" width="368" height="212" rx="12"/></clipPath></defs>
-          <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
-          <g clip-path="url(#zc)"><g class="zg v">
-            <text x="110" y="78" font-size="16" font-weight="700">Waves</text>
-            <rect class="ln" x="110" y="90" width="130" height="6" rx="2"/><rect class="ln" x="110" y="102" width="110" height="6" rx="2"/>
-            <path class="bs" d="M110 140 c 10 -20, 20 -20, 30 0 s 20 20, 30 0 s 20 -20, 30 0 s 20 20, 30 0"/>
-            <rect x="256" y="66" width="44" height="58" rx="3" fill="var(--bg)" stroke="var(--line)"/><rect class="ln" x="262" y="74" width="26" height="4"/><rect class="ln" x="262" y="84" width="32" height="4"/><rect class="ln" x="262" y="94" width="30" height="4"/>
-            <text x="110" y="178" font-size="11" class="mu">λ = v / f</text>
-          </g></g>
-          <circle class="f1 v" cx="186" cy="128" r="11" fill="var(--bink)" opacity=".35"/>
-          <circle class="f2 v" cx="214" cy="146" r="11" fill="var(--bink)" opacity=".35"/>
-          <rect x="314" y="190" width="56" height="24" rx="6" fill="var(--ink)"/>
-          <text class="z1" x="342" y="206" text-anchor="middle" font-size="12" font-weight="600" style="fill:var(--bg)">100%</text>
-          <text class="z2" x="342" y="206" text-anchor="middle" font-size="12" font-weight="600" style="fill:var(--bg)">160%</text>
-        </svg></div>
-      </div><div class="peek" aria-hidden="true"></div></div></section>
-
-      <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>Your notes are files.</h3>
-        <p>Notebooks and folders are real folders in <code>Documents\Quill</code>, each page a <code>.quill</code> file. Rename, move or sync them in File Explorer and Quill follows.</p></div>
+        <div class="txt"><div class="prog"><i></i></div><h3>Your notes are local files.</h3>
+        <p>Notebooks are real folders in <code>Documents\Quill</code>, each page a <code>.quill</code> file. No account, no sync service, no telemetry. Daily backups to any folder you pick.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="File Explorer showing Documents, Quill, Physics with .quill files inside.">
           <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
           <path d="M16 26 a12 12 0 0 1 12 -12 h344 a12 12 0 0 1 12 12 v24 h-368z" fill="var(--panel)"/>
@@ -559,28 +530,8 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       </div><div class="peek" aria-hidden="true"></div></div></section>
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
-        <div class="txt"><div class="prog"><i></i></div><h3>Local. That's the whole policy.</h3>
-        <p>No sign-in, no sync service, no telemetry. Daily zip backups, 14 kept, in any folder you point them at.</p></div>
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Daily backups drop from the laptop into a backups folder. Nothing leaves the device.">
-          <rect class="pg" x="16" y="14" width="368" height="212" rx="12"/>
-          <rect x="48" y="70" width="120" height="78" rx="8" fill="var(--panel)" stroke="var(--ink)" stroke-width="2.5"/>
-          <path d="M32 156 h152 l-10 14 h-132z" fill="var(--ink)"/>
-          <rect x="64" y="88" width="50" height="6" rx="2" class="ln"/><rect x="64" y="100" width="80" height="4" rx="2" class="ln"/>
-          <path class="bs" d="M64 124 c 10 -10, 20 10, 30 0 s 20 -10, 34 0"/>
-          <path class="flow" d="M182 110 H 236" stroke="var(--bink)" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-          <path d="M248 78 a4 4 0 0 1 4 -4 h28 l8 8 h56 a4 4 0 0 1 4 4 v92 a4 4 0 0 1 -4 4 h-92 a4 4 0 0 1 -4 -4z" fill="none" stroke="var(--line)" stroke-width="2"/>
-          <text x="298" y="202" text-anchor="middle" font-size="12" class="mu">Quill Backups</text>
-          <defs><g id="zip"><rect x="0" y="0" width="80" height="26" rx="5" fill="var(--paper)" stroke="var(--line)"/><rect x="8" y="7" width="12" height="12" rx="2" fill="#4a5ef0"/></g></defs>
-          <g class="z_1"><use href="#zip" x="258" y="146"/><text x="286" y="163" font-size="11">Dec 3.zip</text></g>
-          <g class="z_2"><use href="#zip" x="258" y="118"/><text x="286" y="135" font-size="11">Dec 4.zip</text></g>
-          <g class="z_3"><use href="#zip" x="258" y="90"/><text x="286" y="107" font-size="11">Dec 5.zip</text></g>
-          <text x="108" y="200" text-anchor="middle" font-size="12" class="mu">No account</text>
-        </svg></div>
-      </div><div class="peek" aria-hidden="true"></div></div></section>
-
-      <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Out as PDF or Markdown.</h3>
-        <p>Vector PDF with typeset equations. Markdown with headings, fenced code and <code>$$</code> math. Markdown comes back in, too.</p></div>
+        <p>Vector PDF with typeset equations. Markdown with headings, fenced code and <code>$$</code> math.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="One note exports as a PDF and as a Markdown file.">
           <rect class="pg" x="150" y="40" width="100" height="134" rx="8"/>
           <rect class="ln" x="162" y="54" width="56" height="8" rx="2"/><rect class="ln" x="162" y="70" width="76" height="4" rx="2"/><rect class="ln" x="162" y="80" width="66" height="4" rx="2"/>
@@ -602,6 +553,25 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
             <text class="mono" x="282" y="156" font-size="9.5" class="bl">```python</text>
             <text x="322" y="196" text-anchor="middle" font-size="12" font-weight="600">.md</text>
           </g>
+        </svg></div>
+      </div><div class="peek" aria-hidden="true"></div></div></section>
+
+      <section class="feat" data-end=".98"><div class="pin"><div class="cur">
+        <div class="txt"><div class="prog"><i></i></div><h3>Free forever.</h3>
+        <p>No subscription and no account. Every feature and every update, free.</p></div>
+        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="A receipt for Quill totalling zero dollars, circled in ink with the word forever.">
+          <rect class="pg" x="110" y="20" width="180" height="200" rx="8"/>
+          <text x="200" y="50" text-anchor="middle" font-size="15" font-weight="700">Quill</text>
+          <path d="M126 62 H 274" stroke="var(--line)" stroke-dasharray="4 4"/>
+          <g class="r1"><text x="126" y="88" font-size="12" class="mu">App</text><text x="274" y="88" text-anchor="end" font-size="12">$0</text></g>
+          <g class="r2"><text x="126" y="110" font-size="12" class="mu">Updates</text><text x="274" y="110" text-anchor="end" font-size="12">$0</text></g>
+          <g class="r3"><text x="126" y="132" font-size="12" class="mu">Subscription</text><text x="274" y="132" text-anchor="end" font-size="12">None</text></g>
+          <g class="r4"><text x="126" y="154" font-size="12" class="mu">Account</text><text x="274" y="154" text-anchor="end" font-size="12">Not needed</text></g>
+          <path d="M126 168 H 274" stroke="var(--line)" stroke-dasharray="4 4"/>
+          <text x="126" y="198" font-size="13" font-weight="700">Total</text>
+          <text x="274" y="200" text-anchor="end" font-size="24" font-weight="700">$0</text>
+          <ellipse class="bs dr fcirc" pathLength="1" cx="260" cy="191" rx="24" ry="17" transform="rotate(-6 260 191)"/>
+          <text class="hand bl fwipe" x="294" y="214" font-size="30">forever</text>
         </svg></div>
       </div><div class="peek" aria-hidden="true"></div></div></section>
 
