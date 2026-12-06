@@ -46,9 +46,9 @@ Explorer caches thumbnails. If an old one sticks, run Disk Cleanup → Thumbnail
 ## Feedback email
 
 The Home page's **Submit feedback** posts to a free [Formspree](https://formspree.io) form, which emails it to the address
-set up in the Formspree account. That address is never in the app or this repo. The form id is read at build time from the
-`QUILL_FEEDBACK_FORM_ID` environment variable, set in CI from the repository secret of the same name. Builds without it
-(local builds, forks) show **Copy** instead of **Send**. To test sending locally, set the variable before `dotnet build`.
+set up in the Formspree account. That address is never in the app or this repo; only the form id is, in
+`src/Quill.App/Quill.App.csproj`. Set the `QUILL_FEEDBACK_FORM_ID` environment variable (or the repository secret of the
+same name in CI) to point a build at a different form.
 
 ## App icon
 
