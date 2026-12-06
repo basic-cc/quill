@@ -403,6 +403,14 @@ public sealed class MainWindow : Window
                 () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
                 i => _editor.Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }), "\uE7A8")));
 
+        SettingsView.Register("Keyboard shortcuts", 30, () => new Border
+        {
+            Padding = new Thickness(16, 12, 16, 14), CornerRadius = new CornerRadius(6),
+            Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            Child = ToolShortcuts.Panel(),
+        });
+
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
             SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quill file. Changes you make in File Explorer show up here.",
                 "Open in File Explorer", () => OpenPath(App.Library.RootPath), ""),

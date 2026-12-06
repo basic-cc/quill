@@ -154,7 +154,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _formatBar = new FormatBar(this);
         Children.Add(_formatBar);
         // The formatting bar hides while the pen is in use; typing brings it back.
-        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => _formatBar.SetHiddenForPen(false)), true);
+        // Tool shortcut keys (Q, T, ...) aren't typing, so they leave it hidden.
+        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => { if (ToolShortcuts.IsTyping(XamlRoot)) _formatBar.SetHiddenForPen(false); }), true);
 
         // The title is read-only until its pencil button is pressed. Selecting it used to look like selecting body text,
         // but the formatting bar never applies to the title, which confused people.
@@ -420,6 +421,7 @@ public sealed class PageEditor : Grid, IBlockHost
         AddZoomAccelerator(VirtualKey.Subtract, () => ZoomBy(1 / 1.25));
         AddZoomAccelerator(VirtualKey.Number0, () => ZoomTo(1));
         AddZoomAccelerator(VirtualKey.NumberPad0, () => ZoomTo(1));
+        AddToolShortcuts();
 
         Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
     }
@@ -553,6 +555,92 @@ public sealed class PageEditor : Grid, IBlockHost
             args.Handled = true;
         };
         KeyboardAccelerators.Add(acc);
+    }
+
+    // =====================================================================================  single-key tool shortcuts
+
+    /// <summary>Q pen, H highlighter, E eraser, L line, T shape, S select, 1-3 sizes, W write over text, ? help.</summary>
+    private void AddToolShortcuts()
+    {
+        AddToolKey(VirtualKey.Q, () => Tools.SetTool(InkTool.Pen));
+        AddToolKey(VirtualKey.H, () => Tools.SetTool(InkTool.Highlighter));
+        AddToolKey(VirtualKey.E, () => Tools.SetTool(InkTool.Eraser));
+        AddToolKey(VirtualKey.L, () => Tools.SetTool(InkTool.Line));
+        // Pressing T again steps through the shapes, S again flips between lasso and rectangle select.
+        AddToolKey(VirtualKey.T, () =>
+        {
+            if (Tools.Tool != InkTool.Shape) { Tools.SetTool(InkTool.Shape); return; }
+            Tools.SetShape(Tools.Shape switch
+            {
+                ShapeKind.Rectangle => ShapeKind.Ellipse,
+                ShapeKind.Ellipse => ShapeKind.Triangle,
+                ShapeKind.Triangle => ShapeKind.Arrow,
+                _ => ShapeKind.Rectangle,
+            });
+        });
+        AddToolKey(VirtualKey.S, () =>
+        {
+            if (Tools.Tool != InkTool.Lasso) Tools.SetTool(InkTool.Lasso);
+            else Tools.SetLassoMode(Tools.LassoMode == LassoMode.Freeform ? LassoMode.Rectangle : LassoMode.Freeform);
+        });
+        AddToolKey(VirtualKey.W, () =>
+        {
+            Tools.SetWriteOverText(!Tools.WriteOverText);
+            Message?.Invoke(Tools.WriteOverText ? "Writing on top of text" : "Writing only in drawing areas", InfoBarSeverity.Informational);
+        });
+        foreach (var (key, index) in ToolShortcuts.SizeKeys)
+            AddToolKey(key, () => SelectSize(index));
+        AddToolKey((VirtualKey)191, () => _ = ShowShortcutsAsync(), VirtualKeyModifiers.Shift); // "?" (Shift + /)
+        AddToolKey(VirtualKey.F1, () => _ = ShowShortcutsAsync());
+    }
+
+    private void SelectSize(int index)
+    {
+        switch (Tools.Tool)
+        {
+            case InkTool.Highlighter: Tools.SelectHighlighterSize(index); break;
+            case InkTool.Eraser: Tools.SelectEraserSize(index); break;
+            case InkTool.Lasso: return;
+            default: Tools.SelectPenSize(index); break; // pen, line and shape all follow the pen size
+        }
+        string[] names = { "Fine", "Medium", "Bold" };
+        Message?.Invoke($"{names[index]} size", InfoBarSeverity.Informational);
+    }
+
+    /// <summary>A shortcut that never fires while a text box has focus, so the key types as usual.</summary>
+    private void AddToolKey(VirtualKey key, Action action, VirtualKeyModifiers mods = VirtualKeyModifiers.None)
+    {
+        var acc = new KeyboardAccelerator { Key = key, Modifiers = mods };
+        acc.Invoked += (_, args) =>
+        {
+            if (_page is null || Visibility != Visibility.Visible || ToolShortcuts.IsTyping(XamlRoot)) { args.Handled = false; return; }
+            action();
+            args.Handled = true;
+        };
+        KeyboardAccelerators.Add(acc);
+    }
+
+    private bool _shortcutsOpen;
+
+    private async Task ShowShortcutsAsync()
+    {
+        if (_shortcutsOpen || XamlRoot is null) return;
+        _shortcutsOpen = true;
+        try
+        {
+            var dlg = new ContentDialog
+            {
+                Title = "Keyboard shortcuts",
+                Content = new ScrollViewer { Content = ToolShortcuts.Panel(), MaxHeight = 520 },
+                CloseButtonText = "Close",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
+            };
+            await dlg.ShowAsync();
+        }
+        catch (Exception ex) { App.Log("Shortcuts dialog failed: " + ex.Message); }
+        finally { _shortcutsOpen = false; }
     }
 
     // =====================================================================================  page loading / saving
@@ -2721,6 +2809,7 @@ public sealed class PageEditor : Grid, IBlockHost
         Command(IconPaths.Trash, "Delete selection", DeleteSelection);
         Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
         Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
+        Command(IconPaths.Keyboard, "Keyboard shortcuts  ·  ?", () => _ = ShowShortcutsAsync());
 
         flyout.Content = new ScrollViewer { Content = panel, MaxHeight = 640, Padding = new Thickness(0, 0, 8, 0) };
         flyout.Opening += (_, _) => { foreach (var r in refresh) r(); };

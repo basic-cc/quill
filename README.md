@@ -80,6 +80,22 @@ Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, lin
 
 Markdown shortcuts work at the start of a block. `/` works at the start of a block or after a space; keep typing to filter (`/h2`, `/latex`, `/todo`), Enter to pick, Esc to dismiss.
 
+### Tool shortcuts
+
+These single keys work whenever you aren't typing in a text box, so they never get in the way of your writing. Press `?` (or `F1`) on a page to see them in the app.
+
+| Key | Tool |
+| --- | --- |
+| `Q` | Pen |
+| `H` | Highlighter |
+| `E` | Eraser |
+| `L` | Straight line |
+| `T` | Shapes (press again to switch shape) |
+| `S` | Select (press again for lasso or rectangle) |
+| `1` `2` `3` | Fine / medium / bold size for the current tool |
+| `W` | Write on top of text on / off |
+| `?` / `F1` | Show the shortcuts |
+
 Formatting exports to Markdown as `**bold**`, `*italic*`, `~~strikethrough~~` and `[links](…)`, and Markdown imports keep them. Colours, highlights, sizes and underline stay in Quill (PDF export is plain text for now).
 
 Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter adds a line, click it to edit. Equations export to Markdown as `$$…$$` and to PDF as typeset images.
