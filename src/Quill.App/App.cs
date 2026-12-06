@@ -45,12 +45,37 @@ public sealed class App : Application, IXamlMetadataProvider
         else
             Library = new Library(Library.DefaultRoot, Library.DefaultDataPath, legacyPath: Library.DefaultDataPath);
         Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
+        Library.Store.PreviewError = ex => Log("Page preview not drawn: " + ex.GetType().Name + ": " + ex.Message);
         Backups = new BackupService(Library);
 
         Window = new MainWindow();
         try { Window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Quill.ico")); }
         catch (Exception ex) { Log("Couldn't set window icon: " + ex.Message); }
         Window.Activate();
+        StartExplorerPreviews();
+    }
+
+    /// <summary>
+    /// After startup, in the background: register the File Explorer thumbnail/preview handler and give notes saved
+    /// by older versions a preview picture. Neither can affect the app if it fails.
+    /// </summary>
+    private static void StartExplorerPreviews()
+    {
+        var library = Library;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                Services.ShellPreview.Register(Log);
+                var added = library.Store.AddMissingPreviews();
+                if (added > 0) Log($"Added Explorer previews to {added} older page file(s).");
+            }
+            catch (Exception ex)
+            {
+                Log("Explorer previews stopped: " + ex.Message);
+            }
+        });
     }
 
     private static string? _logFolder;

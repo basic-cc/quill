@@ -50,6 +50,19 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 ; Drop files from the previous version so stale DLLs never linger.
 Type: filesandordirs; Name: "{app}\*"
 
+[Registry]
+; File Explorer thumbnails / preview pane (src/Quill.Shell). Quill registers these itself at launch, pointing at its
+; copy of the DLL in %LOCALAPPDATA%\Quill\Shell; listed here only so the uninstaller removes them.
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{0C9290E4-9375-405C-BA3C-172EC08A2E3C}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{1D093725-E966-49D5-A38B-D06031DFAD07}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\.quill\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\.quill\ShellEx\{{8895B1C6-B41F-4C1C-A562-0D564250836F}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers"; ValueType: string; ValueName: "{{1D093725-E966-49D5-A38B-D06031DFAD07}"; ValueData: "Quill preview handler"; Flags: uninsdeletevalue
+
+[UninstallDelete]
+; The registered copy of the Explorer extension (settings in %LOCALAPPDATA%\Quill are kept).
+Type: filesandordirs; Name: "{localappdata}\Quill\Shell"
+
 [Icons]
 Name: "{userprograms}\Quill"; Filename: "{app}\Quill.exe"; IconFilename: "{app}\Quill.exe"; IconIndex: 0
 Name: "{userdesktop}\Quill"; Filename: "{app}\Quill.exe"; IconFilename: "{app}\Quill.exe"; IconIndex: 0; Tasks: desktopicon

@@ -48,6 +48,12 @@
     <Content Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- File Explorer thumbnail / preview pane handler (native, src/Quill.Shell), built by scripts/build-shell.ps1.
+       Both architectures ship in every build: Quill registers the one matching Windows (an x64 Quill can run on ARM64). -->
+  <ItemGroup>
+    <None Include="..\Quill.Shell\out\QuillShell-*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Quill.Core\Quill.Core.csproj" />
   </ItemGroup>
