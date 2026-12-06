@@ -223,4 +223,32 @@ public static class InkGeometry
         if (pts.Count > 1 && !result[^1].Equals(pts[^1])) result.Add(pts[^1]);
         return result;
     }
+
+    /// <summary>
+    /// Where to put a floating menu (top-left corner) so it never covers <paramref name="keepOut"/>, the selection
+    /// frame plus its handles' grab zones. Tries below, above, right, then left of it, each fully inside the
+    /// view; when none fits (a selection bigger than the screen), uses the roomier of below and above.
+    /// </summary>
+    public static (float X, float Y) PlaceMenuOutside(RectF keepOut, float menuWidth, float menuHeight,
+        float viewWidth, float viewHeight, float margin = 8)
+    {
+        float ClampX(float x) => MathF.Max(margin, MathF.Min(x, viewWidth - menuWidth - margin));
+        float ClampY(float y) => MathF.Max(margin, MathF.Min(y, viewHeight - menuHeight - margin));
+        var centeredX = ClampX(keepOut.X + keepOut.Width / 2 - menuWidth / 2);
+        var centeredY = ClampY(keepOut.Y + keepOut.Height / 2 - menuHeight / 2);
+
+        var below = keepOut.Bottom + margin;
+        if (below + menuHeight <= viewHeight - margin) return (centeredX, below);
+        var above = keepOut.Y - margin - menuHeight;
+        if (above >= margin) return (centeredX, above);
+        var right = keepOut.Right + margin;
+        if (right + menuWidth <= viewWidth - margin) return (right, centeredY);
+        var left = keepOut.X - margin - menuWidth;
+        if (left >= margin) return (left, centeredY);
+
+        // Nothing fits outside: some handles are off screen anyway. Pick the side with more room.
+        return viewHeight - keepOut.Bottom >= keepOut.Y
+            ? (centeredX, MathF.Min(below, viewHeight - menuHeight - margin))
+            : (centeredX, MathF.Max(above, margin));
+    }
 }

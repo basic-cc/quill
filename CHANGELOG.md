@@ -7,6 +7,11 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
 - The license and third-party notices are included next to Quill.exe.
 
+## 2026-12-06 · Drawing areas join up
+- Start writing just above or below a drawing area and your ink joins that area instead of opening a new one.
+- Write across the gap between two drawing areas and they become one.
+- Hover over a drawing area to see a + at its bottom edge. Tap it for more room (the old drag bar is gone).
+
 ## 2026-12-06 · Note previews in File Explorer
 - Notes show a picture of the page as their thumbnail in File Explorer (Medium icons and up, and the Details pane).
 - The preview pane (Alt+P) shows the page too.
