@@ -13,6 +13,7 @@ public readonly record struct RectF(float X, float Y, float Width, float Height)
 
     public RectF Inflate(float d) => new(X - d, Y - d, Width + 2 * d, Height + 2 * d);
     public bool Contains(float x, float y) => x >= X && x <= Right && y >= Y && y <= Bottom;
+    public bool Intersects(RectF o) => X <= o.Right && o.X <= Right && Y <= o.Bottom && o.Y <= Bottom;
 
     public RectF Union(RectF o)
     {

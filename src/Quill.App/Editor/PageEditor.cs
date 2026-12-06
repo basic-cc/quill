@@ -68,6 +68,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Grid _scrollContent;
     private readonly Grid _emptyState;
     private readonly DispatcherQueueTimer _saveTimer;
+    private readonly DispatcherQueueTimer _previewTimer;
+    private int _previewRunning;
     private readonly DispatcherQueueTimer _recognizeTimer;
     private readonly HashSet<Block> _recognizeQueue = new();
     private readonly List<IBlockView> _views = new();
@@ -396,6 +398,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _saveTimer.IsRepeating = false;
         _saveTimer.Tick += (_, _) => Save();
 
+        // The Explorer preview picture is drawn in the background once writing pauses, never during a save.
+        _previewTimer = dq.CreateTimer();
+        _previewTimer.Interval = TimeSpan.FromSeconds(3);
+        _previewTimer.IsRepeating = false;
+        _previewTimer.Tick += (_, _) => RefreshPreviewsInBackground();
+
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
@@ -560,6 +568,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void LoadPage(Page? page)
     {
         Save();
+        RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
         Undo.Clear();
         _page = page;
@@ -645,6 +654,10 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Writes pending changes to the database now.</summary>
+    /// <remarks>
+    /// Saves skip drawing the Explorer preview picture (a Skia render and PNG encode that used to run on the UI thread
+    /// every time you paused writing); it is drawn in the background a few seconds later instead.
+    /// </remarks>
     public void Save()
     {
         _saveTimer.Stop();
@@ -652,14 +665,38 @@ public sealed class PageEditor : Grid, IBlockHost
         try
         {
             SyncBlockOrder();
-            App.Library.Store.SavePage(_page);
+            App.Library.Store.SavePage(_page, touch: true, preview: false);
             _dirty = false;
+            _previewTimer.Stop();
+            _previewTimer.Start();
         }
         catch (Exception ex)
         {
             App.Log("Save failed: " + ex);
             Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>Draws the preview pictures of pages saved since their last one, on a background thread.</summary>
+    private void RefreshPreviewsInBackground()
+    {
+        var store = App.Library.Store;
+        if (store.StalePreviews().Count == 0) return;
+        if (Interlocked.Exchange(ref _previewRunning, 1) == 1) { _previewTimer.Start(); return; } // one run at a time
+        _ = Task.Run(() =>
+        {
+            try { foreach (var id in store.StalePreviews()) store.RefreshPreview(id); }
+            catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
+            finally { Volatile.Write(ref _previewRunning, 0); }
+        });
+    }
+
+    /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>
+    public void FlushPreview()
+    {
+        _previewTimer.Stop();
+        try { foreach (var id in App.Library.Store.StalePreviews()) App.Library.Store.RefreshPreview(id); }
+        catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
     }
 
     private void SyncBlockOrder()
@@ -1721,6 +1758,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private void ContinueInput(PointerRoutedEventArgs e)
     {
         if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
+        var liveBefore = _live.Count;
         var points = e.GetIntermediatePoints(_column);
         for (int i = points.Count - 1; i >= 0; i--) // oldest first
         {
@@ -1788,7 +1826,31 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         _lastPoint = cur.Position;
         e.Handled = true;
-        _overlay.Invalidate();
+        // Plain writing only adds segments at the end of the live stroke: redraw just the box around them instead of the
+        // whole page of ink, many times a second. Everything else (shapes, lasso, erasing, moving) redraws it all.
+        if (_gesture == Gesture.Stroke && _liveStroke is not null && liveBefore > 0)
+        {
+            if (_live.Count > liveBefore) InvalidateLive(liveBefore - 1);
+        }
+        else _overlay.Invalidate();
+    }
+
+    /// <summary>Redraws only the overlay area covering the live stroke from point <paramref name="from"/> on.</summary>
+    private void InvalidateLive(int from)
+    {
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        for (int i = from; i < _live.Count; i++)
+        {
+            var p = _live[i];
+            minX = MathF.Min(minX, p.X); minY = MathF.Min(minY, p.Y);
+            maxX = MathF.Max(maxX, p.X); maxY = MathF.Max(maxY, p.Y);
+        }
+        Point o;
+        try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
+        catch { _overlay.Invalidate(); return; }
+        // The widest a pressure stroke gets is twice its nominal width (half of that each side), plus antialiasing.
+        var pad = _liveStroke!.Width + 3;
+        _overlay.Invalidate(new Rect(minX - pad + o.X, minY - pad + o.Y, maxX - minX + 2 * pad, maxY - minY + 2 * pad));
     }
 
     /// <summary>Scales the selection from the handle opposite the one being dragged (corners scale both ways; Shift keeps proportions).</summary>
@@ -2582,11 +2644,12 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             using var ds = sender.CreateDrawingSession(region);
             ds.Clear(Microsoft.UI.Colors.Transparent);
-            DrawOverlay(ds);
+            DrawOverlay(ds, region);
         }
     }
 
-    private void DrawOverlay(Microsoft.Graphics.Canvas.CanvasDrawingSession ds)
+    /// <param name="region">The overlay area being redrawn (overlay coordinates). Strokes outside it are skipped.</param>
+    private void DrawOverlay(Microsoft.Graphics.Canvas.CanvasDrawingSession ds, Rect region)
     {
         if (_page is null) return;
         Point o;
@@ -2595,10 +2658,15 @@ public sealed class PageEditor : Grid, IBlockHost
         // Column coordinates -> overlay coordinates (both are inside the zoomed content, so no zoom factor here).
         ds.Transform = Matrix3x2.CreateTranslation((float)o.X, (float)o.Y);
         var offset = Vector2.Zero;
+        // The redrawn region in column coordinates. While the pen writes only a small box around the newest segment is
+        // redrawn, so skipping strokes outside it keeps each frame cheap however much ink the page holds.
+        var clip = new RectF((float)(region.X - o.X), (float)(region.Y - o.Y), (float)region.Width, (float)region.Height);
+        var selected = _selection.Count > 0 ? _selection.Select(x => x.Stroke).ToHashSet() : null;
 
         foreach (var s in _page.Annotations)
         {
-            if (_selection.Any(x => x.Stroke == s))
+            if (!InkGeometry.Bounds(s).Inflate(4).Intersects(clip)) continue; // Bounds pads by the widest pressure width; 4 covers the halo
+            if (selected?.Contains(s) == true)
             {
                 var halo = s.Clone();
                 halo.Color = 0x551F5FE0; halo.Width += 6; halo.Uniform = true; halo.Fill = 0; halo.Tool = StrokeTool.Pen;
@@ -2616,8 +2684,8 @@ public sealed class PageEditor : Grid, IBlockHost
             else if (_liveStroke is not null)
             {
                 var tmp = _liveStroke.Clone();
-                tmp.Points = new List<StrokePoint>(_live);
-                InkRenderer.DrawStroke(ds, tmp, offset, adaptive: _liveAdaptive);
+                tmp.Points = _live; // drawn right away and not kept, so no copy of the points is needed
+                InkRenderer.DrawStroke(ds, tmp, offset, adaptive: _liveAdaptive, clip: clip);
             }
         }
 

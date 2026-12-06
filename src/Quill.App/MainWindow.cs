@@ -271,6 +271,7 @@ public sealed class MainWindow : Window
         {
             _watcher?.Dispose();
             _editor.Save();
+            _editor.FlushPreview();
             App.Library.Dispose();
         };
 
