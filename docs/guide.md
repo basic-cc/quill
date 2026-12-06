@@ -10,19 +10,20 @@ Top left. Covers page titles, text, and handwriting. Ink is recognised in the ba
 
 ## Sidebar
 
-- **Title bar.** The left button shows or hides the sidebar. The arrow next to it pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
+- **Title bar.** The left button shows or hides the sidebar.
+- **Expand** (the arrow right of search) pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
 - **Home** opens your landing page. It starts as "Welcome to Quill". Edit or rename it like any page, or right-click another page → *Set as landing page*. **⚙ Settings → When Quill opens** picks the landing page or the last page you had open.
-- **Open file location.** Hover or select a notebook, folder or page for the button, or use the right-click menu.
-- **New.** Double-click for a new page. Click once for page, notebook or folder.
+- **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
+- **New.** Double-click for a new page. Click once for page, notebook or folder. The arrow beside it imports a PDF or Markdown file.
 - **⚙ Settings.** Theme, start page, pen options, notes folder, backups.
 
-## Library menu
+## Import, export and backups
 
-**…** at the bottom left, or right-click any notebook, folder or page.
+Right-click any notebook, folder or page, or use its **⋯** button.
 
 - **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Single file** with the pictures embedded in the `.md` (GitHub and some sites block those). Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
-- **Import** Markdown files, or a PDF to annotate. Each PDF page becomes a drawing area with the page behind your ink.
-- **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in *Backup settings*.
+- **Import** Markdown files, or a PDF to annotate (the arrow next to **New**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink.
+- **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in **⚙ Settings → Backups**.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.
 
 ## Data location
