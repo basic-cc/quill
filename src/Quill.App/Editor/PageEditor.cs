@@ -99,6 +99,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private float _selAngle;
     /// <summary>When a finger or mouse last grabbed or let go of the selection (see BlockFocused).</summary>
     private long _selectionTouchedAt;
+    /// <summary>The finger whose tap outside the selection is deselecting it (see TryTouchSelect).</summary>
+    private uint? _dismissPointer;
     private int _resizeHandle;
     private (float X, float Y) _resizeAnchor, _resizeGrab;
     private Dictionary<object, (float X, float Y)> _resizeOffsets = new();
@@ -195,7 +197,7 @@ public sealed class PageEditor : Grid, IBlockHost
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
         {
-            if (_gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection
+            if (_gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection || _dismissPointer is not null
                 || Environment.TickCount64 - _selectionTouchedAt < 600)
                 a.Handled = true;
         };
@@ -222,6 +224,16 @@ public sealed class PageEditor : Grid, IBlockHost
         _scroll.AddHandler(PointerEnteredEvent, new PointerEventHandler(OnPagePointer), true);
         _scroll.AddHandler(PointerExitedEvent, new PointerEventHandler((_, _) => UpdateInkHover(null)), true);
         _scroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPagePointerPressed), true);
+        // When a deselecting finger lifts, the text box under it takes focus: keep the page still for a moment.
+        PointerEventHandler endDismiss = (_, e) =>
+        {
+            if (_dismissPointer != e.Pointer.PointerId) return;
+            _dismissPointer = null;
+            _selectionTouchedAt = Environment.TickCount64;
+        };
+        _scroll.AddHandler(PointerReleasedEvent, endDismiss, true);
+        _scroll.AddHandler(PointerCanceledEvent, endDismiss, true);
+        _scroll.AddHandler(PointerCaptureLostEvent, endDismiss, true);
 
         // The overlay (ink on top of text, live strokes, selection frames) lives inside the scrolled content, so it
         // moves with the page on the compositor. Redrawing a fixed viewport-sized canvas on every scroll event
@@ -1219,7 +1231,13 @@ public sealed class PageEditor : Grid, IBlockHost
             var hit = HitStroke(p, (onShapeTarget ? TouchGrab : touch ? 18f : 8f) / Math.Max(0.25f, _scroll.ZoomFactor));
             if (hit is null)
             {
-                if (_selection.Count > 0) ClearSelection();
+                if (_selection.Count > 0)
+                {
+                    // A finger tapping outside the selection deselects it. The text box under the finger focuses
+                    // when it lifts, and the ScrollViewer used to scroll to it: the page jumped after a resize.
+                    if (touch) _dismissPointer = e.Pointer.PointerId;
+                    ClearSelection();
+                }
                 if (!StartsMouseRectSelect(e, p)) return;
             }
             else
