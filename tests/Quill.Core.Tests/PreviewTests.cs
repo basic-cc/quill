@@ -102,6 +102,38 @@ public class PreviewTests
     }
 
     [Fact]
+    public void QuickSavesKeepTheOldPreviewAndABackgroundRefreshRedrawsIt()
+    {
+        using var t = new TempLibrary();
+        var store = t.Library.Store;
+        var page = SavePage(t.Library);
+        var file = store.GetPath(page.Id)!;
+        var first = PageFile.Deserialize(File.ReadAllBytes(file)).Preview!;
+        Assert.Empty(store.StalePreviews());
+
+        // An editor save while writing: no new picture, the old one stays in the file, and the page is marked stale.
+        page.Blocks[0].Text = "Acceleration";
+        store.SavePage(page, touch: true, preview: false);
+        Assert.Equal(first, PageFile.Deserialize(File.ReadAllBytes(file)).Preview);
+        Assert.Equal(new[] { page.Id }, store.StalePreviews());
+
+        var old = new DateTime(2022, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, old);
+        Assert.True(store.RefreshPreview(page.Id));
+        var refreshed = PageFile.Deserialize(File.ReadAllBytes(file));
+        Assert.NotEqual(first, refreshed.Preview);
+        Assert.Equal("Acceleration", refreshed.Blocks[0].Text);
+        Assert.Equal(old, File.GetLastWriteTimeUtc(file));
+        Assert.Empty(store.StalePreviews());
+        Assert.False(store.RefreshPreview(page.Id)); // nothing left to do
+
+        // The editor's page object still holds the first picture; its next quick save must not put that back.
+        page.Blocks[1].Text = "More notes";
+        store.SavePage(page, touch: true, preview: false);
+        Assert.Equal(refreshed.Preview, PageFile.Deserialize(File.ReadAllBytes(file)).Preview);
+    }
+
+    [Fact]
     public void RendersEmptyAndLongPages()
     {
         Assert.Equal(PngMagic, PagePreview.Render(new Page())[..4]);
