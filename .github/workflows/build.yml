@@ -80,7 +80,7 @@ jobs:
             Where-Object { $_.ProviderName -in 'Application Error','.NET Runtime' } | Select-Object -First 5 | Format-List TimeCreated, ProviderName, Message
 
       - name: Upload app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Quill-${{ matrix.platform }}
           path: artifacts/Quill-${{ matrix.platform }}
