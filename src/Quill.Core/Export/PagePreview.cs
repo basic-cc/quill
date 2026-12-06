@@ -6,7 +6,7 @@ namespace Quill.Core.Export;
 
 /// <summary>
 /// Draws the top of a page (title, text, ink, images, equations) as a small PNG. It is stored in the
-/// <c>.quill</c> file so File Explorer can show it as the file's thumbnail and in the preview pane
+/// <c>.quillnote</c> file so File Explorer can show it as the file's thumbnail and in the preview pane
 /// (see <c>src/Quill.Shell</c>), without having to understand the page format.
 /// </summary>
 public static class PagePreview

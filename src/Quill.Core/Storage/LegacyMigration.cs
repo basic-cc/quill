@@ -6,7 +6,7 @@ namespace Quill.Core.Storage;
 
 /// <summary>
 /// Converts a version 1 library (everything in one <c>quill.db</c> SQLite file plus an <c>attachments</c> folder) into
-/// folders and <c>.quill</c> files. Ids are kept, so "last opened page" and similar settings still work.
+/// folders and <c>.quillnote</c> files. Ids are kept, so "last opened page" and similar settings still work.
 /// The old database is renamed to <c>quill-v1-before-folders.db</c>, not deleted.
 /// </summary>
 public static class LegacyMigration

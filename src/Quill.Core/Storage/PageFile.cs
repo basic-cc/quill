@@ -7,7 +7,7 @@ using Quill.Core.Text;
 namespace Quill.Core.Storage;
 
 /// <summary>
-/// Reads and writes one page as a <c>.quill</c> file: UTF-8 JSON holding the page header, its blocks and ink.
+/// Reads and writes one page as a <c>.quillnote</c> file: UTF-8 JSON holding the page header, its blocks and ink.
 /// <code>
 /// { "format": "quill-page", "version": 1, "id": "…", "title": "…", "sort": 0, "created": "…", "updated": "…",
 ///   "annotations": [ strokes ], "blocks": [ { "id": "…", "type": "Paragraph", "text": "…", "strokes": [ … ] } ] }
@@ -21,7 +21,10 @@ namespace Quill.Core.Storage;
 /// </summary>
 public static class PageFile
 {
-    public const string Extension = ".quill";
+    public const string Extension = ".quillnote";
+
+    /// <summary>The extension pages had before 1.0. Renamed to <see cref="Extension"/> on the next scan.</summary>
+    public const string LegacyExtension = ".quill";
     public const string Format = "quill-page";
     public const int Version = 1;
     public const string PreviewProperty = "preview";

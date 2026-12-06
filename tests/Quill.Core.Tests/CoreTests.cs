@@ -300,7 +300,7 @@ public class FileLibraryTests
     {
         using var t = new TempLibrary();
         var (nb, sec, page) = Sample(t.Library);
-        var file = Path.Combine(t.Root, "School", "Physics", "Kinematics.quill");
+        var file = Path.Combine(t.Root, "School", "Physics", "Kinematics.quillnote");
         Assert.True(File.Exists(file));
         Assert.Equal(file, t.Library.Store.GetPath(page.Id));
         Assert.Equal(Path.Combine(t.Root, "School"), t.Library.Store.GetPath(nb.Id));
@@ -330,22 +330,22 @@ public class FileLibraryTests
         var loaded = store.LoadPage(page.Id)!;
         loaded.Title = "Motion";
         store.SavePage(loaded);
-        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics", "Motion.quill")));
-        Assert.False(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics", "Kinematics.quill")));
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics", "Motion.quillnote")));
+        Assert.False(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Physics", "Kinematics.quillnote")));
 
         var other = store.CreateSection(nb.Id, "Chemistry");
         var header = store.GetPages(sec.Id).Single();
         header.SectionId = other.Id;
         store.SavePageHeader(header);
-        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Motion.quill")));
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Motion.quillnote")));
         Assert.Empty(store.GetPages(sec.Id));
         Assert.Equal(2, store.LoadPage(page.Id)!.Blocks.Count);
 
         // Two untitled pages and two with the same title get distinct files.
         store.CreatePage(other.Id); store.CreatePage(other.Id);
         store.CreatePage(other.Id, "Motion");
-        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Untitled page (2).quill")));
-        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Motion (2).quill")));
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Untitled page (2).quillnote")));
+        Assert.True(File.Exists(Path.Combine(t.Root, "Uni- Year 1", "Chemistry", "Motion (2).quillnote")));
         Assert.Equal(new[] { "Motion", "", "", "Motion" }, store.GetPages(other.Id).Select(p => p.Title).ToArray());
         Assert.True(store.Rescan() == false);
     }
@@ -359,7 +359,7 @@ public class FileLibraryTests
         var physics = Path.Combine(t.Root, "School", "Physics");
 
         // Rename a page file and a folder.
-        File.Move(Path.Combine(physics, "Kinematics.quill"), Path.Combine(physics, "Dynamics.quill"));
+        File.Move(Path.Combine(physics, "Kinematics.quillnote"), Path.Combine(physics, "Dynamics.quillnote"));
         Directory.Move(Path.Combine(t.Root, "School"), Path.Combine(t.Root, "College"));
         Assert.True(store.Rescan());
         Assert.Equal("College", store.GetNotebooks().Single().Title);
@@ -369,9 +369,9 @@ public class FileLibraryTests
 
         // Copy a page file and add a folder by hand.
         physics = Path.Combine(t.Root, "College", "Physics");
-        File.Copy(Path.Combine(physics, "Dynamics.quill"), Path.Combine(physics, "Dynamics - Copy.quill"));
+        File.Copy(Path.Combine(physics, "Dynamics.quillnote"), Path.Combine(physics, "Dynamics - Copy.quillnote"));
         Directory.CreateDirectory(Path.Combine(t.Root, "College", "Maths"));
-        File.WriteAllText(Path.Combine(physics, "broken.quill"), "not json");
+        File.WriteAllText(Path.Combine(physics, "broken.quillnote"), "not json");
         Assert.True(store.Rescan());
         var pages = store.GetPages(sec.Id);
         Assert.Equal(2, pages.Count);
@@ -380,10 +380,35 @@ public class FileLibraryTests
         Assert.Single(store.UnreadableFiles);
 
         // Delete in Explorer.
-        File.Delete(Path.Combine(physics, "Dynamics - Copy.quill"));
+        File.Delete(Path.Combine(physics, "Dynamics - Copy.quillnote"));
         Assert.True(store.Rescan());
         Assert.Single(store.GetPages(sec.Id));
         Assert.Single(store.Search("displacement"));
+    }
+
+    [Fact]
+    public void OldQuillFilesBecomeQuillnote()
+    {
+        using var t = new TempLibrary();
+        var (_, sec, page) = Sample(t.Library);
+        var store = t.Library.Store;
+        var physics = Path.Combine(t.Root, "School", "Physics");
+
+        // A page saved before 1.0, and one whose new name is already taken.
+        File.Move(Path.Combine(physics, "Kinematics.quillnote"), Path.Combine(physics, "Kinematics.quill"));
+        File.WriteAllText(Path.Combine(physics, "notes.quillx"), "not a page");
+        store.Rescan();
+
+        Assert.True(File.Exists(Path.Combine(physics, "Kinematics.quillnote")));
+        Assert.False(File.Exists(Path.Combine(physics, "Kinematics.quill")));
+        Assert.True(File.Exists(Path.Combine(physics, "notes.quillx")));
+        Assert.Equal(page.Id, store.GetPages(sec.Id).Single().Id);
+        Assert.Contains(store.Search("displacement"), r => r.PageId == page.Id);
+
+        File.Copy(Path.Combine(physics, "Kinematics.quillnote"), Path.Combine(physics, "Kinematics.quill"));
+        store.Rescan();
+        Assert.True(File.Exists(Path.Combine(physics, "Kinematics (2).quillnote")));
+        Assert.Equal(2, store.GetPages(sec.Id).Count);
     }
 
     [Fact]
@@ -424,7 +449,7 @@ public class FileLibraryTests
             Assert.Equal("img.png", page.Blocks[1].ImagePath);
             Assert.True(File.Exists(lib.ResolveAttachment("img.png")));
             Assert.Equal("p1", lib.Store.GetSetting("lastPage"));
-            Assert.True(File.Exists(Path.Combine(baseDir, "notes", "Old notebook", "Old section", "Old page.quill")));
+            Assert.True(File.Exists(Path.Combine(baseDir, "notes", "Old notebook", "Old section", "Old page.quillnote")));
             Assert.Contains(lib.Store.Search("hello"), r => r.PageId == "p1");
         }
         finally { try { Directory.Delete(baseDir, true); } catch { } }
