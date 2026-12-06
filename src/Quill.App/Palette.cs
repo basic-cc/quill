@@ -71,6 +71,8 @@ public static class Palette
         Def("AccentSubtleFillBrush", 0x1F005FB8, 0x2960CDFF);
         Def("ToolSelectedFill", 0x1F005FB8, 0x0FFFFFFF); // the pill behind the active pen-bar tool
         Def("GripFill", Grip, 0x4CFFFFFF);
+        Def("FooterButtonFill", Field, 0x0FFFFFFF); // buttons under a drawing area
+
 
         // Surfaces that are see-through (Mica) in dark mode and solid slate in light mode.
         Def("WindowBackground", Chrome, 0x00000000);

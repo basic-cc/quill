@@ -153,11 +153,14 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Orientation = Orientation.Horizontal, Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 8, 10), Opacity = 0.55,
+            // Calm at rest but still readable (icons about 7:1 in light mode, 9:1 in dark), full strength on hover.
+            Margin = new Thickness(0, 0, 8, 10), Opacity = FooterRestOpacity,
             Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
         };
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
-        _footer.PointerExited += (_, _) => _footer.Opacity = 0.55;
+        _footer.PointerExited += (_, _) => _footer.Opacity = FooterRestOpacity;
+        _footer.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
+        _footer.Resources.ThemeDictionaries["Default"] = new ResourceDictionary();
         Children.Add(_footer);
 
         // Shown (by the editor) when the block above is also a drawing area.
@@ -201,6 +204,7 @@ public sealed class InkBlockView : Grid, IBlockView
     }
 
     private const double CombineGap = 28;
+    private const double FooterRestOpacity = 0.8;
 
     /// <summary>Shows the "Combine" bar in a gap above this drawing area.</summary>
     public void ShowCombineBar(bool show)
@@ -219,7 +223,7 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Content = content,
             Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0),
-            Background = Palette.Get("SubtleFillColorSecondaryBrush"),
+            Background = Palette.Get("FooterButtonFill"),
         };
         ToolTipService.SetToolTip(b, tip);
         b.Click += (_, _) => click();
