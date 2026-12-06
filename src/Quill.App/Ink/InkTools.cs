@@ -92,6 +92,12 @@ public sealed class InkToolState
     public uint ShapeBorder { get; private set; } = DefaultShapePresets[0].Border;
     public uint ShapeFill { get; private set; } = DefaultShapePresets[0].Fill;
 
+    /// <summary>Shape border weight range for the slider in the shape colour editor.</summary>
+    public const float MinShapeWidth = 0.5f, MaxShapeWidth = 12f;
+    private float? _shapeWidth;
+    /// <summary>Border weight for new shapes; follows the pen size until it is set with the slider.</summary>
+    public float ShapeWidth => _shapeWidth ?? Math.Max(1.5f, PenWidth * 0.9f);
+
     public uint[] ActivePresets => Tool == InkTool.Highlighter ? HighlighterPresets : PenPresets;
     public uint ActiveColor => Tool == InkTool.Highlighter ? HighlighterColor : PenColor;
 
@@ -109,6 +115,13 @@ public sealed class InkToolState
         if (index < 0 || index >= ShapePresets.Length) return;
         ShapePresets[index] = (border, fill);
         SetShapeColors(border, fill);
+    }
+
+    /// <summary>Replaces one shape colour pair and the border weight, and selects it.</summary>
+    public void SetShapePreset(int index, uint border, uint fill, float width)
+    {
+        _shapeWidth = Math.Clamp(width, MinShapeWidth, MaxShapeWidth);
+        SetShapePreset(index, border, fill);
     }
 
     public void SetTool(InkTool tool)
@@ -159,7 +172,7 @@ public sealed class InkToolState
     public Stroke NewStroke() => Tool switch
     {
         InkTool.Highlighter => new Stroke { Tool = StrokeTool.Highlighter, Color = HighlighterColor, Width = HighlighterWidth, Uniform = true },
-        InkTool.Shape => new Stroke { Tool = StrokeTool.Pen, Color = ShapeBorder, Fill = Shape == ShapeKind.Arrow ? 0 : ShapeFill, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
+        InkTool.Shape => new Stroke { Tool = StrokeTool.Pen, Color = ShapeBorder, Fill = Shape == ShapeKind.Arrow ? 0 : ShapeFill, Width = ShapeWidth, Uniform = true },
         InkTool.Line => new Stroke { Tool = StrokeTool.Pen, Color = PenColor, Width = Math.Max(1.5f, PenWidth * 0.9f), Uniform = true },
         _ => new Stroke { Tool = PenStyle, Color = PenColor, Width = PenWidth },
     };
@@ -199,6 +212,8 @@ public sealed class InkToolState
         }
         if (uint.TryParse(Get("shapeBorder"), out var sb)) ShapeBorder = sb;
         if (uint.TryParse(Get("shapeFill"), out var sf)) ShapeFill = sf;
+        if (float.TryParse(Get("shapeWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out var sw) && sw > 0)
+            _shapeWidth = Math.Clamp(sw, MinShapeWidth, MaxShapeWidth);
         LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
@@ -252,6 +267,7 @@ public sealed class InkToolState
         Set("shapePresets", string.Join(",", ShapePresets.Select(p => p.Border.ToString(CultureInfo.InvariantCulture) + ":" + p.Fill.ToString(CultureInfo.InvariantCulture))));
         Set("shapeBorder", ShapeBorder.ToString(CultureInfo.InvariantCulture));
         Set("shapeFill", ShapeFill.ToString(CultureInfo.InvariantCulture));
+        if (_shapeWidth is { } shapeWidth) Set("shapeWidth", shapeWidth.ToString(CultureInfo.InvariantCulture));
         Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");

@@ -6,6 +6,11 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-06 · Pen double-press removed
 - Double-pressing the pen button no longer swaps to the eraser, and its setting is gone. Flip the pen or tap the eraser in the toolbar instead.
 
+## 2026-12-06 · Rename a page with the pencil
+- A page's title no longer turns into editable text when you tap or select it.
+- Tap the pencil next to the title to rename the page. Press Enter, tap the check or tap elsewhere to keep the name, or press Esc to cancel.
+- New pages still open with the title ready to type.
+
 ## 2026-12-06 · Quill is open source
 - Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
 - The license and third-party notices are included next to Quill.exe.
