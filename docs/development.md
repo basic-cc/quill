@@ -43,6 +43,13 @@ only find that base64 string, decode it with WIC and show it, so they never need
 
 Explorer caches thumbnails. If an old one sticks, run Disk Cleanup → Thumbnails, or restart Explorer.
 
+## Feedback email
+
+The Home page's **Submit feedback** posts to a free [Formspree](https://formspree.io) form, which emails it to the address
+set up in the Formspree account. That address is never in the app or this repo. The form id is read at build time from the
+`QUILL_FEEDBACK_FORM_ID` environment variable, set in CI from the repository secret of the same name. Builds without it
+(local builds, forks) show **Copy** instead of **Send**. To test sending locally, set the variable before `dotnet build`.
+
 ## App icon
 
 `src/Quill.App/Assets/Quill.ico` holds 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 px frames (BMP below 256, PNG at 256).

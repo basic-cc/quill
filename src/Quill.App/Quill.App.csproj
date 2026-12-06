@@ -59,6 +59,15 @@
     <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="Quill.CHANGELOG.md" Link="CHANGELOG.md" />
   </ItemGroup>
 
+  <!-- Home page feedback is emailed through a Formspree form. Its id comes from the QUILL_FEEDBACK_FORM_ID environment
+       variable (a GitHub Actions secret in CI), so it isn't in the repo. Without it the feedback widget offers Copy instead. -->
+  <ItemGroup Condition="'$(QUILL_FEEDBACK_FORM_ID)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>FeedbackFormId</_Parameter1>
+      <_Parameter2>$(QUILL_FEEDBACK_FORM_ID)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Quill.Core\Quill.Core.csproj" />
   </ItemGroup>

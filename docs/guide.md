@@ -16,7 +16,7 @@ Quill opens on Home, a page of widgets:
 - **Recent notes.** The pages you edited last. Click one to open it.
 - **Changelog and feedback.** One widget with two sections that start collapsed; tap a section's header to open it.
   - **Changelog.** What's new in each update (from `CHANGELOG.md`).
-  - **Submit feedback.** Pick Bug, Idea or Other, write a summary and details, then **Open on GitHub** to start a pre-filled issue in the Quill repo (you check it and press Submit; it needs a GitHub account with access to the repo), or **Copy** to paste it into an email or message. Quill has no server, so nothing is sent without you.
+  - **Submit feedback.** Pick Bug, Idea or Other, write a summary and details, and press **Send**. It goes straight to the developer by email. Tick **I'd like a reply** and add your email address if you want an answer. If sending fails, the text is copied to the clipboard so it isn't lost.
 
 Drag a widget by its header to move it; the others make room, and Quill remembers the order. The **⋯** menu on each widget (or Ctrl+Shift+arrow keys) moves it without dragging, and **Reset layout** puts everything back. Two or three columns on a wide window, one on a narrow one.
 
