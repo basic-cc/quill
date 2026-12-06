@@ -51,6 +51,8 @@ public sealed class MainWindow : Window
     private readonly InfoBar _updateBar = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0), Severity = InfoBarSeverity.Informational, Title = "Update available" };
     private DispatcherQueueTimer? _updateTimer;
     private readonly PageEditor _editor;
+    private readonly PenTailButton _penTail;
+    private bool _windowActive = true;
     private readonly ExplorerView _explorer;
     private readonly SettingsView _settings = new();
     private readonly HomeView _home;
@@ -79,6 +81,15 @@ public sealed class MainWindow : Window
         _editor = new PageEditor(new InkToolState(App.Library.Store));
         _editor.TitleChanged += p => _tree.UpdateTitle(p.Id, p.Title);
         _editor.Message += ShowMessage;
+
+        // The pen's top button works at any distance (it talks over Bluetooth), unlike the side button.
+        _penTail = new PenTailButton(DispatcherQueue.GetForCurrentThread());
+        _penTail.DoubleClicked += () =>
+        {
+            if (_windowActive && _editor.Tools.DoublePressSwapsEraser) _editor.Tools.SwapEraser();
+        };
+        _penTail.SupportChanged += () => { if (_view == View.Settings) _settings.Refresh(); };
+        Activated += (_, e) => _windowActive = e.WindowActivationState != WindowActivationState.Deactivated;
 
         _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
         _explorer.PageOpened += item => { OpenPage(item.Id); ShowView(View.Editor); };
@@ -394,8 +405,12 @@ public sealed class MainWindow : Window
                 new[] { "Straight line", "Lasso select" },
                 () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
                 i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
-            SettingsView.Toggle("Double-press the pen button to swap eraser and last tool", "Press the barrel button twice while the pen hovers over the page.",
+            SettingsView.Toggle("Double-press the pen to swap eraser and last tool",
+                "Double-click the top button from any distance, or press the side button twice while the pen hovers over the page. "
+                + "The side button only reaches Windows while the pen is near the screen.",
                 () => _editor.Tools.DoublePressSwapsEraser, v => _editor.Tools.SetDoublePressSwapsEraser(v), "\uE75C"),
+            SettingsView.ActionCard("Pen top button", PenTailStatus(),
+                "Open pen settings", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:pen")), "\uE76D"),
             SettingsView.Choice("Toolbar", "Drag the toolbar by its grip to any edge of the page. Tap the grip to shrink it.",
                 new[] { "Always stay open", "Shrink to the current tool while writing" },
                 () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
@@ -446,6 +461,12 @@ public sealed class MainWindow : Window
         menu.Items.Add(it);
         return it;
     }
+
+    private string PenTailStatus() =>
+        !_penTail.IsAvailable ? "This version of Windows doesn't let apps use the pen's top button."
+        : _penTail.IsSupported ? "Quill gets top-button double-clicks from any distance while it's the active window."
+        : "Windows is keeping the top button for its own shortcuts. In pen settings, under Pen shortcuts, turn on "
+          + "\"Allow apps to override the shortcut button behavior\" so a double-click reaches Quill from any distance.";
 
     private void OpenPath(string path)
     {
