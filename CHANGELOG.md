@@ -7,6 +7,10 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Quill installed from a GitHub Release shows its version in Settings and on Home.
 - When a newer release is out, a bar at the top offers to download it.
 
+## 2026-12-06 · Quill is open source
+- Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
+- The license and third-party notices are included next to Quill.exe.
+
 ## 2026-12-06 · Drawing areas join up
 - Start writing just above or below a drawing area and your ink joins that area instead of opening a new one.
 - Write across the gap between two drawing areas and they become one.
