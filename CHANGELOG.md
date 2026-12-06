@@ -6,6 +6,11 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-06 · Pen double-press removed
 - Double-pressing the pen button no longer swaps to the eraser, and its setting is gone. Flip the pen or tap the eraser in the toolbar instead.
 
+## 2026-12-06 · A smoother text cursor
+- The text cursor no longer flickers into a small dot. It stays a full bar on empty lines and after changing the text size or style.
+- The cursor glides to its new place as you type, use the arrow keys or start a new line. It stays solid while moving and blinks once it rests.
+- With animation effects turned off in Windows, the cursor jumps straight to its place instead.
+
 ## 2026-12-06 · Rename a page with the pencil
 - A page's title no longer turns into editable text when you tap or select it.
 - Tap the pencil next to the title to rename the page. Press Enter, tap the check or tap elsewhere to keep the name, or press Esc to cancel.
