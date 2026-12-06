@@ -321,40 +321,46 @@ public sealed class FormatBar : UserControl
 
     private static ResourceDictionary ButtonBrushes(uint hover, uint pressed, bool light)
     {
-        static SolidColorBrush B(uint argb) => new(ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
-        var clear = B(0);
-        var d = new ResourceDictionary();
+        // Colours are collected in a plain dictionary first so a key can be overridden below. A WinUI ResourceDictionary
+        // refuses to overwrite a key it already holds (COMException 0x800F0902), which crashed Quill on every launch.
+        var c = new Dictionary<string, uint>();
         foreach (var prefix in new[] { "Button", "ComboBox" })
         {
-            d[prefix + "Background"] = clear;
-            d[prefix + "BackgroundPointerOver"] = B(hover);
-            d[prefix + "BackgroundPressed"] = B(pressed);
-            d[prefix + "BackgroundDisabled"] = clear;
-            d[prefix + "BorderBrush"] = clear;
-            d[prefix + "BorderBrushPointerOver"] = clear;
-            d[prefix + "BorderBrushPressed"] = clear;
-            d[prefix + "BorderBrushDisabled"] = clear;
+            c[prefix + "Background"] = 0;
+            c[prefix + "BackgroundPointerOver"] = hover;
+            c[prefix + "BackgroundPressed"] = pressed;
+            c[prefix + "BackgroundDisabled"] = 0;
+            c[prefix + "BorderBrush"] = 0;
+            c[prefix + "BorderBrushPointerOver"] = 0;
+            c[prefix + "BorderBrushPressed"] = 0;
+            c[prefix + "BorderBrushDisabled"] = 0;
         }
-        d["ComboBoxBackgroundFocused"] = B(hover);
-        d["ComboBoxBackgroundUnfocused"] = clear;
-        d["ComboBoxBorderBrushFocused"] = clear;
-        d["ComboBoxBorderBrushUnfocused"] = clear;
+        c["ComboBoxBackgroundFocused"] = hover;
+        c["ComboBoxBackgroundUnfocused"] = 0;
+        c["ComboBoxBorderBrushFocused"] = 0;
+        c["ComboBoxBorderBrushUnfocused"] = 0;
         if (light)
         {
             // On the grey bar: the style dropdown and the size box get a slightly deeper grey field, icons are
             // near-black (15.2:1), and disabled icons stay readable (3.5:1) instead of fading into the bar.
-            d["ComboBoxBackground"] = d["ComboBoxBackgroundUnfocused"] = B(Palette.Field);
-            d["ComboBoxBackgroundPointerOver"] = d["ComboBoxBackgroundFocused"] = B(Palette.FieldHover);
-            d["ComboBoxBackgroundPressed"] = B(Palette.FieldPressed);
-            d["ComboBoxBackgroundDisabled"] = B(Palette.FieldDisabled);
-            d["ComboBoxForegroundDisabled"] = d["ComboBoxDropDownGlyphForegroundDisabled"] = B(Palette.InkDisabled);
-            d["ComboBoxPlaceHolderForeground"] = B(Palette.Ink);
-            d["TextControlBackground"] = d["TextControlBackgroundFocused"] = B(Palette.Field);
-            d["TextControlBackgroundPointerOver"] = B(Palette.FieldHover);
-            d["TextControlBackgroundDisabled"] = B(Palette.FieldDisabled);
-            d["ButtonForeground"] = d["ButtonForegroundPointerOver"] = d["ButtonForegroundPressed"] = B(Palette.Ink);
-            d["ButtonForegroundDisabled"] = B(Palette.InkDisabled);
+            c["ComboBoxBackground"] = c["ComboBoxBackgroundUnfocused"] = Palette.Field;
+            c["ComboBoxBackgroundPointerOver"] = c["ComboBoxBackgroundFocused"] = Palette.FieldHover;
+            c["ComboBoxBackgroundPressed"] = Palette.FieldPressed;
+            c["ComboBoxBackgroundDisabled"] = Palette.FieldDisabled;
+            c["ComboBoxForegroundDisabled"] = c["ComboBoxDropDownGlyphForegroundDisabled"] = Palette.InkDisabled;
+            c["ComboBoxPlaceHolderForeground"] = Palette.Ink;
+            c["TextControlBackground"] = c["TextControlBackgroundFocused"] = Palette.Field;
+            c["TextControlBackgroundPointerOver"] = Palette.FieldHover;
+            c["TextControlBackgroundDisabled"] = Palette.FieldDisabled;
+            c["ButtonForeground"] = c["ButtonForegroundPointerOver"] = c["ButtonForegroundPressed"] = Palette.Ink;
+            c["ButtonForegroundDisabled"] = Palette.InkDisabled;
         }
+
+        // One fresh brush per key, each key set exactly once. Not ResourceDictionary.Add: its ContainsKey check also
+        // reports keys as present on a fresh dictionary (likely the built-in theme resources) and throws on launch.
+        var d = new ResourceDictionary();
+        foreach (var (key, argb) in c)
+            d[key] = new SolidColorBrush(ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
         return d;
     }
 
