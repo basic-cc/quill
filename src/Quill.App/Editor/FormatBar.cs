@@ -342,18 +342,19 @@ public sealed class FormatBar : UserControl
         if (light)
         {
             // On the grey bar: the style dropdown and the size box get a slightly deeper grey field, icons are
-            // near-black (15.2:1), and disabled icons stay readable (3.5:1) instead of fading into the bar.
+            // near-black (15.2:1), and disabled icons stay dark slate (5.5:1) instead of fading into the bar.
             c["ComboBoxBackground"] = c["ComboBoxBackgroundUnfocused"] = Palette.Field;
             c["ComboBoxBackgroundPointerOver"] = c["ComboBoxBackgroundFocused"] = Palette.FieldHover;
             c["ComboBoxBackgroundPressed"] = Palette.FieldPressed;
             c["ComboBoxBackgroundDisabled"] = Palette.FieldDisabled;
-            c["ComboBoxForegroundDisabled"] = c["ComboBoxDropDownGlyphForegroundDisabled"] = Palette.InkDisabled;
+            c["ComboBoxForegroundDisabled"] = c["ComboBoxDropDownGlyphForegroundDisabled"] = Palette.InkResting;
             c["ComboBoxPlaceHolderForeground"] = Palette.Ink;
             c["TextControlBackground"] = c["TextControlBackgroundFocused"] = Palette.Field;
             c["TextControlBackgroundPointerOver"] = Palette.FieldHover;
             c["TextControlBackgroundDisabled"] = Palette.FieldDisabled;
             c["ButtonForeground"] = c["ButtonForegroundPointerOver"] = c["ButtonForegroundPressed"] = Palette.Ink;
-            c["ButtonForegroundDisabled"] = Palette.InkDisabled;
+            // Most tools are disabled until the caret is in text; they stay dark slate so the bar never looks empty.
+            c["ButtonForegroundDisabled"] = Palette.InkResting;
         }
 
         // One fresh brush per key, each key set exactly once. Not ResourceDictionary.Add: its ContainsKey check also
