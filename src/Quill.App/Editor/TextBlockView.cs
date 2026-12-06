@@ -20,6 +20,8 @@ public interface IBlockView
 {
     Block Block { get; }
     FrameworkElement Element { get; }
+    /// <summary>The grip beside the block: drag to move it, click for its menu.</summary>
+    BlockHandle Handle { get; }
 }
 
 /// <summary>What block views need from the page editor.</summary>
@@ -35,6 +37,11 @@ public interface IBlockHost
     void InsertBlockAfter(IBlockView view, Block block, bool focus);
     void BlockFocused(IBlockView view);
     void ShowBlockMenu(IBlockView view, FrameworkElement anchor);
+    /// <summary>A block's grip started dragging (mouse or touch; the editor handles the pen itself).</summary>
+    void BeginBlockDrag(IBlockView view);
+    void ContinueBlockDrag(PointerRoutedEventArgs e);
+    /// <summary>Drops the dragged block at the marked spot.</summary>
+    void EndBlockDrag();
     /// <summary>Runs a block-level "/" command (turn into, divider, drawing area). The "/query" text is already removed.</summary>
     void ApplySlashCommand(TextBlockView view, SlashCommand command);
     /// <summary>Moves the caret to the start of the next text block, adding a paragraph if there isn't one.</summary>
@@ -65,7 +72,7 @@ public sealed class TextBlockView : Grid, IBlockView
     private readonly RichEditBox _box;
     private readonly ContentPresenter _gutter = new() { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly Border _quoteBar;
-    private readonly Button _handle;
+    private readonly BlockHandle _handle;
     private readonly StackPanel _content;
     private readonly SmoothCaret _caret;
     private bool _updating;
@@ -89,6 +96,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     public Block Block { get; }
     public FrameworkElement Element => this;
+    public BlockHandle Handle => _handle;
     public RichEditBox Editor => _box;
     private RichEditTextDocument Doc => _box.Document;
 
@@ -103,17 +111,9 @@ public sealed class TextBlockView : Grid, IBlockView
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });       // indent + bullet/checkbox
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _handle = new Button
-        {
-            Content = new FontIcon { Glyph = "", FontSize = 12 },
-            Padding = new Thickness(2), Width = 24, Height = 24, Opacity = 0,
-            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 0, 0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
-        };
-        ToolTipService.SetToolTip(_handle, "Block options");
-        _handle.Click += (_, _) => _host.ShowBlockMenu(this, _handle);
-        PointerEntered += (_, _) => _handle.Opacity = 0.7;
-        PointerExited += (_, _) => _handle.Opacity = 0;
+        _handle = new BlockHandle(this, host) { Margin = new Thickness(2, 6, 0, 0) };
+        PointerEntered += (_, _) => _handle.SetPointerOver(true);
+        PointerExited += (_, _) => _handle.SetPointerOver(false);
         Children.Add(_handle);
 
         Children.Add(_gutter);
@@ -149,12 +149,14 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.Paste += OnPaste;
         _box.GotFocus += (_, _) =>
         {
+            _handle.SetFocused(true);
             _host.BlockFocused(this);
             _host.FormatChanged(this);
             if (Block.Type == BlockType.Math) UpdateMathLayout();
         };
         _box.LostFocus += (_, _) =>
         {
+            _handle.SetFocused(false);
             CloseSlashMenu();
             if (Block.Type == BlockType.Math) UpdateMathLayout();
         };

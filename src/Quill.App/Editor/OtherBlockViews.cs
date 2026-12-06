@@ -36,6 +36,7 @@ public sealed class InkBlockView : Grid, IBlockView
 
     public Block Block { get; }
     public FrameworkElement Element => this;
+    public BlockHandle Handle { get; }
 
     /// <summary>Strokes currently selected by the lasso (drawn highlighted).</summary>
     public HashSet<Stroke> Selected { get; } = new();
@@ -168,6 +169,13 @@ public sealed class InkBlockView : Grid, IBlockView
         };
         _combineButton.Click += (_, _) => CombineRequested?.Invoke(this);
         Children.Add(_combineButton);
+
+        // The grip sits just outside the area's left edge, so it never covers writing. Like the footer it stays
+        // (dimmed) at rest: a finger has no hover to reveal it, and the area has no caret to show it either.
+        Handle = new BlockHandle(this, host) { AlwaysVisible = true, Margin = new Thickness(-28, 4, 0, 0) };
+        Children.Add(Handle);
+        PointerEntered += (_, _) => Handle.SetPointerOver(true);
+        PointerExited += (_, _) => Handle.SetPointerOver(false);
 
         ContextRequested += (_, e) =>
         {
@@ -420,6 +428,7 @@ public sealed class ImageBlockView : Grid, IBlockView
 {
     public Block Block { get; }
     public FrameworkElement Element => this;
+    public BlockHandle Handle { get; }
 
     public ImageBlockView(Block block, IBlockHost host)
     {
@@ -445,6 +454,12 @@ public sealed class ImageBlockView : Grid, IBlockView
         {
             Children.Add(new TextBlock { Text = "Image not found", Foreground = Palette.TextSecondary });
         }
+        // In the 28 DIP margin left of the image, lined up with the grips of text blocks.
+        Handle = new BlockHandle(this, host) { Margin = new Thickness(-26, 2, 0, 0) };
+        Children.Add(Handle);
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        PointerEntered += (_, _) => Handle.SetPointerOver(true);
+        PointerExited += (_, _) => Handle.SetPointerOver(false);
         ContextRequested += (_, e) =>
         {
             host.ShowBlockMenu(this, this);
@@ -458,6 +473,7 @@ public sealed class DividerBlockView : Grid, IBlockView
 {
     public Block Block { get; }
     public FrameworkElement Element => this;
+    public BlockHandle Handle { get; }
 
     public DividerBlockView(Block block, IBlockHost host)
     {
@@ -469,6 +485,10 @@ public sealed class DividerBlockView : Grid, IBlockView
             Height = 1, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             Background = Palette.Get("DividerStrokeColorDefaultBrush"),
         });
+        Handle = new BlockHandle(this, host) { Margin = new Thickness(2, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        Children.Add(Handle);
+        PointerEntered += (_, _) => Handle.SetPointerOver(true);
+        PointerExited += (_, _) => Handle.SetPointerOver(false);
         ContextRequested += (_, e) =>
         {
             host.ShowBlockMenu(this, this);
