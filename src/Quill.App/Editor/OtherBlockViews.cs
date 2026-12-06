@@ -162,8 +162,7 @@ public sealed class InkBlockView : Grid, IBlockView
         _footer.ActualThemeChanged += (_, _) => _footer.Opacity = FooterRestOpacity;
         _footer.Loaded += (_, _) => _footer.Opacity = FooterRestOpacity;
         _footer.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
-        // Dark mode gets explicit values too: an empty dictionary fell back to the Windows theme's button colours,
-        // so with Windows in light mode and Quill in dark the icons came out dark on the dark card.
+        // Dark mode gets explicit values too (white icons), rather than whatever the inherited button theme supplies.
         _footer.Resources.ThemeDictionaries["Default"] = Palette.DarkToolbarButtons();
         Children.Add(_footer);
 
