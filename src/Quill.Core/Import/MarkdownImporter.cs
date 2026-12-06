@@ -193,9 +193,11 @@ public sealed partial class MarkdownImporter
             Add(page, BlockType.Image, alt).ImagePath = _library.SaveAttachment(data, dataExt);
             return;
         }
-        string? full = null;
-        if (Path.IsPathRooted(src)) full = src;
-        else if (baseDirectory is not null) full = Path.GetFullPath(Path.Combine(baseDirectory, src));
+        // Network paths are never touched: even checking one sends the Windows sign-in hash to that server.
+        string? full = src.StartsWith(@"\\") || src.StartsWith("//") ? null
+            : Path.IsPathRooted(src) ? src
+            : baseDirectory is not null ? Path.GetFullPath(Path.Combine(baseDirectory, src))
+            : null;
 
         if (full is not null && File.Exists(full))
         {

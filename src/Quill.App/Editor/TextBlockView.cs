@@ -51,12 +51,9 @@ public sealed record FormatState(
     string? Link, TextAlign Align, double LineSpacing, bool HasSelection);
 
 /// <summary>
-/// A paragraph, title, heading, list item, checklist item, quote, code or math block. Typing Markdown at the start
-/// of a block changes its type ("# ", "- ", "1. ", "[] ", "> ", "```", "---", "$$"), and typing "/" opens the
-/// command menu. Text is edited in a RichEditBox so words can be bold, italic, underlined, coloured, highlighted,
-/// resized or linked; the formatting is read back into <see cref="Block.Spans"/> after every edit.
-/// Math blocks hold LaTeX: while editing you see the source with a live preview underneath; otherwise just the
-/// rendered equation (tap it to edit).
+/// A text block (paragraph, heading, list, checklist, quote, code or math). Markdown shortcuts at the start change
+/// its type and "/" opens the command menu. Formatting is edited in a RichEditBox and read back into
+/// <see cref="Block.Spans"/>. Math blocks show LaTeX with a live preview while editing, otherwise the equation.
 /// </summary>
 public sealed class TextBlockView : Grid, IBlockView
 {
@@ -434,8 +431,8 @@ public sealed class TextBlockView : Grid, IBlockView
     {
         try
         {
-            if (!link.Contains("://") && !link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) link = "https://" + link;
-            if (Uri.TryCreate(link, UriKind.Absolute, out var uri)) await Launcher.LaunchUriAsync(uri);
+            if (Links.ToOpenableUri(link) is { } uri) await Launcher.LaunchUriAsync(uri);
+            else App.Log("Not opening link (only web and email links open): " + link);
         }
         catch (Exception ex) { App.Log("Opening link failed: " + ex); }
     }

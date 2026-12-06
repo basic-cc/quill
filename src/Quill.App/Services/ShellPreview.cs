@@ -5,15 +5,9 @@ using Microsoft.Win32;
 namespace Quill.App.Services;
 
 /// <summary>
-/// Registers Quill's File Explorer extension (src/Quill.Shell) for the current user, so <c>.quill</c> files show a
-/// picture of the page as their thumbnail (Large icons, Details pane) and in the preview pane (Alt+P).
-/// <para>
-/// The DLL is copied to <c>%LOCALAPPDATA%\Quill\Shell\&lt;hash&gt;\</c> before it is registered. Explorer keeps it
-/// loaded, so registering it straight from the install folder would lock that folder and break the next update.
-/// A new version gets a new folder; old ones are removed once Explorer lets go of them.
-/// </para>
-/// Runs at every launch (cheap when nothing changed). Per-user keys only, no admin rights. The uninstaller removes
-/// the keys (installer/quill.iss).
+/// Registers the File Explorer thumbnail and preview handler (src/Quill.Shell) for the current user, at every launch.
+/// The DLL is registered from a copy in <c>%LOCALAPPDATA%\Quill\Shell\&lt;hash&gt;</c>, because Explorer keeps it
+/// loaded and would otherwise lock the install folder during updates. Per-user keys only; the uninstaller removes them.
 /// </summary>
 public static class ShellPreview
 {

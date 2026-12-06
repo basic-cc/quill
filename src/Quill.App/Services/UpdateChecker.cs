@@ -4,9 +4,8 @@ using System.Text.Json;
 namespace Quill.App.Services;
 
 /// <summary>
-/// Checks GitHub for a newer successful build using the GitHub CLI (the repo is private, so gh's sign-in is used).
-/// Only active for builds installed by the updater (they carry a version.txt next to Quill.exe);
-/// builds run from Visual Studio skip the check.
+/// Checks GitHub for a newer successful build with the GitHub CLI. Only for builds installed by the updater (they
+/// carry a version.txt next to Quill.exe).
 /// </summary>
 public static class UpdateChecker
 {
@@ -33,8 +32,9 @@ public static class UpdateChecker
         if (string.IsNullOrEmpty(installed) || !File.Exists(UpdaterScript)) return null;
         try
         {
+            // Push builds only: a pull request from a fork can also come from a branch named main.
             var psi = new ProcessStartInfo("gh",
-                $"run list --repo {Repo} --workflow build.yml --branch main --status success --limit 1 --json headSha,displayTitle")
+                $"run list --repo {Repo} --workflow build.yml --branch main --event push --status success --limit 1 --json headSha,displayTitle")
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
