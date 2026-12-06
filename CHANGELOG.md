@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Quill is open source
+- Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
+- The license and third-party notices are included next to Quill.exe.
+
 ## 2026-12-06 · Drawing areas join up
 - Start writing just above or below a drawing area and your ink joins that area instead of opening a new one.
 - Write across the gap between two drawing areas and they become one.

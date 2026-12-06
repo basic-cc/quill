@@ -125,4 +125,20 @@ Stack: WinUI 3 (Windows App SDK 1.8), .NET 10, Win2D, SQLite. Layout and release
 
 ## License
 
-Copyright © 2026 basic-cc. All rights reserved. The source is published for reference; no license to copy, modify or redistribute it is granted.
+Copyright © 2026 basic-cc.
+
+Quill is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License v3.0](LICENSE) as published by the Free Software Foundation. You can use, study, share
+and change it, and any version you distribute, modified or not, must also be released under the GPL-3.0 with its
+source code.
+
+Quill is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [LICENSE](LICENSE) for details.
+
+**Additional permission (GPL-3.0 section 7).** As a special exception, the copyright holder gives you permission to
+combine Quill with the Microsoft Windows App SDK, the .NET runtime and other Microsoft-provided Windows runtime
+libraries, and to distribute the combination, even where those libraries are bundled with Quill rather than being
+part of Windows. The GPL-3.0 still applies to Quill's own code. If you modify Quill, you may extend this exception
+to your version, but you are not obliged to.
+
+Bundled third-party components and their licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
