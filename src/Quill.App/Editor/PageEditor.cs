@@ -32,7 +32,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, BlockResize }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -91,10 +91,6 @@ public sealed class PageEditor : Grid, IBlockHost
     private (float X, float Y) _resizeAnchor, _resizeGrab;
     private Dictionary<object, (float X, float Y)> _resizeOffsets = new();
     private List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> _resizeSnapshot = new();
-
-    // Pen dragging a drawing area's bottom grip
-    private InkBlockView? _resizingBlock;
-    private double _blockResizeStartY, _blockResizeStartHeight;
 
     // Lasso selection
     private readonly List<(List<Stroke> Owner, Stroke Stroke, InkBlockView? View)> _selection = new();
@@ -204,6 +200,7 @@ public sealed class PageEditor : Grid, IBlockHost
         // Pen detection: watch every pointer event (even ones text boxes already handled).
         _scroll.AddHandler(PointerMovedEvent, new PointerEventHandler(OnPagePointer), true);
         _scroll.AddHandler(PointerEnteredEvent, new PointerEventHandler(OnPagePointer), true);
+        _scroll.AddHandler(PointerExitedEvent, new PointerEventHandler((_, _) => UpdateInkHover(null)), true);
         _scroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPagePointerPressed), true);
 
         // The overlay (ink on top of text, live strokes, selection frames) lives inside the scrolled content, so it
@@ -223,7 +220,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
         _inputLayer.PointerMoved += (_, e) =>
         {
-            if (_gesture == Gesture.None) TrackBarrel(e);
+            if (_gesture == Gesture.None) { TrackBarrel(e); UpdateInkHover(ToPoint(e.GetCurrentPoint(_column))); }
             ContinueInput(e);
         };
         _inputLayer.PointerReleased += (_, e) => EndInput(e);
@@ -232,6 +229,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _inputLayer.PointerExited += (_, e) =>
         {
             if (_gesture == Gesture.None && e.Pointer.PointerDeviceType == PointerDeviceType.Pen) SetInputLayer(false);
+            UpdateInkHover(null);
         };
         _inputLayer.PointerWheelChanged += (_, e) =>
         {
@@ -513,6 +511,7 @@ public sealed class PageEditor : Grid, IBlockHost
         v.DeleteRequested += DeleteInk;
         v.SelectAllRequested += SelectAllIn;
         v.CombineRequested += CombineWithAbove;
+        v.ExpandRequested += ExpandInk;
         v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
         return v;
     }
@@ -579,6 +578,18 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         Apply();
         Undo.Push(Revert, Apply);
+        FocusInk();
+    }
+
+    /// <summary>The + under a drawing area: more room below the writing.</summary>
+    private void ExpandInk(InkBlockView ink)
+    {
+        var block = ink.Block;
+        var oldH = block.Height;
+        var newH = Math.Max(oldH, ink.ActualHeight) + InkBlockView.ExpandStep;
+        void Set(double h) { if (ViewFor(block) is InkBlockView v) v.SetHeight(h); MarkDirty(); }
+        Set(newH);
+        Undo.Push(() => Set(oldH), () => Set(newH));
         FocusInk();
     }
 
@@ -1015,6 +1026,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private void OnPagePointer(object sender, PointerRoutedEventArgs e)
     {
         if (_page is null) return;
+        if (_gesture == Gesture.None) UpdateInkHover(ToPoint(e.GetCurrentPoint(_column)));
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen)
         {
             SetInputLayer(true);
@@ -1097,17 +1109,6 @@ public sealed class PageEditor : Grid, IBlockHost
             e.Handled = true;
             return;
         }
-        if (ResizeGripAt(p) is { } gripView)
-        {
-            Capture(e, pp);
-            _gesture = Gesture.BlockResize;
-            _resizingBlock = gripView;
-            _blockResizeStartY = p.Y;
-            _blockResizeStartHeight = gripView.Block.Height;
-            e.Handled = true;
-            return;
-        }
-
         Capture(e, pp);
         var isPen = e.Pointer.PointerDeviceType == PointerDeviceType.Pen;
         var barrel = isPen && props.IsBarrelButtonPressed;
@@ -1170,7 +1171,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var pp = e.GetCurrentPoint(_column);
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pp.Properties.IsLeftButtonPressed) return;
         var p = ToPoint(pp);
-        if (FooterActionAt(p) is not null || ResizeGripAt(p) is not null) return; // their own buttons handle mouse and touch
+        if (FooterActionAt(p) is not null) return; // their own buttons handle mouse and touch
 
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
@@ -1273,6 +1274,21 @@ public sealed class PageEditor : Grid, IBlockHost
         return false;
     }
 
+    /// <summary>The input layer hides drawing areas from the pen, so tell them when it hovers over them.</summary>
+    private void UpdateInkHover(StrokePoint? p)
+    {
+        foreach (var v in _views.OfType<InkBlockView>())
+        {
+            var hovered = false;
+            if (p is { } q)
+            {
+                var r = BoundsInColumn(v);
+                hovered = q.X >= r.Left && q.X <= r.Right && q.Y >= r.Top && q.Y <= r.Bottom;
+            }
+            v.SetHovered(hovered);
+        }
+    }
+
     private Action? FooterActionAt(StrokePoint p)
     {
         foreach (var v in _views.OfType<InkBlockView>())
@@ -1280,16 +1296,6 @@ public sealed class PageEditor : Grid, IBlockHost
             var r = BoundsInColumn(v);
             if (p.Y < r.Top - 32 || p.Y > r.Bottom) continue; // the combine bar sits just above the area
             if (v.FooterActionAt(new Point(p.X - r.Left, p.Y - r.Top)) is { } a) return a;
-        }
-        return null;
-    }
-
-    private InkBlockView? ResizeGripAt(StrokePoint p)
-    {
-        foreach (var v in _views.OfType<InkBlockView>())
-        {
-            var r = BoundsInColumn(v);
-            if (v.IsOnResizeGrip(new Point(p.X - r.Left, p.Y - r.Top))) return v;
         }
         return null;
     }
@@ -1364,9 +1370,6 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
             case Gesture.Resize:
                 ApplyResize(cp);
-                break;
-            case Gesture.BlockResize:
-                _resizingBlock?.ResizeTo(_blockResizeStartHeight + (cp.Y - _blockResizeStartY));
                 break;
         }
         _lastPoint = cur.Position;
@@ -1464,8 +1467,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 SelectInLasso(_live.ToList());
                 if (_selection.Count > 0)
                 {
-                    var last = _live[^1];
-                    ShowSelectionMenu(ColumnToInputLayer(last.X, last.Y));
+                    ShowSelectionMenu();
                 }
                 break;
             case Gesture.MoveSelection:
@@ -1482,8 +1484,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 else
                 {
                     // A tap on the selection (or on ink with a finger or mouse) opens its menu.
-                    var b = SelectionBounds();
-                    ShowSelectionMenu(ColumnToInputLayer(b.Right, b.Bottom + InkRenderer.SelectionPad));
+                    ShowSelectionMenu();
                 }
                 break;
             case Gesture.Resize:
@@ -1501,16 +1502,6 @@ public sealed class PageEditor : Grid, IBlockHost
                     MarkDirty();
                     break;
                 }
-            case Gesture.BlockResize:
-                if (_resizingBlock is { } block)
-                {
-                    double oldH = _blockResizeStartHeight, newH = block.Block.Height;
-                    block.CommitResize();
-                    if (Math.Abs(oldH - newH) > 0.5)
-                        Undo.Push(() => { block.SetHeight(oldH); MarkDirty(); }, () => { block.SetHeight(newH); MarkDirty(); });
-                }
-                _resizingBlock = null;
-                break;
         }
         _live.Clear();
         _liveStroke = null;
@@ -1557,19 +1548,21 @@ public sealed class PageEditor : Grid, IBlockHost
         InkBlockView? target = null;
         float originX = 0, originY = 0;
 
-        // 1) Started inside a drawing area, or just below one: use it.
-        for (int i = 0; i < _views.Count; i++)
+        // 1) Started inside a drawing area, or close enough above or below one: join it (and merge any second
+        //    area the stroke reaches), instead of opening a new area.
+        var slots = SlotsForJoin();
+        if (InkJoin.Plan(slots, start.Y, bounds.Y, bounds.Bottom) is { } plan)
         {
-            if (_views[i] is not InkBlockView ink) continue;
-            var r = BoundsInColumn(ink);
-            var nextTop = i + 1 < _views.Count ? BoundsInColumn(_views[i + 1].Element).Top : double.MaxValue;
-            if (start.Y >= r.Top && (start.Y <= r.Bottom || (start.Y <= r.Bottom + 80 && start.Y < nextTop)))
+            // Ink above the area's top also goes this way, so the area makes room for it.
+            if (plan.Restructures || bounds.Y < slots[plan.First].Top)
             {
-                target = ink;
-                originX = (float)r.Left;
-                originY = (float)r.Top;
-                break;
+                JoinAndMerge(stroke, plan, slots);
+                return;
             }
+            target = (InkBlockView)_views[plan.First];
+            var r = BoundsInColumn(target);
+            originX = (float)r.Left;
+            originY = (float)r.Top;
         }
 
         if (target is null)
@@ -1614,6 +1607,94 @@ public sealed class PageEditor : Grid, IBlockHost
                   () => { owner.Add(stroke); view.Redraw(); MarkDirty(); });
         QueueRecognition(target.Block);
         MarkDirty();
+    }
+
+    /// <summary>The page's blocks as the join planner sees them (column coordinates).</summary>
+    private List<BlockSlot> SlotsForJoin()
+    {
+        var slots = new List<BlockSlot>(_views.Count);
+        foreach (var v in _views)
+        {
+            var r = BoundsInColumn(v.Element);
+            var kind = v is InkBlockView ? SlotKind.Ink
+                : v.Block.Type == BlockType.Paragraph && v.Block.Text.Trim().Length == 0 ? SlotKind.EmptyText
+                : SlotKind.Other;
+            slots.Add(new BlockSlot((float)r.Top, (float)r.Bottom, kind, v is InkBlockView { Block.ImagePath: not null }));
+        }
+        return slots;
+    }
+
+    /// <summary>
+    /// Ink written near drawing areas: the areas from plan.First to plan.Last become one, the empty paragraphs
+    /// between them (and between the ink and the area) move below it, and every stroke keeps its place on screen.
+    /// </summary>
+    private void JoinAndMerge(Stroke stroke, JoinPlan plan, List<BlockSlot> slots)
+    {
+        ClearSelection();
+        var before = _views.Skip(plan.Lead).Take(plan.Last - plan.Lead + 1).Select(v => v.Block).ToList();
+        var target = _views[plan.First].Block;
+        var left = (float)BoundsInColumn(_views[plan.First].Element).Left;
+        var areas = new List<(Block Block, float Top)>();
+        for (int i = plan.First; i <= plan.Last; i++)
+            if (_views[i] is InkBlockView) areas.Add((_views[i].Block, slots[i].Top));
+        var after = new List<Block> { target };
+        after.AddRange(before.Where(b => b.Type != BlockType.Ink));
+        var snapBefore = SnapshotInk(areas.Select(a => a.Block));
+
+        ReplaceBlocks(plan.Lead, before.Count, after);
+        _blocksPanel.UpdateLayout();
+        if (ViewFor(target) is not InkBlockView view) return;
+        var top = (float)BoundsInColumn(view).Top;
+
+        var strokes = new List<Stroke>();
+        double height = 0;
+        foreach (var (block, oldTop) in areas)
+        {
+            var dy = oldTop - top;
+            foreach (var st in block.Strokes) { InkGeometry.Translate(st, 0, dy); strokes.Add(st); }
+            height = Math.Max(height, dy + block.Height);
+        }
+        InkGeometry.Translate(stroke, -left, -top);
+        strokes.Add(stroke);
+        var above = InkGeometry.Bounds(stroke).Y;
+        if (above < 0)
+        {
+            // The ink starts above where the area can reach: make room at the top.
+            var shift = 8 - above;
+            foreach (var st in strokes) InkGeometry.Translate(st, 0, shift);
+            height += shift;
+        }
+        target.Strokes = strokes;
+        view.SetHeight(height);
+        view.GrowToFit();
+        view.Redraw();
+        var snapAfter = SnapshotInk(new[] { target });
+
+        var lead = plan.Lead;
+        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after.Count, before); },
+                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before.Count, after); });
+        QueueRecognition(target);
+        MarkDirty();
+    }
+
+    private static List<(Block Block, List<Stroke> Strokes, double Height)> SnapshotInk(IEnumerable<Block> blocks) =>
+        blocks.Select(b => (b, b.Strokes.Select(s => s.Clone()).ToList(), b.Height)).ToList();
+
+    private static void RestoreInk(List<(Block Block, List<Stroke> Strokes, double Height)> snap)
+    {
+        foreach (var (b, strokes, h) in snap)
+        {
+            b.Strokes = strokes.Select(s => s.Clone()).ToList();
+            b.Height = h;
+        }
+    }
+
+    /// <summary>Swaps the <paramref name="count"/> blocks at <paramref name="at"/> for <paramref name="blocks"/> (fresh views).</summary>
+    private void ReplaceBlocks(int at, int count, List<Block> blocks)
+    {
+        var old = _views.Skip(at).Take(count).ToList();
+        for (int i = 0; i < blocks.Count; i++) InsertBlockAt(at + i, blocks[i]);
+        foreach (var v in old) RemoveBlock(v);
     }
 
     private IEnumerable<(List<Stroke> Owner, InkBlockView? View, float Ox, float Oy)> InkOwners()
@@ -1714,8 +1795,7 @@ public sealed class PageEditor : Grid, IBlockHost
         view.Redraw();
         _overlay.Invalidate();
         if (_selection.Count == 0) return;
-        var b = SelectionBounds();
-        ShowSelectionMenu(ColumnToInputLayer(b.Right, b.Bottom + InkRenderer.SelectionPad));
+        ShowSelectionMenu();
     }
 
     public void SelectAllInk()
@@ -1763,7 +1843,7 @@ public sealed class PageEditor : Grid, IBlockHost
     /// The menu on selected ink: convert, copy, cut, delete and colour. (Drag the eight handles around the
     /// selection to resize it, or drag inside it to move it.)
     /// </summary>
-    private void ShowSelectionMenu(Point at)
+    private void ShowSelectionMenu()
     {
         var flyout = new Flyout();
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -1832,9 +1912,40 @@ public sealed class PageEditor : Grid, IBlockHost
         more.Click += (_, _) => { picker.Visibility = Visibility.Visible; apply.Visibility = Visibility.Visible; };
         colors.Children.Add(more);
 
-        flyout.Content = new StackPanel { Children = { actions, colors, picker, apply }, Spacing = 4 };
-        flyout.ShowAt(_inputLayer, new FlyoutShowOptions { Position = at, ShowMode = FlyoutShowMode.Standard });
+        var content = new StackPanel { Children = { actions, colors, picker, apply }, Spacing = 4 };
+        flyout.Content = content;
+
+        // The menu is light-dismiss, and its overlay used to swallow the next press: touching a handle (or the
+        // inside of the frame) only closed the menu, so the handles seemed dead while the menu was up. Let page
+        // input pass through the overlay, so the same press closes the menu and grabs the handle.
+        flyout.OverlayInputPassThroughElement = this;
+
+        // Keep the menu off the selection frame and every handle's grab zone (it used to open on the
+        // bottom-right handle, or wherever the lasso ended).
+        var frame = InkRenderer.SelectionFrame(SelectionBounds());
+        var tl = ColumnToInputLayer(frame.X, frame.Y);
+        var br = ColumnToInputLayer(frame.Right, frame.Bottom);
+        var clear = SelectionMenuClearance;
+        var keepOut = new RectF((float)tl.X - clear, (float)tl.Y - clear,
+            (float)(br.X - tl.X) + 2 * clear, (float)(br.Y - tl.Y) + 2 * clear);
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var menuW = (float)content.DesiredSize.Width + FlyoutChrome;
+        var menuH = (float)content.DesiredSize.Height + FlyoutChrome;
+        var (mx, my) = InkGeometry.PlaceMenuOutside(keepOut, menuW, menuH,
+            (float)_inputLayer.ActualWidth, (float)_inputLayer.ActualHeight);
+        flyout.ShowAt(_inputLayer, new FlyoutShowOptions
+        {
+            Position = new Point(mx, my),
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            ExclusionRect = new Rect(keepOut.X, keepOut.Y, Math.Max(0, keepOut.Width), Math.Max(0, keepOut.Height)),
+            ShowMode = FlyoutShowMode.Standard,
+        });
     }
+
+    /// <summary>Screen pixels kept clear around the selection frame: a handle's radius plus the pen's grab zone.</summary>
+    private const float SelectionMenuClearance = 34;
+    /// <summary>The flyout presenter's padding and border around its content.</summary>
+    private const float FlyoutChrome = 36;
 
     private void RecolorSelection(uint color)
     {
