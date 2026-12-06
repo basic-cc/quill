@@ -91,4 +91,43 @@ public sealed class InkToolTests
         Assert.False(InkGeometry.IsHandwriting(new Stroke { Tool = StrokeTool.Pen, Uniform = true })); // shapes and lines
         Assert.False(InkGeometry.IsHandwriting(new Stroke { Tool = StrokeTool.Highlighter }));
     }
+
+    [Fact]
+    public void SelectionMenuNeverCoversTheHandles()
+    {
+        const float menuW = 300, menuH = 120, viewW = 1200, viewH = 800;
+        bool Overlaps(RectF keep, (float X, float Y) at) =>
+            at.X < keep.Right && at.X + menuW > keep.X && at.Y < keep.Bottom && at.Y + menuH > keep.Y;
+
+        // Room below: the menu goes under the selection, centred on it.
+        var keep = new RectF(400, 100, 200, 150);
+        var at = InkGeometry.PlaceMenuOutside(keep, menuW, menuH, viewW, viewH);
+        Assert.False(Overlaps(keep, at));
+        Assert.True(at.Y >= keep.Bottom);
+        Assert.Equal(350f, at.X);
+
+        // Near the bottom of the screen: above instead.
+        keep = new RectF(400, 600, 200, 150);
+        at = InkGeometry.PlaceMenuOutside(keep, menuW, menuH, viewW, viewH);
+        Assert.False(Overlaps(keep, at));
+        Assert.True(at.Y + menuH <= keep.Y);
+
+        // Tall selection filling the height: beside it.
+        keep = new RectF(100, 20, 300, 760);
+        at = InkGeometry.PlaceMenuOutside(keep, menuW, menuH, viewW, viewH);
+        Assert.False(Overlaps(keep, at));
+        Assert.True(at.X >= keep.Right);
+
+        // Tall selection at the right edge: to its left.
+        keep = new RectF(800, 20, 380, 760);
+        at = InkGeometry.PlaceMenuOutside(keep, menuW, menuH, viewW, viewH);
+        Assert.False(Overlaps(keep, at));
+        Assert.True(at.X + menuW <= keep.X);
+
+        // Selection near the left edge: the menu is clamped on screen, still clear of the handles.
+        keep = new RectF(-50, 100, 120, 100);
+        at = InkGeometry.PlaceMenuOutside(keep, menuW, menuH, viewW, viewH);
+        Assert.False(Overlaps(keep, at));
+        Assert.True(at.X >= 0);
+    }
 }

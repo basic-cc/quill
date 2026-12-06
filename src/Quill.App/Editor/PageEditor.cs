@@ -1460,8 +1460,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 SelectInLasso(_live.ToList());
                 if (_selection.Count > 0)
                 {
-                    var last = _live[^1];
-                    ShowSelectionMenu(ColumnToInputLayer(last.X, last.Y));
+                    ShowSelectionMenu();
                 }
                 break;
             case Gesture.MoveSelection:
@@ -1478,8 +1477,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 else
                 {
                     // A tap on the selection (or on ink with a finger or mouse) opens its menu.
-                    var b = SelectionBounds();
-                    ShowSelectionMenu(ColumnToInputLayer(b.Right, b.Bottom + InkRenderer.SelectionPad));
+                    ShowSelectionMenu();
                 }
                 break;
             case Gesture.Resize:
@@ -1710,8 +1708,7 @@ public sealed class PageEditor : Grid, IBlockHost
         view.Redraw();
         _overlay.Invalidate();
         if (_selection.Count == 0) return;
-        var b = SelectionBounds();
-        ShowSelectionMenu(ColumnToInputLayer(b.Right, b.Bottom + InkRenderer.SelectionPad));
+        ShowSelectionMenu();
     }
 
     public void SelectAllInk()
@@ -1759,7 +1756,7 @@ public sealed class PageEditor : Grid, IBlockHost
     /// The menu on selected ink: convert, copy, cut, delete and colour. (Drag the eight handles around the
     /// selection to resize it, or drag inside it to move it.)
     /// </summary>
-    private void ShowSelectionMenu(Point at)
+    private void ShowSelectionMenu()
     {
         var flyout = new Flyout();
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -1828,9 +1825,40 @@ public sealed class PageEditor : Grid, IBlockHost
         more.Click += (_, _) => { picker.Visibility = Visibility.Visible; apply.Visibility = Visibility.Visible; };
         colors.Children.Add(more);
 
-        flyout.Content = new StackPanel { Children = { actions, colors, picker, apply }, Spacing = 4 };
-        flyout.ShowAt(_inputLayer, new FlyoutShowOptions { Position = at, ShowMode = FlyoutShowMode.Standard });
+        var content = new StackPanel { Children = { actions, colors, picker, apply }, Spacing = 4 };
+        flyout.Content = content;
+
+        // The menu is light-dismiss, and its overlay used to swallow the next press: touching a handle (or the
+        // inside of the frame) only closed the menu, so the handles seemed dead while the menu was up. Let page
+        // input pass through the overlay, so the same press closes the menu and grabs the handle.
+        flyout.OverlayInputPassThroughElement = this;
+
+        // Keep the menu off the selection frame and every handle's grab zone (it used to open on the
+        // bottom-right handle, or wherever the lasso ended).
+        var frame = InkRenderer.SelectionFrame(SelectionBounds());
+        var tl = ColumnToInputLayer(frame.X, frame.Y);
+        var br = ColumnToInputLayer(frame.Right, frame.Bottom);
+        var clear = SelectionMenuClearance;
+        var keepOut = new RectF((float)tl.X - clear, (float)tl.Y - clear,
+            (float)(br.X - tl.X) + 2 * clear, (float)(br.Y - tl.Y) + 2 * clear);
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var menuW = (float)content.DesiredSize.Width + FlyoutChrome;
+        var menuH = (float)content.DesiredSize.Height + FlyoutChrome;
+        var (mx, my) = InkGeometry.PlaceMenuOutside(keepOut, menuW, menuH,
+            (float)_inputLayer.ActualWidth, (float)_inputLayer.ActualHeight);
+        flyout.ShowAt(_inputLayer, new FlyoutShowOptions
+        {
+            Position = new Point(mx, my),
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            ExclusionRect = new Rect(keepOut.X, keepOut.Y, Math.Max(0, keepOut.Width), Math.Max(0, keepOut.Height)),
+            ShowMode = FlyoutShowMode.Standard,
+        });
     }
+
+    /// <summary>Screen pixels kept clear around the selection frame: a handle's radius plus the pen's grab zone.</summary>
+    private const float SelectionMenuClearance = 34;
+    /// <summary>The flyout presenter's padding and border around its content.</summary>
+    private const float FlyoutChrome = 36;
 
     private void RecolorSelection(uint color)
     {
