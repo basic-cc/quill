@@ -6,11 +6,13 @@
 src/Quill.Core     Models, folder/file store + SQLite full-text search, ink geometry, PDF/Markdown export,
                    Markdown import, backups. Plain .NET 10, no Windows dependencies, unit tested.
 src/Quill.App      WinUI 3 app. UI written in C# (no .xaml pages).
+  Home/            Home page: widget board (drag to reorder) and the statistics, recent notes, changelog and feedback widgets
   Editor/          PageEditor (block stream + pen routing), formatting bar, rich text, ink, image and divider blocks
   Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
   Services/        Dialogs and pickers, PDF import, update check, Explorer preview registration
 src/Quill.Shell    File Explorer thumbnail + preview pane handler for .quill files (native C++ DLL, see below)
 tests/             xUnit tests for Quill.Core
+CHANGELOG.md       User-facing release notes, embedded in the app and shown on Home. Add an entry with each change people will notice.
 scripts/           Updater for CI builds (see below), Explorer extension build and test
 ```
 

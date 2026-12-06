@@ -142,6 +142,26 @@ public static class InkGeometry
         return any ? Math.Max(minimum, MaxY(strokes) + margin) : minimum;
     }
 
+    /// <summary>Highest y coordinate used by any stroke, including its width (null if there is no ink).</summary>
+    public static float? MinY(IEnumerable<Stroke> strokes)
+    {
+        float? min = null;
+        foreach (var s in strokes)
+            foreach (var p in s.Points)
+                min = MathF.Min(min ?? float.MaxValue, p.Y - s.Width);
+        return min;
+    }
+
+    /// <summary>
+    /// How far to shift all strokes up so that <paramref name="margin"/> of empty space is left above the topmost one.
+    /// Never negative: ink that is already close to the top is not pushed down.
+    /// </summary>
+    public static float TopTrimOffset(IEnumerable<Stroke> strokes, double margin)
+    {
+        var top = MinY(strokes);
+        return top is null ? 0 : MathF.Max(0, top.Value - (float)margin);
+    }
+
     /// <summary>Freehand writing (pressure strokes), as opposed to shapes, straight lines and highlights.</summary>
     public static bool IsHandwriting(Stroke s) => !s.Uniform && s.Tool != StrokeTool.Highlighter;
 

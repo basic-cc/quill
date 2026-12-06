@@ -54,6 +54,11 @@
     <None Include="..\Quill.Shell\out\QuillShell-*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- What's new, shown in the Home page's Changelog widget. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="Quill.CHANGELOG.md" Link="CHANGELOG.md" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Quill.Core\Quill.Core.csproj" />
   </ItemGroup>

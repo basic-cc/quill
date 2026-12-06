@@ -41,7 +41,7 @@ public sealed class InkBlockView : Grid, IBlockView
     /// <summary>"Clear all writing" in the footer.</summary>
     public event Action<InkBlockView>? ClearRequested;
 
-    /// <summary>"Trim the empty space below the writing" in the footer.</summary>
+    /// <summary>"Trim the empty space above and below the writing" in the footer.</summary>
     public event Action<InkBlockView>? TrimRequested;
 
     /// <summary>Select all the ink in this drawing area.</summary>
@@ -138,7 +138,7 @@ public sealed class InkBlockView : Grid, IBlockView
         // Icons only; the names show as tooltips on hover.
         _selectAllButton = FooterButton(IconPaths.SquareMousePointer, null, "Select all ink in this drawing area", () => SelectAllRequested?.Invoke(this));
         _clearButton = FooterButton(IconPaths.Eraser, null, "Clear: remove all writing in this drawing area", () => ClearRequested?.Invoke(this));
-        _trimButton = FooterButton(IconPaths.Trim, null, "Trim: remove the empty space below the writing", () => TrimRequested?.Invoke(this));
+        _trimButton = FooterButton(IconPaths.Trim, null, "Trim: remove the empty space above and below the writing", () => TrimRequested?.Invoke(this));
         _moreMenu = new MenuFlyout();
         var png = new MenuFlyoutItem { Text = "Export drawing as PNG…" };
         png.Click += (_, _) => ExportRequested?.Invoke(this, "png");
