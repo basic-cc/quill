@@ -87,10 +87,6 @@ public sealed class PageEditor : Grid, IBlockHost
     private bool _freshShape;
     private const int LineEndHandle = 100; // _resizeHandle values 100/101: dragging a line's first/last point
 
-    // Pen barrel button: double-press (while hovering) swaps eraser and last tool.
-    private bool _barrelDown;
-    private long _lastBarrelPress;
-
     // Resize handles on the selection
     private int _resizeHandle;
     private (float X, float Y) _resizeAnchor, _resizeGrab;
@@ -272,7 +268,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
         _inputLayer.PointerMoved += (_, e) =>
         {
-            if (_gesture == Gesture.None) { TrackBarrel(e); UpdateInkHover(ToPoint(e.GetCurrentPoint(_column))); }
+            if (_gesture == Gesture.None) UpdateInkHover(ToPoint(e.GetCurrentPoint(_column)));
             ContinueInput(e);
         };
         _inputLayer.PointerReleased += (_, e) => EndInput(e);
@@ -1152,7 +1148,6 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             SetInputLayer(true);
             _formatBar.SetHiddenForPen(true);
-            if (_gesture == Gesture.None) TrackBarrel(e);
         }
         else if (_gesture == Gesture.None)
         {
@@ -1177,26 +1172,6 @@ public sealed class PageEditor : Grid, IBlockHost
             _formatBar.SetHiddenForPen(false);
             TryTouchSelect(e);
         }
-    }
-
-    /// <summary>
-    /// Double-pressing the pen's barrel button while hovering swaps between the eraser and the last tool
-    /// (like double-tapping an Apple Pencil). Presses while the pen touches the page are ignored here.
-    /// </summary>
-    private void TrackBarrel(PointerRoutedEventArgs e)
-    {
-        if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) return;
-        var pressed = e.GetCurrentPoint(this).Properties.IsBarrelButtonPressed;
-        if (pressed == _barrelDown) return;
-        _barrelDown = pressed;
-        if (!pressed || e.Pointer.IsInContact) return;
-        var now = Environment.TickCount64;
-        if (now - _lastBarrelPress < 450)
-        {
-            _lastBarrelPress = 0;
-            if (Tools.DoublePressSwapsEraser) Tools.SwapEraser();
-        }
-        else _lastBarrelPress = now;
     }
 
     private bool AcceptsDevice(PointerRoutedEventArgs e) =>
@@ -2386,7 +2361,6 @@ public sealed class PageEditor : Grid, IBlockHost
         Choice("Hold while writing", new[] { "Straight line", "Lasso select" },
             () => Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
             i => Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine));
-        Toggle("Double-press to swap eraser and last tool", () => Tools.DoublePressSwapsEraser, Tools.SetDoublePressSwapsEraser);
 
         Header("Toolbar and drawing areas");
         Choice("Toolbar while writing", new[] { "Stay open", "Shrink to tool" },
