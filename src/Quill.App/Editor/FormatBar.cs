@@ -356,10 +356,11 @@ public sealed class FormatBar : UserControl
             c["ButtonForegroundDisabled"] = Palette.InkDisabled;
         }
 
-        // One fresh brush per key, each key added exactly once.
+        // One fresh brush per key, each key set exactly once. Not ResourceDictionary.Add: its ContainsKey check also
+        // reports keys as present on a fresh dictionary (likely the built-in theme resources) and throws on launch.
         var d = new ResourceDictionary();
         foreach (var (key, argb) in c)
-            d.Add(key, new SolidColorBrush(ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb)));
+            d[key] = new SolidColorBrush(ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
         return d;
     }
 
