@@ -189,6 +189,14 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
         _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+        // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
+        // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
+        _column.BringIntoViewRequested += (_, a) =>
+        {
+            if (_gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection
+                || Environment.TickCount64 - _selectionTouchedAt < 600)
+                a.Handled = true;
+        };
 
         _scrollContent = new Grid { Children = { _column }, Padding = new Thickness(16, 0, 16, 0) };
         _scroll = new ScrollViewer
@@ -1333,6 +1341,9 @@ public sealed class PageEditor : Grid, IBlockHost
                 key.Add(st); key.Add(ox); key.Add(oy); key.Add(st.Points.Count);
                 key.Add(st.Points[0].X); key.Add(st.Points[0].Y); key.Add(st.Points[^1].X); key.Add(st.Points[^1].Y);
             }
+        // Don't swap targets out from under a finger mid-drag (a removed element can hand the contact back to the
+        // ScrollViewer); EndInput redraws, which rebuilds them.
+        if (_gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection) return;
         var k = key.ToHashCode();
         if (k == _shapeTargetsKey && _shapeTargets.Children.Count == shapes.Count) return;
         _shapeTargetsKey = k;
