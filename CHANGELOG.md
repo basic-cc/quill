@@ -8,6 +8,9 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The preview pane (Alt+P) shows the page too.
 - Older notes get their picture automatically the next time Quill starts.
 
+## 2026-12-06 · Tidier Home
+- Changelog and Submit feedback share one widget, each in a section you tap to open.
+
 ## 2026-12-06 · A new Home page
 - Home is now a page of widgets: your statistics, recent notes, this changelog and a feedback form.
 - Drag a widget by its header to move it. Quill remembers where you put it.

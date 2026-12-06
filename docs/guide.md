@@ -14,8 +14,9 @@ Quill opens on Home, a page of widgets:
 
 - **Statistics.** How much ink you've written with the pen (pen, pencil and fountain pen strokes; highlighter is counted separately), plus pen strokes, notes, notebooks, words typed, handwritten notes and to-dos done. It counts what's in your notes now, so erased ink doesn't count. The ↻ button recounts.
 - **Recent notes.** The pages you edited last. Click one to open it.
-- **Changelog.** What's new in each update (from `CHANGELOG.md`).
-- **Submit feedback.** Pick Bug, Idea or Other, write a summary and details, then **Open on GitHub** to start a pre-filled issue in the Quill repo (you check it and press Submit; it needs a GitHub account with access to the repo), or **Copy** to paste it into an email or message. Quill has no server, so nothing is sent without you.
+- **Changelog and feedback.** One widget with two sections that start collapsed; tap a section's header to open it.
+  - **Changelog.** What's new in each update (from `CHANGELOG.md`).
+  - **Submit feedback.** Pick Bug, Idea or Other, write a summary and details, then **Open on GitHub** to start a pre-filled issue in the Quill repo (you check it and press Submit; it needs a GitHub account with access to the repo), or **Copy** to paste it into an email or message. Quill has no server, so nothing is sent without you.
 
 Drag a widget by its header to move it; the others make room, and Quill remembers the order. The **⋯** menu on each widget (or Ctrl+Shift+arrow keys) moves it without dragging, and **Reset layout** puts everything back. Two or three columns on a wide window, one on a narrow one.
 
