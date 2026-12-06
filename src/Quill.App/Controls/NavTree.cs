@@ -205,8 +205,19 @@ public sealed class NavTree : StackPanel
         ToolTipService.SetToolTip(location, "Open file location");
         location.Tapped += (_, e) => e.Handled = true;
         location.Click += (_, _) => OpenLocationRequested?.Invoke(_byId.TryGetValue(item.Id, out var n) ? n.Item : item);
-        Grid.SetColumn(location, 3);
-        row.Children.Add(location);
+        var more = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE712", FontSize = 13 },
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center, Opacity = 0,
+        };
+        ToolTipService.SetToolTip(more, "More options");
+        more.Tapped += (_, e) => e.Handled = true;
+        more.Click += (_, _) => ItemContextRequested?.Invoke(_byId.TryGetValue(item.Id, out var n) ? n.Item : item, more, null);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { location, more } };
+        Grid.SetColumn(buttons, 3);
+        row.Children.Add(buttons);
 
         row.PointerEntered += (_, _) => ApplyRowStyle(row, item.Id == _selectedId, true);
         row.PointerExited += (_, _) => ApplyRowStyle(row, item.Id == _selectedId, false);
@@ -239,11 +250,12 @@ public sealed class NavTree : StackPanel
         foreach (var child in row.Children)
         {
             if (child is Border { Width: 3 } pill) pill.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-            if (child is Button b)
-            {
-                b.Opacity = selected || hover ? 0.85 : 0;
-                b.IsHitTestVisible = selected || hover;
-            }
+            if (child is StackPanel buttons)
+                foreach (var b in buttons.Children.OfType<Button>())
+                {
+                    b.Opacity = selected || hover ? 0.85 : 0;
+                    b.IsHitTestVisible = selected || hover;
+                }
         }
     }
 }
