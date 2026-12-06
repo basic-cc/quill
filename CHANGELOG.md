@@ -3,10 +3,8 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
-## 2026-12-06 · Pen double-press from any distance
-- Double-click the pen's top button to swap between the eraser and your last tool, with the pen anywhere, not just near the screen.
-- Windows keeps the top button for its own shortcuts unless you let apps use it. Settings > Pen and ink has a button that opens the right Windows page: under Pen shortcuts, turn on "Allow apps to override the shortcut button behavior".
-- Pressing the side button twice still works too, but only while the pen hovers over the page, because the side button can't reach Windows from further away.
+## 2026-12-06 · Pen double-press removed
+- Double-pressing the pen button no longer swaps to the eraser, and its setting is gone. Flip the pen or tap the eraser in the toolbar instead.
 
 ## 2026-12-06 · Quill is open source
 - Quill is now free software under the GNU GPL v3.0. Anyone can use, share and change it, and every version stays open source.
