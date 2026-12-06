@@ -26,6 +26,31 @@ public sealed class InkToolTests
     }
 
     [Fact]
+    public void LinesSnapToHorizontalVerticalAndDiagonal()
+    {
+        // 3° off horizontal snaps flat, keeping the length.
+        var (x, y) = InkGeometry.SnapLineEnd(10, 10, 10 + 100 * MathF.Cos(0.0524f), 10 + 100 * MathF.Sin(0.0524f));
+        Assert.Equal(10f, y);
+        Assert.Equal(110f, x, 3);
+
+        // Nearly vertical, drawn upwards.
+        (x, y) = InkGeometry.SnapLineEnd(0, 0, 4, -80);
+        Assert.Equal(0f, x);
+        Assert.True(y < -79);
+
+        // Close to 45° lands on the exact diagonal.
+        (x, y) = InkGeometry.SnapLineEnd(0, 0, 50, 46);
+        Assert.Equal(x, y, 3);
+
+        // Clearly angled lines (20°, 30°) are left alone.
+        Assert.Equal((100f, 36f), InkGeometry.SnapLineEnd(0, 0, 100, 36));
+        Assert.Equal((-50f, 29f), InkGeometry.SnapLineEnd(0, 0, -50, 29));
+
+        // A zero-length line is unchanged.
+        Assert.Equal((5f, 5f), InkGeometry.SnapLineEnd(5, 5, 5, 5));
+    }
+
+    [Fact]
     public void ScaleFromAnchorsTheOppositeCorner()
     {
         var src = new List<StrokePoint> { new(10, 10, 0.3f), new(30, 50, 0.7f) };

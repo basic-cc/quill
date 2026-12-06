@@ -1352,9 +1352,15 @@ public sealed class PageEditor : Grid, IBlockHost
         switch (_gesture)
         {
             case Gesture.Shape:
-                _live.Clear();
-                _live.AddRange(InkGeometry.Shape(_shapeKind, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
-                break;
+                {
+                    _live.Clear();
+                    float ex = cp.X, ey = cp.Y;
+                    // Lines and arrows snap to horizontal, vertical or 45° when drawn close to one.
+                    if (_shapeKind is ShapeKind.Line or ShapeKind.Arrow)
+                        (ex, ey) = InkGeometry.SnapLineEnd(_shapeStart.X, _shapeStart.Y, ex, ey);
+                    _live.AddRange(InkGeometry.Shape(_shapeKind, _shapeStart.X, _shapeStart.Y, ex, ey));
+                    break;
+                }
             case Gesture.Lasso when _rectSelect:
                 _live.Clear();
                 _live.AddRange(InkGeometry.Shape(ShapeKind.Rectangle, _shapeStart.X, _shapeStart.Y, cp.X, cp.Y));
