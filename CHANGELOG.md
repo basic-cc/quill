@@ -8,6 +8,10 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The preview pane (Alt+P) shows the page too.
 - Older notes get their picture automatically the next time Quill starts.
 
+## 2026-12-06 · Feedback by email
+- Submit feedback now sends your message straight to the developer. No GitHub account needed.
+- Tick "I'd like a reply" and leave your email address to hear back.
+
 ## 2026-12-06 · Tidier Home
 - Changelog and Submit feedback share one widget, each in a section you tap to open.
 

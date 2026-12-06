@@ -124,32 +124,38 @@ public class ChangelogTests
 public class FeedbackTests
 {
     [Fact]
-    public void BuildsAPrefilledIssueLink()
+    public void BuildsTheFormFields()
     {
-        var title = Feedback.Title(FeedbackKind.Bug, "Eraser misses\nstrokes");
-        Assert.Equal("[Bug] Eraser misses strokes", title);
-        var body = Feedback.Body("Steps & more", "Build abc1234");
-        var url = Feedback.IssueUrl("basic-cc/quill", title, body);
-        Assert.StartsWith("https://github.com/basic-cc/quill/issues/new?title=%5BBug%5D%20Eraser%20misses%20strokes&body=", url);
-        Assert.Contains("Steps%20%26%20more", url);
-        Assert.Contains("Build%20abc1234", url);
+        var f = Feedback.FormFields(FeedbackKind.Bug, "Eraser misses\nstrokes", "Steps & more", "Build abc1234", " me@example.com ");
+        Assert.Equal("Quill [Bug] Eraser misses strokes", f["_subject"]);
+        Assert.Equal("Bug", f["kind"]);
+        Assert.Equal("Steps & more\n\n---\nBuild abc1234", f["message"]);
+        Assert.Equal("me@example.com", f["email"]);
+    }
+
+    [Fact]
+    public void LeavesOutTheReplyAddressUnlessItLooksReal()
+    {
+        Assert.False(Feedback.FormFields(FeedbackKind.Idea, "", "", null, null).ContainsKey("email"));
+        Assert.False(Feedback.FormFields(FeedbackKind.Idea, "", "", null, "not an email").ContainsKey("email"));
+        Assert.True(Feedback.IsValidEmail("a.b@c.co"));
+        Assert.False(Feedback.IsValidEmail("a@b"));
     }
 
     [Fact]
     public void EmptyFeedbackStillReadsWell()
     {
         Assert.Equal("[Idea] Feedback from the app", Feedback.Title(FeedbackKind.Idea, "  "));
-        Assert.StartsWith("_No details given._", Feedback.Body(null, null));
+        Assert.Equal("(No details given.)", Feedback.Body(null, null));
     }
 
     [Fact]
-    public void CutsLongBodiesToFitInALink()
+    public void OnlyAcceptsPlainFormIds()
     {
-        var body = string.Concat(Enumerable.Repeat("Lots of detail 😀 ", 2000));
-        var url = Feedback.IssueUrl("basic-cc/quill", "[Bug] Long", body);
-        Assert.True(url.Length <= Feedback.MaxUrlLength);
-        Assert.Contains(Uri.EscapeDataString("Cut to fit"), url);
-        Assert.NotNull(new Uri(url)); // still a valid URI (no half surrogate pairs)
+        Assert.True(Feedback.IsValidFormId("xyzabcde"));
+        Assert.False(Feedback.IsValidFormId(""));
+        Assert.False(Feedback.IsValidFormId("../evil"));
+        Assert.Equal("https://formspree.io/f/xyzabcde", Feedback.FormUrl("xyzabcde"));
     }
 }
 

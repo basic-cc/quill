@@ -1,9 +1,9 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Quill.App.Services;
 using Quill.Core.Home;
@@ -339,7 +339,9 @@ public sealed class HomeView : Grid
     private FrameworkElement BuildFeedback()
     {
         var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(Muted("Found a bug or have an idea? Tell us. Open on GitHub starts a new issue with this filled in, for you to check and submit (you need to be signed in with access to the Quill repo). Or copy it and send it however you like."));
+        panel.Children.Add(Muted(FeedbackSender.IsConfigured
+            ? "Found a bug or have an idea? It goes straight to the developer's inbox."
+            : "Found a bug or have an idea? Sending isn't set up in this build, so copy it and send it however you like."));
 
         var kind = new ComboBox { ItemsSource = new List<string> { "Bug", "Idea", "Other" }, SelectedIndex = 0, MinWidth = 110 };
         AutomationProperties.SetName(kind, "Kind of feedback");
@@ -362,57 +364,92 @@ public sealed class HomeView : Grid
         AutomationProperties.SetName(details, "Details");
         panel.Children.Add(details);
 
+        // Optional: leave an email address so the developer can write back.
+        var wantsReply = new CheckBox { Content = "I'd like a reply", IsChecked = false, Foreground = Palette.TextPrimary };
+        var email = new TextBox { PlaceholderText = "Your email address", InputScope = EmailScope(), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(email, "Your email address");
+        var emailNote = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Foreground = Palette.TextSecondary,
+            Text = "Only used to reply to this feedback." };
+        wantsReply.Checked += (_, _) => { email.Visibility = emailNote.Visibility = Visibility.Visible; email.Focus(FocusState.Programmatic); };
+        wantsReply.Unchecked += (_, _) => email.Visibility = emailNote.Visibility = Visibility.Collapsed;
+        panel.Children.Add(wantsReply);
+        panel.Children.Add(email);
+        panel.Children.Add(emailNote);
+
         var info = new CheckBox { Content = "Include app version and Windows info", IsChecked = true, Foreground = Palette.TextPrimary };
         panel.Children.Add(info);
 
-        var open = new Button
+        var sendLabel = new TextBlock { Text = "Send" };
+        var send = new Button
         {
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "Open on GitHub" } } },
-            IsEnabled = false,
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, sendLabel } },
+            IsEnabled = false, Visibility = FeedbackSender.IsConfigured ? Visibility.Visible : Visibility.Collapsed,
         };
         var copy = new Button
         {
             Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "Copy" } } },
-            IsEnabled = false,
+            IsEnabled = false, Visibility = FeedbackSender.IsConfigured ? Visibility.Collapsed : Visibility.Visible,
         };
-        void UpdateButtons() => open.IsEnabled = copy.IsEnabled = summary.Text.Trim().Length > 0 || details.Text.Trim().Length > 0;
+        var sending = false;
+        void UpdateButtons()
+        {
+            var hasText = summary.Text.Trim().Length > 0 || details.Text.Trim().Length > 0;
+            var emailOk = wantsReply.IsChecked != true || Feedback.IsValidEmail(email.Text);
+            send.IsEnabled = hasText && emailOk && !sending;
+            copy.IsEnabled = hasText;
+            emailNote.Text = wantsReply.IsChecked == true && email.Text.Trim().Length > 0 && !emailOk
+                ? "That doesn't look like an email address yet."
+                : "Only used to reply to this feedback.";
+        }
         summary.TextChanged += (_, _) => UpdateButtons();
         details.TextChanged += (_, _) => UpdateButtons();
+        email.TextChanged += (_, _) => UpdateButtons();
+        wantsReply.Checked += (_, _) => UpdateButtons();
+        wantsReply.Unchecked += (_, _) => UpdateButtons();
 
-        (string Title, string Body) Compose()
-        {
-            var k = (FeedbackKind)Math.Max(0, kind.SelectedIndex);
-            return (Feedback.Title(k, summary.Text), Feedback.Body(details.Text, info.IsChecked == true ? AppInfo() : null));
-        }
+        FeedbackKind Kind() => (FeedbackKind)Math.Max(0, kind.SelectedIndex);
+        string? Info() => info.IsChecked == true ? AppInfo() : null;
 
-        open.Click += (_, _) =>
+        send.Click += async (_, _) =>
         {
-            var (title, body) = Compose();
-            try
+            sending = true;
+            sendLabel.Text = "Sending…";
+            UpdateButtons();
+            var fields = Feedback.FormFields(Kind(), summary.Text, details.Text, Info(), wantsReply.IsChecked == true ? email.Text : null);
+            var error = await FeedbackSender.SendAsync(fields);
+            sending = false;
+            sendLabel.Text = "Send";
+            if (error is null)
             {
-                Process.Start(new ProcessStartInfo(Feedback.IssueUrl(UpdateChecker.Repo, title, body)) { UseShellExecute = true });
-                CopyText(Feedback.PlainText(title, body)); // a backup in case the link was cut or the browser isn't signed in
-                Message?.Invoke("Opened a new GitHub issue in your browser. Check it and press Submit. A copy is on the clipboard too.", InfoBarSeverity.Success);
+                Message?.Invoke(wantsReply.IsChecked == true ? "Thanks! Your feedback was sent, and you'll hear back by email." : "Thanks! Your feedback was sent.", InfoBarSeverity.Success);
                 summary.Text = details.Text = "";
             }
-            catch (Exception ex)
+            else
             {
-                Message?.Invoke("Couldn't open the browser: " + ex.Message, InfoBarSeverity.Error);
+                CopyText(Feedback.PlainText(Feedback.Title(Kind(), summary.Text), Feedback.Body(details.Text, Info())), quiet: true);
+                Message?.Invoke("Couldn't send your feedback: " + error + " It's on the clipboard so it isn't lost.", InfoBarSeverity.Error);
             }
+            UpdateButtons();
         };
         copy.Click += (_, _) =>
         {
-            var (title, body) = Compose();
-            if (CopyText(Feedback.PlainText(title, body)))
+            if (CopyText(Feedback.PlainText(Feedback.Title(Kind(), summary.Text), Feedback.Body(details.Text, Info()))))
                 Message?.Invoke("Feedback copied. Paste it into an email or message.", InfoBarSeverity.Success);
         };
 
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, copy } });
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { send, copy } });
         return panel;
     }
 
-    private bool CopyText(string text)
+    private static InputScope EmailScope()
+    {
+        var scope = new InputScope();
+        scope.Names.Add(new InputScopeName(InputScopeNameValue.EmailNameOrAddress));
+        return scope;
+    }
+
+    private bool CopyText(string text, bool quiet = false)
     {
         try
         {
@@ -423,7 +460,7 @@ public sealed class HomeView : Grid
         }
         catch (Exception ex)
         {
-            Message?.Invoke("Couldn't copy: " + ex.Message, InfoBarSeverity.Error);
+            if (!quiet) Message?.Invoke("Couldn't copy: " + ex.Message, InfoBarSeverity.Error);
             return false;
         }
     }

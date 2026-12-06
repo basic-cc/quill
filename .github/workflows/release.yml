@@ -23,6 +23,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Optional override for the Formspree form that emails Home page feedback (the csproj has the default).
+      QUILL_FEEDBACK_FORM_ID: ${{ secrets.QUILL_FEEDBACK_FORM_ID }}
     strategy:
       fail-fast: false
       matrix:
