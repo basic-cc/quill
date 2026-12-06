@@ -19,7 +19,7 @@ public sealed class InkBlockView : Grid, IBlockView
     private readonly IBlockHost _host;
     private readonly CanvasControl _canvas;
     private readonly Border _frame;
-    private readonly Border _resizeGrip;
+    private readonly Button _expandButton;
     private readonly StackPanel _footer;
     private readonly Button _clearButton;
     private readonly Button _trimButton;
@@ -33,8 +33,6 @@ public sealed class InkBlockView : Grid, IBlockView
     private readonly MenuFlyout _moreMenu;
     private readonly Button _combineButton;
     private readonly Image? _background;
-    private bool _resizing;
-    private double _resizeStartY, _resizeStartHeight;
 
     public Block Block { get; }
     public FrameworkElement Element => this;
@@ -50,6 +48,12 @@ public sealed class InkBlockView : Grid, IBlockView
 
     /// <summary>Select all the ink in this drawing area.</summary>
     public event Action<InkBlockView>? SelectAllRequested;
+
+    /// <summary>The + at the bottom edge: add room below the writing.</summary>
+    public event Action<InkBlockView>? ExpandRequested;
+
+    /// <summary>How much room one tap on the + adds.</summary>
+    public const double ExpandStep = 240;
 
     /// <summary>The X in the footer: delete this drawing area.</summary>
     public event Action<InkBlockView>? DeleteRequested;
@@ -102,42 +106,20 @@ public sealed class InkBlockView : Grid, IBlockView
         _canvas.Draw += OnDraw;
         Children.Add(_canvas);
 
-        _resizeGrip = new Border
+        // A round + at the bottom edge, shown while the pointer or pen is over the area: tap it for more room.
+        _expandButton = new Button
         {
-            Height = 10, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Child = new Border
-            {
-                Width = 44, Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Center,
-                Background = Palette.Get("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.5,
-            },
+            Content = new Icon(IconPaths.Plus, 16),
+            Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 8),
+            BorderThickness = new Thickness(1), BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+            Background = Palette.Get("FooterButtonFill"),
+            Opacity = 0,
         };
-        ToolTipService.SetToolTip(_resizeGrip, "Drag to resize the drawing area");
-        _resizeGrip.PointerPressed += (s, e) =>
-        {
-            _resizing = true;
-            _resizeStartY = e.GetCurrentPoint(this).Position.Y;
-            _resizeStartHeight = Block.Height;
-            _resizeGrip.CapturePointer(e.Pointer);
-            e.Handled = true;
-        };
-        _resizeGrip.PointerMoved += (s, e) =>
-        {
-            if (!_resizing) return;
-            var dy = e.GetCurrentPoint(this).Position.Y - _resizeStartY;
-            SetHeight(Math.Max(MinContentHeight(), _resizeStartHeight + dy));
-            e.Handled = true;
-        };
-        _resizeGrip.PointerReleased += (s, e) =>
-        {
-            if (!_resizing) return;
-            _resizing = false;
-            _resizeGrip.ReleasePointerCapture(e.Pointer);
-            _host.BlockChanged(Block);
-            e.Handled = true;
-        };
-        _resizeGrip.PointerEntered += (_, _) => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
-        _resizeGrip.PointerExited += (_, _) => { if (!_resizing) ProtectedCursor = null; };
-        Children.Add(_resizeGrip);
+        ToolTipService.SetToolTip(_expandButton, "Make the drawing area bigger");
+        _expandButton.Click += (_, _) => ExpandRequested?.Invoke(this);
+        Children.Add(_expandButton);
 
         // Icons only; the names show as tooltips on hover.
         _selectAllButton = FooterButton(IconPaths.SquareMousePointer, null, "Select all ink in this drawing area", () => SelectAllRequested?.Invoke(this));
@@ -328,21 +310,15 @@ public sealed class InkBlockView : Grid, IBlockView
         if (Hit(_moreButton, p)) return ShowMoreMenu;
         if (Hit(_deleteButton, p)) return PressDelete;
         if (Hit(_combineButton, p)) return () => CombineRequested?.Invoke(this);
+        if (Hit(_expandButton, p)) return () => ExpandRequested?.Invoke(this);
         return null;
     }
 
-    /// <summary>Whether <paramref name="p"/> (block coordinates) is on the resize grip at the bottom edge.</summary>
-    public bool IsOnResizeGrip(Windows.Foundation.Point p) => p.X >= 0 && p.X <= ActualWidth && p.Y >= ActualHeight - 12 && p.Y <= ActualHeight + 4;
-
-    /// <summary>Resizes from a drag (never smaller than the writing or the background).</summary>
-    public void ResizeTo(double height) => SetHeight(Math.Max(MinContentHeight(), height));
-
-    public void CommitResize() => _host.BlockChanged(Block);
+    /// <summary>Shows the + while the pointer or pen is over this area (the editor reports pen hover).</summary>
+    public void SetHovered(bool hovered) => _expandButton.Opacity = hovered ? 1 : 0;
 
     private double BackgroundHeight =>
         Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;
-
-    private double MinContentHeight() => Math.Max(80, Math.Max(BackgroundHeight, Core.Ink.InkGeometry.MaxY(Block.Strokes) + 8));
 
     public void SetHeight(double h)
     {
