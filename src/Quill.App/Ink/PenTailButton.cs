@@ -48,7 +48,7 @@ public sealed class PenTailButton
     {
         get
         {
-            try { return _listener is not null && PenButtonListener.IsSupported(); }
+            try { return _listener?.IsSupported() == true; }
             catch { return false; }
         }
     }
