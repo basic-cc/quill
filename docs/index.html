@@ -42,14 +42,13 @@ nav .links .btn{color:#fff;min-height:38px;padding:0 16px;font-size:14px}
 .btn.ghost:hover{box-shadow:inset 0 0 0 1px var(--mute)}
 .hero{padding-top:clamp(40px,7vw,96px);padding-bottom:0;position:relative;isolation:isolate}
 .hero>.wrap{position:relative;z-index:1}
-.doo{position:absolute;left:0;right:0;top:0;height:min(820px,100%);z-index:0;pointer-events:none;overflow:hidden;contain:strict}
+.doo{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;contain:strict}
 .doo svg{width:100%;height:100%;display:block}
 .doo text{font:600 44px Caveat,cursive;fill:var(--ink);opacity:.11}
 .doo text.b{fill:var(--bink);opacity:.2}
 .doo path{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:.12;stroke-dasharray:1 1.2;stroke-dashoffset:0}
 .doo path.b{stroke:var(--bink);opacity:.22}
 .doo .fl{animation:float 9s ease-in-out infinite alternate;will-change:transform}
-html.js .hero:not(.in) .doo *{animation-play-state:paused}
 .doo .dw{animation:doodle 14s ease-in-out infinite}
 @keyframes float{from{transform:translateY(-7px) rotate(-2deg)}to{transform:translateY(7px) rotate(2deg)}}
 @keyframes doodle{0%{stroke-dashoffset:1.05}25%,80%{stroke-dashoffset:0}100%{stroke-dashoffset:-1}}
@@ -106,10 +105,10 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .feat{height:calc(100svh - 60px + 35vh)}
 .feat:last-child{height:auto}
 .feat:last-child .pin{position:relative;top:0;height:auto;padding-bottom:clamp(16px,3vh,32px)}
-.pin{contain:layout;position:sticky;top:60px;height:calc(100svh - 60px);display:flex;flex-direction:column;padding:var(--pt) max(5vw,16px) 0;max-width:1340px;margin:0 auto;overflow:hidden;background:var(--bg)}
+.pin{contain:layout;position:sticky;top:60px;height:calc(100svh - 60px);display:flex;flex-direction:column;padding:var(--pt) max(5vw,16px) 0;max-width:1340px;margin:0 auto;justify-content:center}
 .cur{flex:none;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(24px,5vw,72px);align-items:center;align-content:start;transform-origin:50% 0;will-change:transform,opacity}
 .peek{flex:none;height:var(--ph);margin-top:clamp(18px,3vh,32px);overflow:hidden;opacity:.38;filter:grayscale(1);pointer-events:none;will-change:opacity;-webkit-mask-image:linear-gradient(#000 30%,transparent);mask-image:linear-gradient(#000 30%,transparent)}
-.peek .cur{padding-top:var(--pt);will-change:auto}
+.peek .cur{will-change:auto}
 .peek *{animation:none!important}
 .peek .prog{visibility:hidden}
 .txt h3{font-size:clamp(24px,2.6vw,38px);margin:0 0 16px}
@@ -319,18 +318,6 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 </style>
 </head>
 <body>
-<nav>
-  <div class="wrap">
-    <a class="brand" href="#top"><img data-ico alt="">Quill</a>
-    <div class="links">
-      <a href="#features">Features</a>
-      <a href="https://github.com/basic-cc/quill">GitHub</a>
-      <a class="btn" href="#download">Download</a>
-    </div>
-  </div>
-</nav>
-
-<header class="band hero" id="top">
   <div class="doo" aria-hidden="true">
     <svg viewBox="0 0 1440 760" preserveAspectRatio="xMaxYMin slice">
       <text class="fl " x="980" y="120" style="animation-delay:-0s;transform-box:fill-box;transform-origin:center">∫ f(x) dx</text>
@@ -354,6 +341,18 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       <path class="dw b" pathLength="1" d="M1380 640 l 12 12 l 22 -26" style="animation-delay:-7s"/>
     </svg>
   </div>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top"><img data-ico alt="">Quill</a>
+    <div class="links">
+      <a href="#features">Features</a>
+      <a href="https://github.com/basic-cc/quill">GitHub</a>
+      <a class="btn" href="#download">Download</a>
+    </div>
+  </div>
+</nav>
+
+<header class="band hero" id="top">
   <div class="wrap">
     <h1>We made an <span class="act">actually<svg viewBox="0 0 300 30" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 20 C 60 8, 120 26, 170 14 S 260 6, 296 16"/></svg></span> good hybrid app.</h1>
     <div class="lede">
@@ -623,7 +622,6 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     }
   }, { threshold: 0.3 });
   document.querySelectorAll('.anim').forEach(el => play.observe(el));
-  vis.observe(document.querySelector('.hero'));
   // grayed-out preview of the next card
   const fs = [...document.querySelectorAll('.feat')];
   fs.forEach((f, i) => {
@@ -639,11 +637,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     }
   });
   // scroll pressure: each card holds while you push, then hands over to the next
-  const feats = fs.map(f => ({ f, cur: f.querySelector('.cur'), peek: f.querySelector('.peek') || document.createElement('div'), bar: f.querySelector('.prog i'), pin: f.querySelector('.pin'), top: 0, h: 0, ph: 0, last: -1 }));
+  const feats = fs.map(f => ({ f, cur: f.querySelector('.cur'), peek: f.querySelector('.peek') || document.createElement('div'), bar: f.querySelector('.prog i'), pin: f.querySelector('.pin'), clone: f.querySelector('.peek .cur'), top: 0, h: 0, ph: 0, last: -1 }));
   const measure = () => {
     feats.forEach((F, i) => {
       const nx = feats[i + 1];
-      if (nx && !still.matches) nx.f.style.marginTop = -(F.pin.offsetHeight - F.peek.offsetTop) + 'px';   // next card starts exactly under its preview
+      if (nx && F.clone && !still.matches) nx.f.style.marginTop = -(F.pin.offsetHeight - (F.peek.offsetTop + F.clone.offsetTop) + nx.cur.offsetTop) + 'px';   // next card lands exactly where its preview sits
     });
     for (const F of feats) { F.top = F.f.offsetTop; F.h = F.f.offsetHeight; F.ph = F.pin.offsetHeight; }
   };
@@ -664,7 +662,14 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
         const pv = handed && p >= 0.999 ? 'hidden' : '';
         if (F.peek.style.visibility !== pv) F.peek.style.visibility = pv;
       }
-      if (p < -0.5 || p > 2) { if (F.last !== 0) { F.last = 0; F.cur.style.transform = F.peek.style.transform = F.cur.style.opacity = F.peek.style.opacity = ''; F.bar.style.transform = ''; } return; }
+      if (p < -0.5) { if (F.last !== 0) { F.last = 0; F.cur.style.transform = F.cur.style.opacity = F.peek.style.opacity = ''; F.bar.style.transform = ''; } return; }
+      if (p > 1 && nx) {                     // handing over: the old card fades out as the next one settles
+        const from = F.top + F.h - F.ph - 60, to = nx.top - 60;
+        const t = Math.min(1, Math.max(0, (y - from) / Math.max(1, to - from)));
+        F.cur.style.opacity = (0.65 * (1 - t)).toFixed(3);
+        F.last = 2 + t;
+        return;
+      }
       p = Math.min(1, Math.max(0, p));
       const k = 1 - (1 - p) ** 2;            // resistance: quick give, then firm
       if (Math.abs(k - F.last) < 0.002) return;
