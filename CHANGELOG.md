@@ -10,6 +10,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Lines snap to horizontal, vertical and 45° when you're close. Shapes have fills and a border weight slider.
 - An icon-only pen bar with three sizes each for the pen, highlighter and eraser, and a toggle to write only in drawing areas or over your text.
 - Single-key tool shortcuts when you aren't typing: Q pen, H highlighter, E eraser, L line, T shapes, S select, 1/2/3 for size. Press ? to see them all.
+- Every block has a grip: drag it to move the block (drawing areas too), or click it for the block menu.
 - A formatting bar with paragraph styles, fonts, sizes, bold, italic, colours, highlight, links, alignment and line spacing.
 - Type / for a menu of blocks: headings, lists, checklists, quotes, code, images, LaTeX equations and more.
 - A smooth text cursor, and a pencil button to rename a page so the title never changes by accident.
