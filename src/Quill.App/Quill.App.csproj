@@ -54,6 +54,12 @@
     <None Include="..\Quill.Shell\out\QuillShell-*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- License texts ship next to Quill.exe in every build, zip and installer (GPL-3.0 requires the license with the binary). -->
+  <ItemGroup>
+    <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- What's new, shown in the Home page's Changelog widget. -->
   <ItemGroup>
     <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="Quill.CHANGELOG.md" Link="CHANGELOG.md" />
