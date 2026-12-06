@@ -164,4 +164,13 @@ public class WidgetLayoutTests
         Assert.Equal(Defaults, WidgetLayout.Resolve(null, Defaults));
         Assert.Equal("a,b", WidgetLayout.Serialize(new[] { "a", "b" }));
     }
+
+    [Fact]
+    public void MergedWidgetsTakeTheFirstOldPlace()
+    {
+        string[] now = { "stats", "recent", "updates" };
+        var renamed = new Dictionary<string, string> { ["changelog"] = "updates", ["feedback"] = "updates" };
+        Assert.Equal(new[] { "updates", "stats", "recent" }, WidgetLayout.Resolve("feedback,stats,changelog,recent", now, renamed));
+        Assert.Equal(new[] { "stats", "recent", "updates" }, WidgetLayout.Resolve("stats,recent,changelog,feedback", now, renamed));
+    }
 }
