@@ -14,7 +14,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Type / for a menu of blocks: headings, lists, checklists, quotes, code, images, LaTeX equations and more.
 - A smooth text cursor, and a pencil button to rename a page so the title never changes by accident.
 - Zoom with pinch, Ctrl+scroll (it stays on the spot under the mouse) or Ctrl +/−.
-- Notebooks and folders are real folders in Documents\Quill, and each page is a .quill file. Changes in File Explorer show up straight away, with a picture of each page as its thumbnail and in the preview pane.
+- Notebooks and folders are real folders in Documents\Quill, and each page is a .quillnote file. Changes in File Explorer show up straight away, with a picture of each page as its thumbnail and in the preview pane.
 - Handwriting is searchable. Import Markdown and PDFs (pick the pages you want). Export to PDF or Markdown with drawings as pictures.
 - Automatic daily backups to any folder you choose. Nothing leaves your PC.
 - A Home page with your writing statistics, recent notes, this changelog and a feedback form that emails the developer.

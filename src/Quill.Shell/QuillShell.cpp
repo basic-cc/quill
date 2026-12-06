@@ -1,4 +1,4 @@
-// File Explorer thumbnail and preview pane handlers for .quill files. Both read the base64 PNG in the page's
+// File Explorer thumbnail and preview pane handlers for .quillnote files. Both read the base64 PNG in the page's
 // "preview" property (see PageFile.cs) and show it with WIC, so the DLL never parses the page format.
 // Built for x64 and ARM64 with the static CRT (scripts/build-shell.ps1); registered by Services/ShellPreview.cs.
 

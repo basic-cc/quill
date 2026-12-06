@@ -10,14 +10,14 @@ namespace Quill.Core.Storage;
 
 /// <summary>
 /// All persistence for notebooks, sections, pages and blocks. Notes are plain folders and files
-/// (<c>&lt;root&gt;\&lt;Notebook&gt;\&lt;Section&gt;\&lt;Page&gt;.quill</c>, plus a hidden <c>.quill.json</c> per folder), and
+/// (<c>&lt;root&gt;\&lt;Notebook&gt;\&lt;Section&gt;\&lt;Page&gt;.quillnote</c>, plus a hidden <c>.quill.json</c> per folder), and
 /// the folder tree is the source of truth (<see cref="Rescan"/> picks up changes made in Explorer). A SQLite database
 /// outside the notes folder holds settings, the search index and a header cache; it can be deleted and rebuilt.
 /// Thread-safe: every call takes a lock.
 /// </summary>
 public sealed class NotebookStore : IDisposable
 {
-    /// <summary>Library format version (2 = folders and .quill files).</summary>
+    /// <summary>Library format version (2 = folders and page files).</summary>
     public const int SchemaVersion = 2;
     public const string FolderMetaFileName = ".quill.json";
     private const int IndexVersion = 1;
@@ -170,9 +170,10 @@ public sealed class NotebookStore : IDisposable
                 };
                 sections[sec.Id] = new SectionEntry(sec, secDir);
 
+                MigrateLegacyPages(secDir);
                 foreach (var file in Directory.EnumerateFiles(secDir, "*" + PageFile.Extension))
                 {
-                    if (!file.EndsWith(PageFile.Extension, StringComparison.OrdinalIgnoreCase)) continue; // "*.quill" also matches "*.quillx" on Windows
+                    if (!file.EndsWith(PageFile.Extension, StringComparison.OrdinalIgnoreCase)) continue; // "*.ext" also matches "*.extx" on Windows
                     seenPaths.Add(file);
                     var fi = new FileInfo(file);
                     Page header;
@@ -794,6 +795,25 @@ public sealed class NotebookStore : IDisposable
     {
         if (TitleMatchesName(stored, name, fallback)) return stored ?? "";
         return name;
+    }
+
+    /// <summary>
+    /// Renames pages saved before 1.0 (<c>.quill</c>, an extension another app also uses) to <c>.quillnote</c>.
+    /// A file that can't be renamed right now (open elsewhere) is tried again on the next scan.
+    /// </summary>
+    internal static void MigrateLegacyPages(string dir)
+    {
+        foreach (var file in Directory.EnumerateFiles(dir, "*" + PageFile.LegacyExtension))
+        {
+            if (!file.EndsWith(PageFile.LegacyExtension, StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                var target = UniquePath(dir, Path.GetFileNameWithoutExtension(file), PageFile.Extension, null);
+                File.Move(file, target);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static string UniquePath(string dir, string baseName, string extension, string? allowExisting)

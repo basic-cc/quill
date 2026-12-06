@@ -36,7 +36,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 - **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
 - **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
-- **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quill` file. Browse, copy or sync them in File Explorer, with a picture of the page as the file's thumbnail and in the preview pane.
+- **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quillnote` file. Browse, copy or sync them in File Explorer, with a picture of the page as the file's thumbnail and in the preview pane.
 - **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
 
 ## Pen
@@ -102,7 +102,7 @@ Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter a
 
 ## Your data
 
-Notes live in `Documents\Quill\` as folders and `.quill` files (`Notebook\Folder\Page.quill`), so they show up in File Explorer.
+Notes live in `Documents\Quill\` as folders and `.quillnote` files (`Notebook\Folder\Page.quillnote`), so they show up in File Explorer.
 Rename, move or delete them there and Quill follows. Right-click anything in the sidebar → **Open file location**.
 Settings and the search index are in `%LOCALAPPDATA%\Quill\`. Updating or uninstalling never touches either.
 Older builds kept everything in `quill.db`; the first launch converts it and keeps the old file.

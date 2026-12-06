@@ -1,4 +1,4 @@
-# File Explorer thumbnail and preview pane handler for .quill files. Build with scripts/build-shell.ps1, which
+# File Explorer thumbnail and preview pane handler for .quillnote files. Build with scripts/build-shell.ps1, which
 # makes QuillShell-x64.dll and QuillShell-arm64.dll in src/Quill.Shell/out (picked up by Quill.App.csproj).
 cmake_minimum_required(VERSION 3.21)
 project(QuillShell LANGUAGES CXX)

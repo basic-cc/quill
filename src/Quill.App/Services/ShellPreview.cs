@@ -16,7 +16,8 @@ public static class ShellPreview
     private const string ThumbnailHandlerKey = "{E357FCCD-A995-4576-B01F-234630154E96}"; // IThumbnailProvider
     private const string PreviewHandlerKey = "{8895B1C6-B41F-4C1C-A562-0D564250836F}";   // IPreviewHandler
     private const string PrevhostAppId = "{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}";      // Windows' preview handler host
-    private const string Extension = ".quill";
+    private const string Extension = ".quillnote";
+    private const string LegacyExtension = ".quill"; // pages before 1.0; another app uses it too, so let it go
 
     /// <summary>Registers (or refreshes) the handlers. Never throws; problems go to the log.</summary>
     public static void Register(Action<string> log)
@@ -44,6 +45,8 @@ public static class ShellPreview
             changed |= Set($@"Software\Classes\{Extension}\ShellEx\{ThumbnailHandlerKey}", null, ThumbnailClsid);
             changed |= Set($@"Software\Classes\{Extension}\ShellEx\{PreviewHandlerKey}", null, PreviewClsid);
             changed |= Set(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers", PreviewClsid, "Quill preview handler");
+            changed |= RemoveIfOurs($@"Software\Classes\{LegacyExtension}\ShellEx\{ThumbnailHandlerKey}", ThumbnailClsid);
+            changed |= RemoveIfOurs($@"Software\Classes\{LegacyExtension}\ShellEx\{PreviewHandlerKey}", PreviewClsid);
             if (changed)
             {
                 SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
@@ -109,6 +112,17 @@ public static class ShellPreview
             ?? throw new IOException($"Couldn't open HKCU\\{subkey}.");
         if (key.GetValue(name) is string current && string.Equals(current, value, StringComparison.OrdinalIgnoreCase)) return false;
         key.SetValue(name, value, RegistryValueKind.String);
+        return true;
+    }
+
+    /// <summary>Deletes a key Quill wrote earlier, only if it still points at Quill's handler. Returns true if deleted.</summary>
+    private static bool RemoveIfOurs(string subkey, string clsid)
+    {
+        using (var key = Registry.CurrentUser.OpenSubKey(subkey))
+        {
+            if (key?.GetValue(null) is not string value || !string.Equals(value, clsid, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        Registry.CurrentUser.DeleteSubKeyTree(subkey, throwOnMissingSubKey: false);
         return true;
     }
 
