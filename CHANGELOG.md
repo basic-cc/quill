@@ -3,6 +3,12 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Keyboard shortcuts for tools
+- Press Q for the pen, H highlighter, E eraser, L straight line, T shapes and S select. Press T or S again to switch the shape or the select mode.
+- Press 1, 2 or 3 for a fine, medium or bold size, and W to turn writing on top of text on or off.
+- These keys only work when you aren't typing, so a "q" in your notes, the title or search always types as usual.
+- Press ? on a page to see every shortcut. They're also in Settings and in the toolbar tooltips.
+
 ## 2026-12-06 · Pen double-press removed
 - Double-pressing the pen button no longer swaps to the eraser, and its setting is gone. Flip the pen or tap the eraser in the toolbar instead.
 
