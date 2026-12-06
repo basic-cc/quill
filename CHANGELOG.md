@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Pen double-press removed
+- Double-pressing the pen button no longer swaps to the eraser, and its setting is gone. Flip the pen or tap the eraser in the toolbar instead.
+
 ## 2026-12-06 · A smoother text cursor
 - The text cursor no longer flickers into a small dot. It stays a full bar on empty lines and after changing the text size or style.
 - The cursor glides to its new place as you type, use the arrow keys or start a new line. It stays solid while moving and blinks once it rests.

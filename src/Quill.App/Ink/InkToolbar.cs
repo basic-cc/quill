@@ -131,7 +131,7 @@ public sealed class InkToolbar : UserControl
 
             row.Children.Add(ToolButton(InkTool.Pen, IconPaths.Pen, "Pen (tap again for style and size)", PenFlyout(), colorBar: true));
             row.Children.Add(ToolButton(InkTool.Highlighter, IconPaths.Highlighter, "Highlighter (tap again for size)", HighlighterFlyout(), colorBar: true));
-            row.Children.Add(ToolButton(InkTool.Eraser, IconPaths.Eraser, "Eraser (tap again for size; or flip the pen, or double-press its button)", EraserFlyout()));
+            row.Children.Add(ToolButton(InkTool.Eraser, IconPaths.Eraser, "Eraser (tap again for size; or flip the pen)", EraserFlyout()));
             row.Children.Add(ToolButton(InkTool.Line, IconPaths.Line, "Straight line (or hold the pen button while writing)", null));
             row.Children.Add(ToolButton(InkTool.Shape, ShapeIcon(_state.Shape), "Shapes (tap again to pick)", ShapeFlyout()));
             row.Children.Add(ToolButton(InkTool.Lasso, LassoIcon(_state.LassoMode), "Select (tap again for lasso or rectangle)", LassoFlyout()));

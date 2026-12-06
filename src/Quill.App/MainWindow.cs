@@ -394,8 +394,6 @@ public sealed class MainWindow : Window
                 new[] { "Straight line", "Lasso select" },
                 () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
                 i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
-            SettingsView.Toggle("Double-press the pen button to swap eraser and last tool", "Press the barrel button twice while the pen hovers over the page.",
-                () => _editor.Tools.DoublePressSwapsEraser, v => _editor.Tools.SetDoublePressSwapsEraser(v), "\uE75C"),
             SettingsView.Choice("Toolbar", "Drag the toolbar by its grip to any edge of the page. Tap the grip to shrink it.",
                 new[] { "Always stay open", "Shrink to the current tool while writing" },
                 () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
