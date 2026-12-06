@@ -33,7 +33,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -51,6 +51,20 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Canvas _handleTargets = new() { Background = null };
     private readonly List<Border> _handleBorders = new();
     private readonly Border _frameTarget = NewTouchTarget();
+
+    // Dragging a block by its grip: the block being moved, where it would land, and the line that marks the spot.
+    private readonly Border _dropLine = new()
+    {
+        Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Top,
+        IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+        Background = Palette.Get("AccentFillColorDefaultBrush"),
+    };
+    private IBlockView? _dragView;
+    private int _dropIndex = -1;
+    // The pen's version of the same (it reaches grips through the input layer).
+    private IBlockView? _penGripView;
+    private Point _penGripStart;
+    private bool _penGripMoved;
     private int _shapeTargetsKey;
     /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
     private const double OverlayBleed = 160;
@@ -324,6 +338,9 @@ public sealed class PageEditor : Grid, IBlockHost
         Canvas.SetZIndex(_handleTargets, 12);
         _column.Children.Add(_handleTargets);
         SetRowSpan(_handleTargets, 4);
+        Canvas.SetZIndex(_dropLine, 13);
+        _column.Children.Add(_dropLine);
+        SetRowSpan(_dropLine, 4);
         _frameTarget.CornerRadius = new CornerRadius(0);
         _frameTarget.Visibility = Visibility.Collapsed;
         _handleTargets.Children.Add(_frameTarget);
@@ -1336,12 +1353,104 @@ public sealed class PageEditor : Grid, IBlockHost
         var i = IndexOf(view);
         var j = i + dir;
         if (i < 0 || j < 0 || j >= _views.Count) return;
+        MoveTo(view, j);
+        Undo.Push(() => MoveTo(view, i), () => MoveTo(view, j));
+    }
+
+    /// <summary>Puts a block at position <paramref name="to"/> in the page (an index into the blocks as they are after it's taken out).</summary>
+    private void MoveTo(IBlockView view, int to)
+    {
+        var i = IndexOf(view);
+        if (i < 0) return;
+        to = Math.Clamp(to, 0, _views.Count - 1);
+        if (to == i) return;
         _views.RemoveAt(i);
         _blocksPanel.Children.RemoveAt(i);
-        _views.Insert(j, view);
-        _blocksPanel.Children.Insert(j, view.Element);
+        _views.Insert(to, view);
+        _blocksPanel.Children.Insert(to, view.Element);
         Renumber();
         MarkDirty();
+    }
+
+    // =====================================================================================  dragging blocks by their grip
+
+    public void BeginBlockDrag(IBlockView view)
+    {
+        if (_page is null || IndexOf(view) < 0) return;
+        if (_dragView is not null) EndBlockDrag();
+        _dragView = view;
+        _dropIndex = -1;
+        view.Element.Opacity = 0.45;
+    }
+
+    public void ContinueBlockDrag(PointerRoutedEventArgs e) =>
+        DragBlockTo(e.GetCurrentPoint(_column).Position.Y, e.GetCurrentPoint(_scroll).Position.Y);
+
+    /// <summary>Marks where the dragged block would land for a pointer at <paramref name="y"/> (column coordinates).</summary>
+    private void DragBlockTo(double y, double yInViewport)
+    {
+        if (_dragView is null) return;
+
+        // Near the top or bottom of the window, scroll so the block can travel the whole page.
+        const double edge = 48;
+        var step = yInViewport < edge ? -(edge - yInViewport) : yInViewport > _scroll.ViewportHeight - edge ? yInViewport - (_scroll.ViewportHeight - edge) : 0;
+        if (step != 0) _scroll.ChangeView(null, Math.Max(0, _scroll.VerticalOffset + step * 0.6), null, true);
+
+        // The drop slot is before the first block whose middle is below the pointer.
+        var k = 0;
+        for (; k < _views.Count; k++)
+        {
+            var r = BoundsInColumn(_views[k].Element);
+            if (y < r.Top + r.Height / 2) break;
+        }
+        _dropIndex = k;
+        var from = IndexOf(_dragView);
+        if (k == from || k == from + 1)
+        {
+            _dropLine.Visibility = Visibility.Collapsed; // right where it already is
+            return;
+        }
+        var lineY = k < _views.Count ? BoundsInColumn(_views[k].Element).Top : BoundsInColumn(_views[^1].Element).Bottom;
+        _dropLine.Margin = new Thickness(0, lineY - _column.Padding.Top - 1.5, 0, 0);
+        _dropLine.Visibility = Visibility.Visible;
+    }
+
+    public void EndBlockDrag()
+    {
+        var view = _dragView;
+        if (view is null) return;
+        _dragView = null;
+        view.Element.Opacity = 1;
+        _dropLine.Visibility = Visibility.Collapsed;
+        var from = IndexOf(view);
+        var k = _dropIndex;
+        _dropIndex = -1;
+        if (from < 0 || k < 0) return;
+        var to = k > from ? k - 1 : k;
+        if (to == from) return;
+        MoveTo(view, to);
+        Undo.Push(() => MoveTo(view, from), () => MoveTo(view, to));
+    }
+
+    private static bool IsInGrip(object? source)
+    {
+        for (var d = source as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
+            if (d is BlockHandle) return true;
+        return false;
+    }
+
+    /// <summary>The block whose grip is showing under <paramref name="p"/> (column coordinates), for the pen.</summary>
+    private IBlockView? BlockGripAt(StrokePoint p)
+    {
+        foreach (var v in _views)
+        {
+            var h = v.Handle;
+            if (!h.IsShown || h.Visibility != Visibility.Visible || h.ActualWidth <= 0) continue;
+            var r = BoundsInColumn(h);
+            const double slack = 4; // a pen tip is precise, but not that precise
+            if (p.X >= r.Left - slack && p.X <= r.Right + slack && p.Y >= r.Top - slack && p.Y <= r.Bottom + slack) return v;
+        }
+        return null;
     }
 
     // =====================================================================================  pen routing
@@ -1411,6 +1520,16 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
 
         // Buttons and grips inside the page: the pen lands on this input layer, not on them, so route it by hand.
+        if (BlockGripAt(p) is { } gripView)
+        {
+            Capture(e, pp);
+            _gesture = Gesture.BlockDrag;
+            _penGripView = gripView;
+            _penGripStart = pp.Position;
+            _penGripMoved = false;
+            e.Handled = true;
+            return;
+        }
         if (FooterActionAt(p) is { } footerAction)
         {
             footerAction();
@@ -1480,6 +1599,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pp.Properties.IsLeftButtonPressed) return;
         var p = ToPoint(pp);
         if (FooterActionAt(p) is not null) return; // their own buttons handle mouse and touch
+        if (IsInGrip(e.OriginalSource)) return;   // a block's grip drags the block itself
 
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
@@ -1804,18 +1924,29 @@ public sealed class PageEditor : Grid, IBlockHost
         return false;
     }
 
-    /// <summary>The input layer hides drawing areas from the pen, so tell them when it hovers over them.</summary>
+    /// <summary>
+    /// The input layer hides blocks from the pen, so tell them when it hovers over them: drawing areas show their +,
+    /// and every block shows its grip (which may sit just left of the block, hence the extra room on that side).
+    /// </summary>
     private void UpdateInkHover(StrokePoint? p)
     {
-        foreach (var v in _views.OfType<InkBlockView>())
+        // Blocks are stacked in one panel, so their offsets in it are enough (cheaper than a transform per block per move).
+        var origin = p is null ? default : _blocksPanel.TransformToVisual(_column).TransformPoint(default);
+        foreach (var v in _views)
         {
             var hovered = false;
+            var inside = false;
             if (p is { } q)
             {
-                var r = BoundsInColumn(v);
-                hovered = q.X >= r.Left && q.X <= r.Right && q.Y >= r.Top && q.Y <= r.Bottom;
+                var el = v.Element;
+                var o = el.ActualOffset;
+                double left = origin.X + o.X, top = origin.Y + o.Y;
+                var inRow = q.Y >= top && q.Y <= top + el.ActualHeight;
+                inside = inRow && q.X >= left && q.X <= left + el.ActualWidth;
+                hovered = inRow && q.X >= left - 32 && q.X <= left + el.ActualWidth;
             }
-            v.SetHovered(hovered);
+            v.Handle.SetEditorHover(hovered);
+            if (v is InkBlockView ink) ink.SetHovered(inside);
         }
     }
 
@@ -1846,6 +1977,17 @@ public sealed class PageEditor : Grid, IBlockHost
     private void ContinueInput(PointerRoutedEventArgs e)
     {
         if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
+        if (_gesture == Gesture.BlockDrag)
+        {
+            var at = e.GetCurrentPoint(_column).Position;
+            if (!_penGripMoved && _penGripView is not null && (Math.Abs(at.X - _penGripStart.X) >= 6 || Math.Abs(at.Y - _penGripStart.Y) >= 6))
+            {
+                _penGripMoved = true;
+                BeginBlockDrag(_penGripView);
+            }
+            if (_penGripMoved) DragBlockTo(at.Y, e.GetCurrentPoint(_scroll).Position.Y);
+            return;
+        }
         var liveBefore = _live.Count;
         var points = e.GetIntermediatePoints(_column);
         for (int i = points.Count - 1; i >= 0; i--) // oldest first
@@ -2009,6 +2151,12 @@ public sealed class PageEditor : Grid, IBlockHost
 
         switch (gesture)
         {
+            case Gesture.BlockDrag:
+                if (_penGripMoved) EndBlockDrag();
+                else if (_penGripView is { } tapped && IndexOf(tapped) >= 0) ShowBlockMenu(tapped, tapped.Handle); // a tap on the grip
+                _penGripView = null;
+                _penGripMoved = false;
+                break;
             case Gesture.Stroke:
             case Gesture.Shape:
                 if (_liveStroke is not null && _live.Count > 0)
