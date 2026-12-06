@@ -8,11 +8,22 @@ Notebooks → Folders (sections) → Pages → Blocks. Blocks are text, headings
 
 Top left. Covers page titles, text, and handwriting. Ink is recognised in the background so it is searchable without converting it.
 
+## Home
+
+Quill opens on Home, a page of widgets:
+
+- **Statistics.** How much ink you've written with the pen (pen, pencil and fountain pen strokes; highlighter is counted separately), plus pen strokes, notes, notebooks, words typed, handwritten notes and to-dos done. It counts what's in your notes now, so erased ink doesn't count. The ↻ button recounts.
+- **Recent notes.** The pages you edited last. Click one to open it.
+- **Changelog.** What's new in each update (from `CHANGELOG.md`).
+- **Submit feedback.** Pick Bug, Idea or Other, write a summary and details, then **Open on GitHub** to start a pre-filled issue in the Quill repo (you check it and press Submit; it needs a GitHub account with access to the repo), or **Copy** to paste it into an email or message. Quill has no server, so nothing is sent without you.
+
+Drag a widget by its header to move it; the others make room, and Quill remembers the order. The **⋯** menu on each widget (or Ctrl+Shift+arrow keys) moves it without dragging, and **Reset layout** puts everything back. Two or three columns on a wide window, one on a narrow one.
+
 ## Sidebar
 
 - **Title bar.** The left button shows or hides the sidebar.
 - **Expand** (the arrow right of search) pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
-- **Home** opens your landing page. It starts as "Welcome to Quill". Edit or rename it like any page, or right-click another page → *Set as landing page*. **⚙ Settings → When Quill opens** picks the landing page or the last page you had open.
+- **Home** opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
 - **New.** Double-click for a new page. Click once for page, notebook or folder. The arrow beside it imports a PDF or Markdown file.
 - **⚙ Settings.** Theme, start page, pen options, notes folder, backups.

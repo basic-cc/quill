@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Quill.App.Controls;
 using Quill.App.Editor;
+using Quill.App.Home;
 using Quill.App.Ink;
 using Quill.App.Services;
 using Quill.Core.Backup;
@@ -32,12 +33,11 @@ public sealed record SearchHit(SearchResult Result)
 public sealed class MainWindow : Window
 {
     public const string WelcomeTitle = "Welcome to Quill";
-    private const string HomeSetting = "home.pageId";
     private const string LaunchSetting = "launch.open";
     private const string SidebarSetting = "ui.sidebarOpen";
     private const string ThemeSetting = "app.theme";
 
-    private enum View { Editor, Explorer, Settings }
+    private enum View { Home, Editor, Explorer, Settings }
 
     private readonly Grid _root = new();
     private readonly TitleBar _titleBar;
@@ -45,7 +45,7 @@ public sealed class MainWindow : Window
     private readonly Grid _sidebar;
     private readonly NavTree _tree = new();
     private readonly Grid _homeRow;
-    private readonly TextBlock _homeLabel = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _homeLabel = new() { Text = "Home", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly AutoSuggestBox _search;
     private readonly InfoBar _info = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0) };
     private readonly InfoBar _updateBar = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0), Severity = InfoBarSeverity.Informational, Title = "Update available" };
@@ -53,6 +53,7 @@ public sealed class MainWindow : Window
     private readonly PageEditor _editor;
     private readonly ExplorerView _explorer;
     private readonly SettingsView _settings = new();
+    private readonly HomeView _home;
     private readonly Dialogs _dialogs;
     private readonly DispatcherQueueTimer _backupTimer;
     private readonly DispatcherQueueTimer _infoTimer;
@@ -65,6 +66,8 @@ public sealed class MainWindow : Window
     private FileSystemWatcher? _watcher;
     private DispatcherQueueTimer? _rescanTimer;
     private View _view = View.Editor;
+    /// <summary>Where Settings and the explorer go back to: Home or the page editor, whichever was showing last.</summary>
+    private View _backView = View.Home;
 
     public MainWindow()
     {
@@ -74,7 +77,7 @@ public sealed class MainWindow : Window
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1500, 980));
 
         _editor = new PageEditor(new InkToolState(App.Library.Store));
-        _editor.TitleChanged += p => { _tree.UpdateTitle(p.Id, p.Title); UpdateHomeLabel(); };
+        _editor.TitleChanged += p => _tree.UpdateTitle(p.Id, p.Title);
         _editor.Message += ShowMessage;
 
         _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
@@ -82,7 +85,7 @@ public sealed class MainWindow : Window
         _explorer.ItemContextRequested += ShowContextMenu;
         _explorer.OpenLocationRequested += OpenLocation;
         _explorer.OpenLibraryFolderRequested += () => OpenPath(App.Library.RootPath);
-        _explorer.CloseRequested += () => ShowView(View.Editor);
+        _explorer.CloseRequested += () => ShowView(_backView);
         _explorer.FolderChanged += folder =>
         {
             if (folder?.Kind == NavKind.Section) { _currentSectionId = folder.Id; _currentNotebookId = App.Library.Store.GetSection(folder.Id)?.NotebookId; }
@@ -90,8 +93,12 @@ public sealed class MainWindow : Window
         };
 
         _settings.Visibility = Visibility.Collapsed;
-        _settings.CloseRequested += () => ShowView(View.Editor);
+        _settings.CloseRequested += () => ShowView(_backView);
         RegisterSettings();
+
+        _home = new HomeView(App.Library.Store) { Visibility = Visibility.Collapsed };
+        _home.PageOpened += id => { OpenPage(id); ShowView(View.Editor); };
+        _home.Message += ShowMessage;
 
         // ---------------- title bar: modern caption buttons and the sidebar toggle (the pop-out arrow sits beside search)
         _popOutButton = new Button
@@ -101,7 +108,7 @@ public sealed class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Stretch,
         };
         ToolTipService.SetToolTip(_popOutButton, "Pop out the notebook explorer");
-        _popOutButton.Click += (_, _) => ShowView(_view == View.Explorer ? View.Editor : View.Explorer);
+        _popOutButton.Click += (_, _) => ShowView(_view == View.Explorer ? _backView : View.Explorer);
 
         _titleBar = new TitleBar
         {
@@ -176,7 +183,7 @@ public sealed class MainWindow : Window
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
-        settingsButton.Click += (_, _) => ShowView(_view == View.Settings ? View.Editor : View.Settings);
+        settingsButton.Click += (_, _) => ShowView(_view == View.Settings ? _backView : View.Settings);
 
         var commands = new Grid { Margin = new Thickness(12, 8, 12, 12), ColumnSpacing = 6 };
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -216,6 +223,7 @@ public sealed class MainWindow : Window
 
         // ---------------- content
         var host = new Grid();
+        host.Children.Add(_home);
         host.Children.Add(_editor);
         host.Children.Add(_explorer);
         host.Children.Add(_settings);
@@ -267,7 +275,6 @@ public sealed class MainWindow : Window
         };
 
         SeedIfEmpty();
-        EnsureHomePage();
         BuildTree();
         OpenStartPage();
         WatchLibraryFolder(dq);
@@ -281,17 +288,21 @@ public sealed class MainWindow : Window
 
     // =====================================================================================  shell: views, sidebar, theme
 
-    private void ShowView(View view)
+    private void ShowView(View view, bool animate = true)
     {
         if (view != View.Editor) _editor.Save();
         _view = view;
+        if (view is View.Home or View.Editor) _backView = view;
+        _home.Visibility = view == View.Home ? Visibility.Visible : Visibility.Collapsed;
         _editor.Visibility = view == View.Editor ? Visibility.Visible : Visibility.Collapsed;
         _explorer.Visibility = view == View.Explorer ? Visibility.Visible : Visibility.Collapsed;
         _settings.Visibility = view == View.Settings ? Visibility.Visible : Visibility.Collapsed;
         ((FontIcon)_popOutButton.Content).Glyph = view == View.Explorer ? "" : "";
-        ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? "Back to the page" : "Pop out the notebook explorer");
+        ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? (_backView == View.Home ? "Back to Home" : "Back to the page") : "Pop out the notebook explorer");
+        _homeRow.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
+        if (view == View.Home) _home.Refresh();
 
-        FrameworkElement shown = view switch { View.Explorer => _explorer, View.Settings => _settings, _ => _editor };
+        FrameworkElement shown = view switch { View.Home => _home, View.Explorer => _explorer, View.Settings => _settings, _ => _editor };
         if (view == View.Explorer)
         {
             NavItem? folder = null;
@@ -300,7 +311,7 @@ public sealed class MainWindow : Window
             _explorer.Show(folder);
         }
         if (view == View.Settings) _settings.Refresh();
-        Animate(shown, fromX: 0, fromY: 24);
+        if (animate) Animate(shown, fromX: 0, fromY: 24);
     }
 
     private void SetSidebarOpen(bool open, bool animate = true)
@@ -364,12 +375,12 @@ public sealed class MainWindow : Window
         var store = App.Library.Store;
 
         SettingsView.Register("General", 0, () => SettingsView.Group(
-            SettingsView.Choice("When Quill opens", "Show your landing page, or pick up where you left off.",
-                new[] { "Landing page", "Last page I had open" },
+            SettingsView.Choice("When Quill opens", "Show Home (your statistics, recent notes and what's new), or pick up where you left off.",
+                new[] { "Home", "Last page I had open" },
                 () => store.GetSetting(LaunchSetting) == "last" ? 1 : 0,
-                i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), ""),
-            SettingsView.ActionCard("Landing page", $"Currently \"{HomeTitle()}\". Edit or rename it like any page, or right-click another page and choose Set as landing page.",
-                "Open", () => { GoHome(); ShowView(View.Editor); }, ""),
+                i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), "\uE7E8"),
+            SettingsView.ActionCard("Home layout", "Drag a widget on Home by its header to move it. Reset puts every widget back in its first place.",
+                "Reset", () => { _home.ResetLayout(); ShowMessage("Home layout reset."); }, "\uE80F"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
                 i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "")));
@@ -450,36 +461,7 @@ public sealed class MainWindow : Window
         OpenPath(path);
     }
 
-    // =====================================================================================  landing page
-
-    private string? HomeId =>
-        App.Library.Store.GetSetting(HomeSetting) is { Length: > 0 } id && App.Library.Store.GetPageHeader(id) is not null ? id : null;
-
-    private string HomeTitle() =>
-        HomeId is { } id ? App.Library.Store.GetPageHeader(id)!.DisplayTitle : WelcomeTitle;
-
-    /// <summary>Makes sure there is a landing page: the welcome page, or a fresh one if it was deleted.</summary>
-    private string EnsureHomePage()
-    {
-        if (HomeId is { } existing) return existing;
-        var store = App.Library.Store;
-        var welcome = store.GetNotebooks()
-            .SelectMany(nb => store.GetSections(nb.Id))
-            .SelectMany(s => store.GetPages(s.Id))
-            .FirstOrDefault(p => p.Title == WelcomeTitle);
-        var id = welcome?.Id ?? CreateWelcomePage(EnsureSection()).Id;
-        store.SetSetting(HomeSetting, id);
-        return id;
-    }
-
-    private void SetHomePage(string pageId)
-    {
-        App.Library.Store.SetSetting(HomeSetting, pageId);
-        UpdateHomeLabel();
-        ShowMessage($"\"{HomeTitle()}\" is now your landing page.");
-    }
-
-    private void GoHome() => OpenPage(EnsureHomePage());
+    // =====================================================================================  home
 
     private Grid BuildHomeRow()
     {
@@ -490,23 +472,16 @@ public sealed class MainWindow : Window
         };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new FontIcon { Glyph = "", FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new FontIcon { Glyph = "\uE80F", FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
         Grid.SetColumn(_homeLabel, 1);
         row.Children.Add(_homeLabel);
-        ToolTipService.SetToolTip(row, "Your landing page");
-        row.PointerEntered += (_, _) => row.Background = Palette.Get("SubtleFillColorTertiaryBrush");
-        row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Colors.Transparent);
-        row.Tapped += (_, _) => { GoHome(); ShowView(View.Editor); };
-        row.ContextRequested += (_, e) =>
-        {
-            var id = EnsureHomePage();
-            ShowContextMenu(new NavItem(NavKind.Page, id, HomeTitle()), row, e.TryGetPosition(row, out var pt) ? pt : null);
-            e.Handled = true;
-        };
+        ToolTipService.SetToolTip(row, "Statistics, recent notes, what's new and feedback");
+        Brush Rest() => _view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
+        row.PointerEntered += (_, _) => row.Background = Palette.Get(_view == View.Home ? "SubtleFillColorSecondaryBrush" : "SubtleFillColorTertiaryBrush");
+        row.PointerExited += (_, _) => row.Background = Rest();
+        row.Tapped += (_, _) => ShowView(View.Home);
         return row;
     }
-
-    private void UpdateHomeLabel() => _homeLabel.Text = HomeTitle();
 
     private static Page CreateWelcomePage(string sectionId)
     {
@@ -514,7 +489,7 @@ public sealed class MainWindow : Window
         var page = store.CreatePage(sectionId, WelcomeTitle);
         page.Blocks.Clear();
         void Add(BlockType t, string text) => page.Blocks.Add(new Block { PageId = page.Id, Type = t, Text = text });
-        Add(BlockType.Paragraph, "This is your landing page. Quill opens here, and the Home button at the top of the sidebar brings you back. Make it yours: rename it, write your to-dos or pin your favourite notes here.");
+        Add(BlockType.Paragraph, "Welcome! Quill opens on Home, with your statistics, recent notes and what's new. The Home button at the top of the sidebar brings you back there.");
         Add(BlockType.Paragraph, "Type anywhere to write text. Pick up your pen to write by hand: it opens a drawing area right where you write.");
         Add(BlockType.Heading2, "Shortcuts");
         Add(BlockType.Bullet, "Start a line with # , ## or ### for headings, - for bullets, 1. for numbers, [] for a checklist, > for a quote, ``` for code, --- for a divider.");
@@ -535,8 +510,7 @@ public sealed class MainWindow : Window
         if (store.GetNotebooks().Count > 0) return;
         var nb = store.CreateNotebook("My Notebook");
         var sec = store.CreateSection(nb.Id, "Quick Notes");
-        var page = CreateWelcomePage(sec.Id);
-        store.SetSetting(HomeSetting, page.Id);
+        CreateWelcomePage(sec.Id);
     }
 
     private void BuildTree()
@@ -557,8 +531,8 @@ public sealed class MainWindow : Window
         }
         _tree.SetItems(roots);
         if (_editor.Page is { } open) _tree.SelectedId = open.Id;
-        UpdateHomeLabel();
         if (_view == View.Explorer) _explorer.Refresh();
+        if (_view == View.Home) _home.Refresh();
     }
 
     private void SaveCollapsed() => App.Library.Store.SetSetting("ui.collapsed", string.Join(",", _tree.Collapsed));
@@ -604,8 +578,9 @@ public sealed class MainWindow : Window
             OpenPage(last);
             return;
         }
-        if (HomeId is { } home) { OpenPage(home); return; }
+        // Home, with the last page loaded behind it so the editor is ready when you pick a note.
         OpenFirstPage();
+        ShowView(View.Home, animate: false);
     }
 
     private void OpenFirstPage()
@@ -613,7 +588,6 @@ public sealed class MainWindow : Window
         var store = App.Library.Store;
         var last = store.GetSetting("lastPage");
         if (last is not null && store.GetPageHeader(last) is not null) { OpenPage(last); return; }
-        if (HomeId is { } home) { OpenPage(home); return; }
         foreach (var nb in store.GetNotebooks())
             foreach (var s in store.GetSections(nb.Id))
                 foreach (var p in store.GetPages(s.Id))
@@ -654,7 +628,6 @@ public sealed class MainWindow : Window
             default:
                 AddItem(menu, "Rename", "", async () => await RenameAsync(item));
                 AddItem(menu, "Open file location", "", () => OpenLocation(item));
-                if (HomeId != item.Id) AddItem(menu, "Set as landing page", "", () => SetHomePage(item.Id));
                 menu.Items.Add(new MenuFlyoutSeparator());
                 AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
                 AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
