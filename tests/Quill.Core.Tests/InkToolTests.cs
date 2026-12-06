@@ -70,6 +70,16 @@ public sealed class InkToolTests
     }
 
     [Fact]
+    public void EaseOutCubicRunsFromZeroToOneAndFrontLoads()
+    {
+        Assert.Equal(0, Motion.EaseOutCubic(0), 6);
+        Assert.Equal(1, Motion.EaseOutCubic(1), 6);
+        Assert.Equal(1, Motion.EaseOutCubic(2), 6);
+        Assert.Equal(0, Motion.EaseOutCubic(-1), 6);
+        Assert.True(Motion.EaseOutCubic(0.5) > 0.8);
+    }
+
+    [Fact]
     public void ShapeFillRoundTripsAndOnlyClosedShapesFill()
     {
         var rect = new Stroke { Color = 0xFF000000, Fill = 0x40808080, Uniform = true, Points = InkGeometry.Shape(ShapeKind.Rectangle, 0, 0, 40, 20) };

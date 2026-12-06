@@ -123,6 +123,19 @@ public static class Palette
         return d;
     }
 
+    /// <summary>Dark-mode values for icon buttons on dark surfaces: white icons (about 15:1), a soft white hover, readable disabled icons.</summary>
+    public static ResourceDictionary DarkToolbarButtons()
+    {
+        var d = new ResourceDictionary();
+        void Set(uint argb, params string[] keys) { foreach (var k in keys) d[k] = Solid(argb); }
+        Set(0x1FFFFFFF, "ButtonBackgroundPointerOver");
+        Set(0x14FFFFFF, "ButtonBackgroundPressed");
+        Set(0x00000000, "ButtonBackgroundDisabled", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled");
+        Set(0xFFFFFFFF, "ButtonForeground", "ButtonForegroundPointerOver", "ButtonForegroundPressed");
+        Set(0x8BFFFFFF, "ButtonForegroundDisabled");
+        return d;
+    }
+
     /// <summary>Switches every shared brush to the light or dark colours.</summary>
     public static void Apply(bool dark)
     {
