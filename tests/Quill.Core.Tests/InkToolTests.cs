@@ -46,6 +46,30 @@ public sealed class InkToolTests
     }
 
     [Fact]
+    public void TopTrimOffsetLeavesMarginAboveFirstStroke()
+    {
+        var strokes = new List<Stroke>
+        {
+            new() { Width = 2, Points = { new(0, 200), new(10, 260) } },
+            new() { Width = 4, Points = { new(5, 150), new(20, 400) } },
+        };
+        // Topmost ink is at 150 - 4 = 146; keep 48 above it.
+        Assert.Equal(146 - 48, InkGeometry.TopTrimOffset(strokes, 48), 3);
+        Assert.Equal(146f, InkGeometry.MinY(strokes)!.Value, 3);
+
+        // Ink already near the top is never pushed down.
+        Assert.Equal(0, InkGeometry.TopTrimOffset(new List<Stroke> { new() { Width = 2, Points = { new(0, 10) } } }, 48));
+        Assert.Equal(0, InkGeometry.TopTrimOffset(new List<Stroke>(), 48));
+        Assert.Null(InkGeometry.MinY(new List<Stroke> { new() }));
+
+        // Shifting by the offset then trimming the bottom leaves the margin on both sides.
+        var dy = InkGeometry.TopTrimOffset(strokes, 48);
+        foreach (var s in strokes) InkGeometry.Translate(s, 0, -dy);
+        Assert.Equal(48f, InkGeometry.MinY(strokes)!.Value, 3);
+        Assert.Equal(404 - dy + 48, InkGeometry.TrimmedHeight(strokes, 48), 3);
+    }
+
+    [Fact]
     public void ShapeFillRoundTripsAndOnlyClosedShapesFill()
     {
         var rect = new Stroke { Color = 0xFF000000, Fill = 0x40808080, Uniform = true, Points = InkGeometry.Shape(ShapeKind.Rectangle, 0, 0, 40, 20) };
