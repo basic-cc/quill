@@ -521,6 +521,7 @@ public sealed class InkToolbar : UserControl
     private void ShowShapeColorEditor(FrameworkElement anchor, int index, uint border, uint fill)
     {
         uint newBorder = border, newFill = fill;
+        var newWidth = _state.ShapeWidth;
         var preview = new Border
         {
             Width = 44, Height = 44, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(3),
@@ -529,6 +530,7 @@ public sealed class InkToolbar : UserControl
         void UpdatePreview()
         {
             preview.BorderBrush = Swatch(InkRenderer.DisplayColor(newBorder));
+            preview.BorderThickness = new Thickness(Math.Clamp(newWidth, 1, 12));
             preview.Background = newFill == 0 ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(InkRenderer.ToColor(InkRenderer.DisplayColor(newFill)));
         }
         UpdatePreview();
@@ -559,12 +561,26 @@ public sealed class InkToolbar : UserControl
         panel.Children.Add(preview);
         panel.Children.Add(new TextBlock { Text = "Border", Style = strong });
         panel.Children.Add(Grid(c => newBorder = c, false));
+        var weightLabel = new TextBlock { Text = $"Border weight ({newWidth:0.#})", Style = strong };
+        var weight = new Slider
+        {
+            Minimum = InkToolState.MinShapeWidth, Maximum = InkToolState.MaxShapeWidth, StepFrequency = 0.5, Value = newWidth,
+        };
+        ToolTipService.SetToolTip(weight, "Border thickness for new shapes");
+        weight.ValueChanged += (_, e) =>
+        {
+            newWidth = (float)e.NewValue;
+            weightLabel.Text = $"Border weight ({newWidth:0.#})";
+            UpdatePreview();
+        };
+        panel.Children.Add(weightLabel);
+        panel.Children.Add(weight);
         panel.Children.Add(new TextBlock { Text = "Fill (see-through)", Style = strong });
         panel.Children.Add(Grid(c => newFill = c, true));
         panel.Children.Add(noFill);
         panel.Children.Add(done);
         var flyout = new Flyout { Content = panel };
-        done.Click += (_, _) => { _state.SetShapePreset(index, newBorder, newFill); flyout.Hide(); };
+        done.Click += (_, _) => { _state.SetShapePreset(index, newBorder, newFill, newWidth); flyout.Hide(); };
         flyout.ShowAt(anchor);
     }
 
