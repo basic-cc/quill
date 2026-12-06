@@ -36,7 +36,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 - **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
 - **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
-- **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quill` file. Browse, copy or sync them in File Explorer.
+- **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quill` file. Browse, copy or sync them in File Explorer, with a picture of the page as the file's thumbnail and in the preview pane.
 - **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
 
 ## Pen

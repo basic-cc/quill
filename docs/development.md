@@ -9,10 +9,11 @@ src/Quill.App      WinUI 3 app. UI written in C# (no .xaml pages).
   Home/            Home page: widget board (drag to reorder) and the statistics, recent notes, changelog and feedback widgets
   Editor/          PageEditor (block stream + pen routing), formatting bar, rich text, ink, image and divider blocks
   Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
-  Services/        Dialogs and pickers, PDF import, update check
+  Services/        Dialogs and pickers, PDF import, update check, Explorer preview registration
+src/Quill.Shell    File Explorer thumbnail + preview pane handler for .quill files (native C++ DLL, see below)
 tests/             xUnit tests for Quill.Core
 CHANGELOG.md       User-facing release notes, embedded in the app and shown on Home. Add an entry with each change people will notice.
-scripts/           Updater for CI builds (see below)
+scripts/           Updater for CI builds (see below), Explorer extension build and test
 ```
 
 `dotnet test tests/Quill.Core.Tests` runs on any OS. `dotnet build src/Quill.App` also compiles on Linux and macOS as a type check; the app only runs on Windows.
@@ -21,6 +22,26 @@ scripts/           Updater for CI builds (see below)
 
 - **Build** (`.github/workflows/build.yml`) runs on every push and PR: core tests, then a self-contained folder build for x64 and ARM64, uploaded as workflow artifacts.
 - **Release** (`.github/workflows/release.yml`) runs on `v*` tags. It publishes self-contained x64 and ARM64 builds, wraps each in an Inno Setup installer (`installer/quill.iss`) and a portable zip, smoke-tests the x64 installer by installing, launching and uninstalling, and attaches everything plus `SHA256SUMS.txt` to a GitHub Release.
+
+## File Explorer thumbnails and preview pane
+
+Every save stores a small PNG of the top of the page in the `.quill` file (`"preview"`, right after the header;
+drawn by `Quill.Core/Export/PagePreview.cs` with SkiaSharp). `src/Quill.Shell` is a tiny native DLL with two COM
+classes, an `IThumbnailProvider` (Large icons, Details pane) and an `IPreviewHandler` (preview pane, Alt+P). Both
+only find that base64 string, decode it with WIC and show it, so they never need to understand the page format.
+
+- Build: `pwsh scripts/build-shell.ps1` (Visual Studio C++ tools incl. ARM64, and CMake) puts `QuillShell-x64.dll`
+  and `QuillShell-arm64.dll` in `src/Quill.Shell/out`; the app build copies both next to `Quill.exe`. CI does this
+  before publishing. Without them Quill builds and runs normally, Explorer just shows the plain icon.
+- Registration: at each launch Quill copies the DLL matching Windows' architecture to
+  `%LOCALAPPDATA%\Quill\Shell\<hash>\` and registers it under `HKCU` (`Services/ShellPreview.cs`). The copy keeps the
+  install folder unlocked for updates, since Explorer holds the DLL open. The uninstaller removes the keys.
+- Older notes: after startup Quill adds a preview to page files that lack one, keeping their modified time. It skips
+  OneDrive online-only files so they aren't downloaded.
+- CI: `scripts/test-explorer-preview.ps1` (after the launch test) asks Windows for a thumbnail of the welcome page,
+  checks it has content, and runs the preview pane handler.
+
+Explorer caches thumbnails. If an old one sticks, run Disk Cleanup → Thumbnails, or restart Explorer.
 
 ## App icon
 
