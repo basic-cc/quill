@@ -114,6 +114,26 @@ public static class InkRenderer
         }
     }
 
+    /// <summary>The rotate handle: a stem up from the frame's top edge to a filled circle with a turning arrow.</summary>
+    public static void DrawRotateHandle(CanvasDrawingSession ds, RectF r, (float X, float Y) at, Vector2 offset)
+    {
+        var accent = Color.FromArgb(255, 31, 95, 224);
+        var f = SelectionFrame(r);
+        float x = at.X + offset.X, y = at.Y + offset.Y;
+        ds.DrawLine(x, f.Y + offset.Y - 7f, x, y + 9f, accent, 1.2f);
+        ds.FillCircle(x, y, 9f, accent);
+        // A three-quarter arc with an arrowhead.
+        var white = Color.FromArgb(255, 255, 255, 255);
+        using var builder = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(ds);
+        builder.BeginFigure(x + 4.5f, y);
+        builder.AddArc(new Vector2(x, y), 4.5f, 4.5f, 0, 3 * MathF.PI / 2);
+        builder.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
+        using var arc = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(builder);
+        ds.DrawGeometry(arc, white, 1.4f);
+        ds.DrawLine(x + 4.5f, y, x + 2.5f, y - 2.5f, white, 1.4f);
+        ds.DrawLine(x + 4.5f, y, x + 6.5f, y - 2.5f, white, 1.4f);
+    }
+
     public static RectF SelectionFrame(RectF r) => r.Inflate(SelectionPad);
 
     /// <summary>Handle positions, in order: top-left, top, top-right, right, bottom-right, bottom, bottom-left, left.</summary>

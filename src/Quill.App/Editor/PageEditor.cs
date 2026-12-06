@@ -32,7 +32,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -93,6 +93,10 @@ public sealed class PageEditor : Grid, IBlockHost
     private long _lastBarrelPress;
 
     // Resize handles on the selection
+    private (float X, float Y) _rotateCenter;
+    private float _rotateStartAngle;
+    /// <summary>When a finger or mouse last grabbed or let go of the selection (see BlockFocused).</summary>
+    private long _selectionTouchedAt;
     private int _resizeHandle;
     private (float X, float Y) _resizeAnchor, _resizeGrab;
     private Dictionary<object, (float X, float Y)> _resizeOffsets = new();
@@ -747,7 +751,11 @@ public sealed class PageEditor : Grid, IBlockHost
     public void BlockFocused(IBlockView view)
     {
         _focused = view;
-        if (_selection.Count > 0) ClearSelection();
+        // A mouse or finger press on the selection also lands on the text box under it, which takes focus a moment
+        // later. That used to clear the selection right after a handle drag (or even mid-drag).
+        var touchedSelection = _gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection
+            || Environment.TickCount64 - _selectionTouchedAt < 600;
+        if (_selection.Count > 0 && !touchedSelection) ClearSelection();
         if (view is not TextBlockView) _formatBar.Update(null);
         else _formatBar.SetHiddenForPen(false);
     }
@@ -1209,6 +1217,7 @@ public sealed class PageEditor : Grid, IBlockHost
             _moveDx = _moveDy = 0;
         }
 
+        _selectionTouchedAt = Environment.TickCount64;
         SetInputLayer(true);
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
         {
@@ -1254,6 +1263,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // Selection handles and frame.
         var handles = _selection.Count > 0 ? SelectionHandlePoints() : Array.Empty<(float X, float Y)>();
+        if (RotateHandlePoint() is { } rot) handles = handles.Append(rot).ToArray();
         while (_handleBorders.Count > handles.Length)
         {
             _handleTargets.Children.Remove(_handleBorders[^1]);
@@ -1355,6 +1365,30 @@ public sealed class PageEditor : Grid, IBlockHost
         _overlay.Invalidate();
     }
 
+    /// <summary>Column-unit gap between the frame's top edge and the rotate handle above it.</summary>
+    private const float RotateHandleOffset = 36;
+
+    /// <summary>The rotate handle above the selection frame (none for a single straight line: drag its ends).</summary>
+    private (float X, float Y)? RotateHandlePoint()
+    {
+        if (_selection.Count == 0 || IsLineSelection) return null;
+        var f = InkRenderer.SelectionFrame(SelectionBounds());
+        return (f.X + f.Width / 2, f.Y - RotateHandleOffset);
+    }
+
+    /// <summary>Turns the selection around its centre to follow the pointer (snapping to 15° steps).</summary>
+    private void ApplyRotate(StrokePoint p)
+    {
+        var (cx, cy) = _rotateCenter;
+        var angle = InkGeometry.SnapAngle(MathF.Atan2(p.Y - cy, p.X - cx) - _rotateStartAngle);
+        foreach (var (owner, stroke, pts, _, _) in _resizeSnapshot)
+        {
+            var (ox, oy) = _resizeOffsets.TryGetValue(owner, out var o) ? o : (0f, 0f);
+            InkGeometry.RotateFrom(stroke, pts, cx - ox, cy - oy, angle);
+        }
+        foreach (var v in _resizeSnapshot.Select(x => x.View).OfType<InkBlockView>().Distinct()) v.Redraw();
+    }
+
     /// <summary>Starts resizing (on a handle) or moving (inside the frame) the current selection.</summary>
     private bool TryBeginSelectionEdit(StrokePoint p, PointerDeviceType device = PointerDeviceType.Pen)
     {
@@ -1363,6 +1397,17 @@ public sealed class PageEditor : Grid, IBlockHost
         var grab = (device == PointerDeviceType.Mouse ? 14f : 26f) / Math.Max(0.25f, _scroll.ZoomFactor);
         var handles = SelectionHandlePoints();
         var line = IsLineSelection;
+        float D2((float X, float Y) h) => (h.X - p.X) * (h.X - p.X) + (h.Y - p.Y) * (h.Y - p.Y);
+        if (RotateHandlePoint() is { } rot && D2(rot) <= grab * grab && handles.All(h => D2(rot) < D2(h)))
+        {
+            _gesture = Gesture.Rotate;
+            _resizeOffsets = InkOwners().ToDictionary(o => (object)o.Owner, o => (o.Ox, o.Oy));
+            _resizeSnapshot = _selection.Select(x => (x.Owner, x.Stroke, x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
+            var f = InkRenderer.SelectionFrame(SelectionBounds());
+            _rotateCenter = (f.X + f.Width / 2, f.Y + f.Height / 2);
+            _rotateStartAngle = MathF.Atan2(p.Y - _rotateCenter.Y, p.X - _rotateCenter.X);
+            return true;
+        }
         for (int i = 0; i < handles.Length; i++)
         {
             var (hx, hy) = handles[i];
@@ -1491,6 +1536,9 @@ public sealed class PageEditor : Grid, IBlockHost
             case Gesture.Resize:
                 ApplyResize(cp);
                 break;
+            case Gesture.Rotate:
+                ApplyRotate(cp);
+                break;
         }
         _lastPoint = cur.Position;
         e.Handled = true;
@@ -1591,6 +1639,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.MoveSelection:
+                _selectionTouchedAt = Environment.TickCount64;
                 if (_moveDx != 0 || _moveDy != 0)
                 {
                     var moved = _selection.ToList();
@@ -1608,7 +1657,9 @@ public sealed class PageEditor : Grid, IBlockHost
                 }
                 break;
             case Gesture.Resize:
+            case Gesture.Rotate:
                 {
+                    _selectionTouchedAt = Environment.TickCount64;
                     var before = _resizeSnapshot;
                     var after = before.Select(x => (x.Owner, x.Stroke, Points: x.Stroke.Points.ToList(), x.Stroke.Width, x.View)).ToList();
                     void Apply(List<(List<Stroke> Owner, Stroke Stroke, List<StrokePoint> Points, float Width, InkBlockView? View)> state)
@@ -2306,6 +2357,7 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             if (IsLineSelection) InkRenderer.DrawHandles(ds, SelectionHandlePoints(), offset);
             else InkRenderer.DrawSelection(ds, SelectionBounds(), offset, frame: !_freshShape);
+            if (RotateHandlePoint() is { } rot) InkRenderer.DrawRotateHandle(ds, SelectionBounds(), rot, offset);
         }
     }
 

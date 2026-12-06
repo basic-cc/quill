@@ -140,4 +140,20 @@ public sealed class InkToolTests
         Assert.False(Overlaps(keep, at));
         Assert.True(at.X >= 0);
     }
+
+    [Fact]
+    public void RotateFromTurnsAroundTheCentre()
+    {
+        var src = new List<StrokePoint> { new(10, 0), new(0, 10) };
+        var s = new Stroke { Points = new List<StrokePoint>(src) };
+        InkGeometry.RotateFrom(s, src, 0, 0, MathF.PI / 2); // a quarter turn clockwise (y points down)
+        Assert.Equal(0, s.Points[0].X, 3);
+        Assert.Equal(10, s.Points[0].Y, 3);
+        Assert.Equal(-10, s.Points[1].X, 3);
+        Assert.Equal(0, s.Points[1].Y, 3);
+        Assert.Equal(10, src[0].X); // the snapshot is untouched
+
+        Assert.Equal(MathF.PI / 4, InkGeometry.SnapAngle(MathF.PI / 4 + 0.03f), 4);
+        Assert.Equal(0.35f, InkGeometry.SnapAngle(0.35f), 4);
+    }
 }
