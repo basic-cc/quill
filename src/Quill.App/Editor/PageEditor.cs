@@ -41,8 +41,12 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextBlock _dateLine;
     private readonly Border _bottomSpacer;
     private readonly CanvasVirtualControl _overlay;
-    // Invisible touch targets over the selection handles (see SyncHandleTargets).
+    // Invisible touch targets over shapes, the selection frame and its handles (see SyncTouchTargets).
+    private readonly Canvas _shapeTargets = new() { Background = null };
     private readonly Canvas _handleTargets = new() { Background = null };
+    private readonly List<Border> _handleBorders = new();
+    private readonly Border _frameTarget = NewTouchTarget();
+    private int _shapeTargetsKey;
     /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
     private const double OverlayBleed = 160;
     private double _wheelTarget = double.NaN;
@@ -218,12 +222,19 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_overlay);
         SetRowSpan(_overlay, 4);
 
-        // A finger on a handle used to start the ScrollViewer's own panning before our press handler could stop
-        // it, so handles only worked with a pen or mouse. These targets sit over each handle and opt out of system
-        // manipulation, so a touch that starts on a handle never pans and reaches TryTouchSelect instead.
-        Canvas.SetZIndex(_handleTargets, 11);
+        // A finger on a shape or a handle used to start the ScrollViewer's own panning before our press handler
+        // could stop it: the page jumped and the shape didn't move, and handles only worked with a pen or mouse.
+        // These targets sit over shapes, the selection frame and each handle, and opt out of system manipulation,
+        // so a touch that starts on one never pans and reaches TryTouchSelect instead.
+        Canvas.SetZIndex(_shapeTargets, 11);
+        _column.Children.Add(_shapeTargets);
+        SetRowSpan(_shapeTargets, 4);
+        Canvas.SetZIndex(_handleTargets, 12);
         _column.Children.Add(_handleTargets);
         SetRowSpan(_handleTargets, 4);
+        _frameTarget.CornerRadius = new CornerRadius(0);
+        _frameTarget.Visibility = Visibility.Collapsed;
+        _handleTargets.Children.Add(_frameTarget);
 
         _inputLayer = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false };
         _inputLayer.PointerPressed += (_, e) => BeginInput(e);
@@ -365,7 +376,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _zoomPill.Content = $"{Math.Round(z * 100)}%";
         _zoomPill.Visibility = Math.Abs(z - 1) > 0.005 ? Visibility.Visible : Visibility.Collapsed;
         UpdateInkResolution();
-        SyncHandleTargets(); // the grab size is in screen pixels
+        SyncTouchTargets(); // the grab size is in screen pixels
     }
 
     /// <summary>
@@ -1186,7 +1197,8 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
             var touch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch;
-            var hit = HitStroke(p, (touch ? 18f : 8f) / Math.Max(0.25f, _scroll.ZoomFactor));
+            var onShapeTarget = e.OriginalSource is FrameworkElement { Tag: var tag } && tag == ShapeTargetTag;
+            var hit = HitStroke(p, (onShapeTarget ? TouchGrab : touch ? 18f : 8f) / Math.Max(0.25f, _scroll.ZoomFactor));
             if (hit is null)
             {
                 if (_selection.Count > 0) ClearSelection();
@@ -1198,6 +1210,12 @@ public sealed class PageEditor : Grid, IBlockHost
         }
 
         SetInputLayer(true);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
+        {
+            // Stop any pan that already started from under the finger (this must be called on an element
+            // inside the ScrollViewer), before locking scrolling, so the page doesn't jump.
+            (e.OriginalSource as UIElement ?? _column).CancelDirectManipulations();
+        }
         Capture(e, pp);
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
         {
@@ -1205,42 +1223,102 @@ public sealed class PageEditor : Grid, IBlockHost
             _scroll.VerticalScrollMode = ScrollMode.Disabled;
             _scroll.HorizontalScrollMode = ScrollMode.Disabled;
             _scrollLocked = true;
-            _scroll.CancelDirectManipulations(); // in case a pan already started from under the finger
         }
         e.Handled = true;
         _overlay.Invalidate();
     }
 
-    /// <summary>Screen pixels around a handle that a finger can grab (matches TryBeginSelectionEdit's touch zone).</summary>
-    private const float TouchHandleGrab = 26;
+    /// <summary>Screen pixels around a handle or shape that a finger can grab (TryBeginSelectionEdit's touch zone).</summary>
+    private const float TouchGrab = 26;
 
-    /// <summary>Keeps one invisible touch target over each selection handle (none when nothing is selected).</summary>
-    private void SyncHandleTargets()
+    private static Border NewTouchTarget() => new()
     {
-        var handles = _selection.Count > 0 ? SelectionHandlePoints() : Array.Empty<(float X, float Y)>();
-        var kids = _handleTargets.Children;
-        while (kids.Count > handles.Length) kids.RemoveAt(kids.Count - 1);
-        while (kids.Count < handles.Length)
-            kids.Add(new Border
-            {
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                CornerRadius = new CornerRadius(999),
-                // Anything but System: the ScrollViewer won't pan or zoom for a contact that starts here.
-                ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY,
-            });
-        if (handles.Length == 0) return;
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        CornerRadius = new CornerRadius(999),
+        // Anything but System: the ScrollViewer won't pan or zoom for a contact that starts here.
+        ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY,
+    };
+
+    /// <summary>
+    /// Keeps invisible touch targets over every shape and line, and over the selection's frame and handles,
+    /// so touch on them moves or resizes ink instead of panning the page.
+    /// </summary>
+    private void SyncTouchTargets()
+    {
+        if (_page is null) return;
         Point o; // column coordinates -> canvas coordinates (the column's padding)
         try { o = _column.TransformToVisual(_handleTargets).TransformPoint(new Point(0, 0)); }
         catch { return; }
-        var r = TouchHandleGrab / Math.Max(0.25f, _scroll.ZoomFactor); // column units (the column is zoomed)
+        var zoom = Math.Max(0.25f, _scroll.ZoomFactor);
+        var r = TouchGrab / zoom; // column units (the column is zoomed)
+
+        // Selection handles and frame.
+        var handles = _selection.Count > 0 ? SelectionHandlePoints() : Array.Empty<(float X, float Y)>();
+        while (_handleBorders.Count > handles.Length)
+        {
+            _handleTargets.Children.Remove(_handleBorders[^1]);
+            _handleBorders.RemoveAt(_handleBorders.Count - 1);
+        }
+        while (_handleBorders.Count < handles.Length)
+        {
+            var t = NewTouchTarget();
+            Canvas.SetZIndex(t, 1);
+            _handleBorders.Add(t);
+            _handleTargets.Children.Add(t);
+        }
         for (int i = 0; i < handles.Length; i++)
         {
-            var t = (Border)kids[i];
+            var t = _handleBorders[i];
             t.Width = t.Height = 2 * r;
             Canvas.SetLeft(t, handles[i].X - r + o.X);
             Canvas.SetTop(t, handles[i].Y - r + o.Y);
         }
+        if (_selection.Count > 0 && !_freshShape && !IsLineSelection)
+        {
+            var f = InkRenderer.SelectionFrame(SelectionBounds()).Inflate(6);
+            _frameTarget.Width = Math.Max(0, f.Width);
+            _frameTarget.Height = Math.Max(0, f.Height);
+            Canvas.SetLeft(_frameTarget, f.X + o.X);
+            Canvas.SetTop(_frameTarget, f.Y + o.Y);
+            _frameTarget.Visibility = Visibility.Visible;
+        }
+        else _frameTarget.Visibility = Visibility.Collapsed;
+
+        // Shapes and lines: a transparent outline as wide as the touch grab zone. Rebuilt only when one changes.
+        var shapes = new List<(Stroke S, float Ox, float Oy)>();
+        var key = new HashCode();
+        key.Add(zoom); key.Add(o.X); key.Add(o.Y);
+        foreach (var (owner, _, ox, oy) in InkOwners())
+            foreach (var st in owner)
+            {
+                if (InkGeometry.IsHandwriting(st) || st.Tool == StrokeTool.Highlighter || st.Points.Count < 2) continue;
+                shapes.Add((st, ox, oy));
+                key.Add(st); key.Add(ox); key.Add(oy); key.Add(st.Points.Count);
+                key.Add(st.Points[0].X); key.Add(st.Points[0].Y); key.Add(st.Points[^1].X); key.Add(st.Points[^1].Y);
+            }
+        var k = key.ToHashCode();
+        if (k == _shapeTargetsKey && _shapeTargets.Children.Count == shapes.Count) return;
+        _shapeTargetsKey = k;
+        _shapeTargets.Children.Clear();
+        var brush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var (st, ox, oy) in shapes)
+        {
+            var seg = new PolyLineSegment();
+            foreach (var pt in st.Points.Skip(1)) seg.Points.Add(new Point(pt.X + ox + o.X, pt.Y + oy + o.Y));
+            var fig = new PathFigure { StartPoint = new Point(st.Points[0].X + ox + o.X, st.Points[0].Y + oy + o.Y), IsFilled = false };
+            fig.Segments.Add(seg);
+            var geo = new PathGeometry();
+            geo.Figures.Add(fig);
+            _shapeTargets.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = geo, Stroke = brush, StrokeThickness = 2 * r, Tag = ShapeTargetTag,
+                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY,
+            });
+        }
     }
+
+    private static readonly object ShapeTargetTag = new();
 
     /// <summary>The selection is a single straight line: it gets a handle on each end instead of a frame.</summary>
     private bool IsLineSelection => _selection.Count == 1 && _selection[0].Stroke.Points.Count == 2;
@@ -2180,7 +2258,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void OnOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
-        SyncHandleTargets();
+        SyncTouchTargets();
         foreach (var region in args.InvalidatedRegions)
         {
             using var ds = sender.CreateDrawingSession(region);
