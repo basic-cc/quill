@@ -45,14 +45,14 @@ public static class PdfPagePicker
             var paper = new Border
             {
                 Background = new SolidColorBrush(Microsoft.UI.Colors.White),
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(3),
                 Child = thumbs[i],
             };
             var cell = new StackPanel { Margin = new Thickness(6), Spacing = 4 };
             cell.Children.Add(paper);
-            cell.Children.Add(new TextBlock { Text = (i + 1).ToString(), HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.75, FontSize = 12 });
+            cell.Children.Add(new TextBlock { Text = (i + 1).ToString(), HorizontalAlignment = HorizontalAlignment.Center, Foreground = Palette.TextSecondary, FontSize = 12 });
             grid.Items.Add(cell);
         }
 
@@ -81,7 +81,7 @@ public static class PdfPagePicker
             PrimaryButtonText = "Import",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = root,
+            XamlRoot = root, RequestedTheme = (root.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default,
         };
         dlg.Resources["ContentDialogMaxWidth"] = 760.0;
         dlg.Resources["ContentDialogMaxHeight"] = 900.0;

@@ -19,7 +19,7 @@ public sealed class ExplorerView : Grid
     {
         SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, Padding = new Thickness(28, 8, 28, 28),
     };
-    private readonly TextBlock _empty = new() { Opacity = 0.6, Margin = new Thickness(32, 24, 32, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _empty = new() { Foreground = Palette.TextSecondary, Margin = new Thickness(32, 24, 32, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Button _up;
     private NavItem? _folder; // null = the library root
 
@@ -36,7 +36,7 @@ public sealed class ExplorerView : Grid
     public ExplorerView(NotebookStore store)
     {
         _store = store;
-        Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"];
+        Background = Palette.Get("LayerFillColorDefaultBrush");
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -162,7 +162,7 @@ public sealed class ExplorerView : Grid
                     Text = target?.DisplayTitle ?? "All notebooks",
                     Style = (Style)Application.Current.Resources[last ? "SubtitleTextBlockStyle" : "BodyStrongTextBlockStyle"],
                 },
-                Foreground = (Brush)Application.Current.Resources[last ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"],
+                Foreground = last ? Palette.TextPrimary : Palette.TextSecondary,
                 Padding = new Thickness(6, 2, 6, 2),
             };
             crumb.Click += (_, _) => Show(target);
@@ -175,8 +175,8 @@ public sealed class ExplorerView : Grid
         var tile = new Grid
         {
             Width = 176, Height = 148, Padding = new Thickness(14, 12, 8, 12), Tag = item, CornerRadius = new CornerRadius(8),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"], BorderThickness = new Thickness(1),
+            Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
         };
         tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         tile.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -186,7 +186,7 @@ public sealed class ExplorerView : Grid
         if (item.Kind == NavKind.Notebook && item.Color != 0)
             icon.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, (byte)(item.Color >> 16), (byte)(item.Color >> 8), (byte)item.Color));
         else if (item.Kind == NavKind.Section)
-            icon.Foreground = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+            icon.Foreground = Palette.Get("AccentFillColorDefaultBrush");
         tile.Children.Add(icon);
 
         var location = IconButton("", "Open file location");
@@ -203,7 +203,7 @@ public sealed class ExplorerView : Grid
         };
         SetRow(title, 1);
         tile.Children.Add(title);
-        var sub = new TextBlock { Text = detail, Opacity = 0.65, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        var sub = new TextBlock { Text = detail, Foreground = Palette.TextSecondary, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
         SetRow(sub, 2);
         tile.Children.Add(sub);
 

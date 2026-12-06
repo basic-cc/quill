@@ -180,8 +180,8 @@ public sealed class MainWindow : Window
         _sidebar = new Grid
         {
             Width = 290,
-            Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = Palette.Get("LayerFillColorDefaultBrush"),
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(0, 1, 1, 0),
             CornerRadius = new CornerRadius(0, 8, 0, 0),
             RenderTransform = new TranslateTransform(),
@@ -219,10 +219,12 @@ public sealed class MainWindow : Window
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _root.Children.Add(_titleBar);
         _root.Children.Add(body); Grid.SetRow(body, 1);
+        _root.Background = Palette.WindowBackground; // solid slate in light mode, Mica shows through in dark mode
         Content = _root;
 
         ApplyTheme(App.Library.Store.GetSetting(ThemeSetting));
-        _root.ActualThemeChanged += (_, _) => UpdateCaptionButtonColors();
+        _root.ActualThemeChanged += (_, _) => { Palette.Apply(_root.ActualTheme == ElementTheme.Dark); UpdateCaptionButtonColors(); };
+        _root.Loaded += (_, _) => Palette.Apply(_root.ActualTheme == ElementTheme.Dark);
         UpdateCaptionButtonColors();
         if (App.Library.Store.GetSetting(SidebarSetting) == "0") SetSidebarOpen(false, animate: false);
 
@@ -313,6 +315,12 @@ public sealed class MainWindow : Window
     private void ApplyTheme(string? theme)
     {
         _root.RequestedTheme = theme switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
+        Palette.Apply(_root.RequestedTheme switch
+        {
+            ElementTheme.Dark => true,
+            ElementTheme.Light => false,
+            _ => _root.IsLoaded ? _root.ActualTheme == ElementTheme.Dark : Application.Current.RequestedTheme == ApplicationTheme.Dark,
+        });
         UpdateCaptionButtonColors();
     }
 
@@ -469,7 +477,7 @@ public sealed class MainWindow : Window
         Grid.SetColumn(_homeLabel, 1);
         row.Children.Add(_homeLabel);
         ToolTipService.SetToolTip(row, "Your landing page");
-        row.PointerEntered += (_, _) => row.Background = (Brush)Application.Current.Resources["SubtleFillColorTertiaryBrush"];
+        row.PointerEntered += (_, _) => row.Background = Palette.Get("SubtleFillColorTertiaryBrush");
         row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Colors.Transparent);
         row.Tapped += (_, _) => { GoHome(); ShowView(View.Editor); };
         row.ContextRequested += (_, e) =>
@@ -1025,7 +1033,7 @@ public sealed class MainWindow : Window
     {
         static TextBlock Note(string text) => new()
         {
-            Text = text, TextWrapping = TextWrapping.Wrap, Opacity = 0.7, FontSize = 12, Margin = new Thickness(28, -4, 0, 4),
+            Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Palette.TextSecondary, FontSize = 12, Margin = new Thickness(28, -4, 0, 4),
         };
 
         var zipBox = new CheckBox { Content = "Save as a .zip", IsChecked = zip && !singleFile, IsEnabled = !singleFile };
@@ -1108,7 +1116,7 @@ public sealed class MainWindow : Window
         panel.Children.Add(new TextBlock
         {
             Text = "Restoring replaces everything in Quill with the backup. Your current notes are backed up first, so you can undo it.",
-            TextWrapping = TextWrapping.Wrap, Opacity = 0.7, MaxWidth = 420,
+            TextWrapping = TextWrapping.Wrap, Foreground = Palette.TextSecondary, MaxWidth = 420,
         });
         var dlg = new ContentDialog
         {
@@ -1159,7 +1167,7 @@ public sealed class MainWindow : Window
         var last = new TextBlock
         {
             Text = svc.LastBackup is { } d ? $"Last backup: {d.LocalDateTime:ddd d MMM, h:mm tt}" : "No backups yet.",
-            Opacity = 0.7,
+            Foreground = Palette.TextSecondary,
         };
         var panel = new StackPanel
         {
@@ -1171,7 +1179,7 @@ public sealed class MainWindow : Window
                 new TextBlock
                 {
                     Text = "Tip: pick a folder inside OneDrive or Dropbox to keep an off-device copy.",
-                    TextWrapping = TextWrapping.Wrap, Opacity = 0.7, MaxWidth = 380,
+                    TextWrapping = TextWrapping.Wrap, Foreground = Palette.TextSecondary, MaxWidth = 380,
                 },
             },
         };

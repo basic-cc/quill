@@ -135,7 +135,7 @@ public sealed class NavTree : StackPanel
         if (_roots.Count == 0)
             Children.Add(new TextBlock
             {
-                Text = "No notebooks yet. Use New to make one.", Opacity = 0.6, Margin = new Thickness(10, 8, 10, 8), TextWrapping = TextWrapping.Wrap,
+                Text = "No notebooks yet. Use New to make one.", Foreground = Palette.TextSecondary, Margin = new Thickness(10, 8, 10, 8), TextWrapping = TextWrapping.Wrap,
             });
     }
 
@@ -159,7 +159,7 @@ public sealed class NavTree : StackPanel
         var pill = new Border
         {
             Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left,
-            Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
+            Background = Palette.Get("AccentFillColorDefaultBrush"),
             Margin = new Thickness(-4 - depth * 16, 0, 0, 0), Visibility = Visibility.Collapsed,
         };
         row.Children.Add(pill);
@@ -232,10 +232,9 @@ public sealed class NavTree : StackPanel
 
     private static void ApplyRowStyle(Grid row, bool selected, bool hover)
     {
-        var res = Application.Current.Resources;
         row.Background = selected
-            ? (Brush)res["SubtleFillColorSecondaryBrush"]
-            : hover ? (Brush)res["SubtleFillColorTertiaryBrush"] : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            ? Palette.Get("SubtleFillColorSecondaryBrush")
+            : hover ? Palette.Get("SubtleFillColorTertiaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         foreach (var child in row.Children)
         {
             if (child is Border { Width: 3 } pill) pill.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;

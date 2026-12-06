@@ -71,8 +71,8 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+            BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+            Background = Palette.Get("CardBackgroundFillColorSecondaryBrush"),
             IsHitTestVisible = false,
         };
         Children.Add(_frame);
@@ -104,7 +104,7 @@ public sealed class InkBlockView : Grid, IBlockView
             Child = new Border
             {
                 Width = 44, Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Center,
-                Background = (Brush)Application.Current.Resources["ControlStrongStrokeColorDefaultBrush"], Opacity = 0.5,
+                Background = Palette.Get("ControlStrongStrokeColorDefaultBrush"), Opacity = 0.5,
             },
         };
         ToolTipService.SetToolTip(_resizeGrip, "Drag to resize the drawing area");
@@ -171,7 +171,7 @@ public sealed class InkBlockView : Grid, IBlockView
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, -CombineGap + 2, 0, 0), Height = CombineGap - 4,
             Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Background = Palette.Get("SubtleFillColorSecondaryBrush"),
             Visibility = Visibility.Collapsed, Opacity = 0.75,
         };
         _combineButton.Click += (_, _) => CombineRequested?.Invoke(this);
@@ -219,7 +219,7 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Content = content,
             Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Background = Palette.Get("SubtleFillColorSecondaryBrush"),
         };
         ToolTipService.SetToolTip(b, tip);
         b.Click += (_, _) => click();
@@ -333,7 +333,7 @@ public sealed class ImageBlockView : Grid, IBlockView
         }
         else
         {
-            Children.Add(new TextBlock { Text = "Image not found", Opacity = 0.6 });
+            Children.Add(new TextBlock { Text = "Image not found", Foreground = Palette.TextSecondary });
         }
         ContextRequested += (_, e) =>
         {
@@ -357,7 +357,7 @@ public sealed class DividerBlockView : Grid, IBlockView
         Children.Add(new Border
         {
             Height = 1, Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-            Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+            Background = Palette.Get("DividerStrokeColorDefaultBrush"),
         });
         ContextRequested += (_, e) =>
         {
