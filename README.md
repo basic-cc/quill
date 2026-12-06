@@ -29,7 +29,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 
 - **Text and ink on the same page.** You type by default. When the pen touches the page, it writes. Below a block, between blocks, or over text.
 - **Ink that grows.** Drawing areas open where the pen lands and extend as you write.
-- **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines, double-press it for the eraser. Fingers scroll, they don't scribble.
+- **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines, double-press it (or double-click the top button from any distance) for the eraser. Fingers scroll, they don't scribble.
 - **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
 - **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
 - **Formatting bar.** A slim bar above the page for paragraph styles (Normal text, Title, Subtitle, Headings), font size, bold, italic, underline, text colour, highlight, links, images, alignment, line spacing, lists, indent and clear formatting.
