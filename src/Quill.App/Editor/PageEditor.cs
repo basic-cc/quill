@@ -1428,7 +1428,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private (float X, float Y)[] SelectionCorners()
     {
         var f = SelectionFrameLocal();
-        return new[] { (f.X, f.Y), (f.Right, f.Y), (f.Right, f.Bottom), (f.X, f.Bottom) }
+        return new (float X, float Y)[] { (f.X, f.Y), (f.Right, f.Y), (f.Right, f.Bottom), (f.X, f.Bottom) }
             .Select(c => InkGeometry.Rotate(c.X, c.Y, _selAngle)).ToArray();
     }
 
