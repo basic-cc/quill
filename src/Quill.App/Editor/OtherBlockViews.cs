@@ -153,14 +153,18 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Orientation = Orientation.Horizontal, Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            // Calm at rest but still readable (icons about 7:1 in light mode, 9:1 in dark), full strength on hover.
-            Margin = new Thickness(0, 0, 8, 10), Opacity = FooterRestOpacity,
+            // Calm at rest in light mode but still readable (icons about 7:1), full strength on hover and in dark mode.
+            Margin = new Thickness(0, 0, 8, 10), Opacity = 0.8,
             Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
         };
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
         _footer.PointerExited += (_, _) => _footer.Opacity = FooterRestOpacity;
+        _footer.ActualThemeChanged += (_, _) => _footer.Opacity = FooterRestOpacity;
+        _footer.Loaded += (_, _) => _footer.Opacity = FooterRestOpacity;
         _footer.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
-        _footer.Resources.ThemeDictionaries["Default"] = new ResourceDictionary();
+        // Dark mode gets explicit values too: an empty dictionary fell back to the Windows theme's button colours,
+        // so with Windows in light mode and Quill in dark the icons came out dark on the dark card.
+        _footer.Resources.ThemeDictionaries["Default"] = Palette.DarkToolbarButtons();
         Children.Add(_footer);
 
         // Shown (by the editor) when the block above is also a drawing area.
@@ -186,7 +190,7 @@ public sealed class InkBlockView : Grid, IBlockView
             e.Handled = true;
         };
 
-        Unloaded += (_, _) => _canvas.RemoveFromVisualTree();
+        Unloaded += (_, _) => { StopLayoutAnimation(); _canvas.RemoveFromVisualTree(); };
         ApplyHeight();
     }
 
@@ -204,7 +208,8 @@ public sealed class InkBlockView : Grid, IBlockView
     }
 
     private const double CombineGap = 28;
-    private const double FooterRestOpacity = 0.8;
+    // Dimmed at rest in light mode only; in dark mode the icons stay at full strength so they read clearly on the dark card.
+    private double FooterRestOpacity => _footer.ActualTheme == ElementTheme.Dark ? 1.0 : 0.8;
 
     /// <summary>Shows the "Combine" bar in a gap above this drawing area.</summary>
     public void ShowCombineBar(bool show)
@@ -273,6 +278,56 @@ public sealed class InkBlockView : Grid, IBlockView
 
     private void ApplyHeight()
     {
+        StopLayoutAnimation();
+        Height = Math.Max(Block.Height, BackgroundHeight);
+        _canvas.Invalidate();
+    }
+
+    // ---- trim animation: the model changes at once; only the drawing glides from where it was to where it is now.
+    private const double LayoutAnimationMs = 260;
+    private static readonly Windows.UI.ViewManagement.UISettings MotionSettings = new();
+    private System.Diagnostics.Stopwatch? _layoutClock;
+    private double _animFromHeight;
+    private float _animFromOffset;
+    private float _drawOffset;
+
+    /// <summary>
+    /// Call right after the strokes and height were changed (e.g. by Trim or its undo). The area eases from
+    /// <paramref name="fromHeight"/> to its new height while the ink slides from <paramref name="fromOffset"/>
+    /// (how far above or below the strokes were drawn a moment ago) to where it now is. Skipped when Windows animations are off.
+    /// </summary>
+    public void AnimateLayoutFrom(double fromHeight, float fromOffset)
+    {
+        StopLayoutAnimation();
+        bool animate;
+        try { animate = MotionSettings.AnimationsEnabled; }
+        catch { animate = true; }
+        if (!animate || !IsLoaded) return;
+        _animFromHeight = Math.Max(fromHeight, BackgroundHeight);
+        _animFromOffset = fromOffset;
+        _layoutClock = System.Diagnostics.Stopwatch.StartNew();
+        CompositionTarget.Rendering += OnLayoutFrame;
+        OnLayoutFrame(null, null);
+    }
+
+    private void OnLayoutFrame(object? sender, object? e)
+    {
+        if (_layoutClock is null) return;
+        var t = Math.Min(1.0, _layoutClock.Elapsed.TotalMilliseconds / LayoutAnimationMs);
+        var k = Core.Ink.Motion.EaseOutCubic(t);
+        var target = Math.Max(Block.Height, BackgroundHeight);
+        Height = _animFromHeight + (target - _animFromHeight) * k;
+        _drawOffset = (float)(_animFromOffset * (1 - k));
+        _canvas.Invalidate();
+        if (t >= 1) StopLayoutAnimation();
+    }
+
+    private void StopLayoutAnimation()
+    {
+        if (_layoutClock is null) return;
+        _layoutClock = null;
+        CompositionTarget.Rendering -= OnLayoutFrame;
+        _drawOffset = 0;
         Height = Math.Max(Block.Height, BackgroundHeight);
         _canvas.Invalidate();
     }
@@ -292,6 +347,7 @@ public sealed class InkBlockView : Grid, IBlockView
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
+        if (_drawOffset != 0) ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, _drawOffset);
         foreach (var s in Block.Strokes)
         {
             if (Selected.Contains(s))
