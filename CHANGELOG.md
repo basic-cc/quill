@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-06 · Update notices for releases
+- Quill installed from a GitHub Release shows its version in Settings and on Home.
+- When a newer release is out, a bar at the top offers to download it.
+
 ## 2026-12-06 · Note previews in File Explorer
 - Notes show a picture of the page as their thumbnail in File Explorer (Medium icons and up, and the Details pane).
 - The preview pane (Alt+P) shows the page too.
