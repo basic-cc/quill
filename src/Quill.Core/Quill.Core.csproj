@@ -9,7 +9,7 @@
     <PackageReference Include="PDFsharp" Version="6.2.4" />
     <!-- LaTeX typesetting for math blocks (MIT). SkiaSharp is pinned to the 3.x line CSharpMath is built against. -->
     <PackageReference Include="CSharpMath.SkiaSharp" Version="1.0.0-pre.2" />
-    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
   </ItemGroup>
 </Project>
