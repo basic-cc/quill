@@ -133,6 +133,9 @@ public sealed class PageEditor : Grid, IBlockHost
     public UndoStack Undo { get; } = new();
     public Page? Page => _page;
 
+    /// <summary>True if the open page has edits that aren't saved yet.</summary>
+    public bool IsDirty => _dirty;
+
     public event Action<Page>? TitleChanged;
     /// <summary>The formatting bar's image button: the window shows a file picker and calls <see cref="InsertImageFileAsync"/>.</summary>
     public event Action<string, InfoBarSeverity>? Message;
