@@ -23,7 +23,10 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 
 ---
 
-![Quill](docs/assets/screenshot-placeholder.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
+  <img src="docs/assets/screenshot-light.png" alt="Quill: a Physics notebook open on the Heat engines page, with typed lines and a handwritten efficiency formula">
+</picture>
 
 ## What it is
 
