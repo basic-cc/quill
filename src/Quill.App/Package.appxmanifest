@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Microsoft Store (MSIX) package manifest. Only used when building with -p:WindowsPackageType=MSIX (.github/workflows/store.yml);
+  normal builds stay unpackaged and ignore this file.
+
+  Identity Name, Publisher and PublisherDisplayName below are placeholders. Partner Center assigns the real ones when
+  the app name is reserved; store.yml swaps them in from the repository variables STORE_IDENTITY_NAME, STORE_PUBLISHER
+  and STORE_PUBLISHER_DISPLAY_NAME. Version is set from the release tag (1.2.3 -> 1.2.3.0; the Store needs revision 0).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  IgnorableNamespaces="uap uap3 rescap com desktop2">
+
+  <Identity
+    Name="basic-cc.Quill"
+    Publisher="CN=basic-cc"
+    Version="1.0.0.0" />
+
+  <Properties>
+    <DisplayName>Quill</DisplayName>
+    <PublisherDisplayName>basic-cc</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
+      <uap:VisualElements
+        DisplayName="Quill"
+        Description="Stylus and text hybrid notetaking."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!-- File Explorer thumbnails and preview pane for .quillnote pages (src/Quill.Shell). The unpackaged build
+             registers these in HKCU at launch (Services/ShellPreview.cs); a packaged app's registry writes are private
+             to it, so here Windows registers them from the manifest. QuillShell.dll is the DLL for this package's
+             architecture (see Quill.App.csproj). -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="Quill thumbnail handler">
+              <com:Class Id="0C9290E4-9375-405C-BA3C-172EC08A2E3C" Path="QuillShell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+            <com:SurrogateServer DisplayName="Quill preview handler">
+              <com:Class Id="1D093725-E966-49D5-A38B-D06031DFAD07" Path="QuillShell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="quillnote">
+            <uap:DisplayName>Quill page</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.quillnote</uap:FileType>
+            </uap:SupportedFileTypes>
+            <desktop2:ThumbnailHandler Clsid="0C9290E4-9375-405C-BA3C-172EC08A2E3C" />
+            <desktop2:DesktopPreviewHandler Clsid="1D093725-E966-49D5-A38B-D06031DFAD07" />
+          </uap3:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

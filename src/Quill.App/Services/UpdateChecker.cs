@@ -9,7 +9,8 @@ namespace Quill.App.Services;
 /// Checks GitHub for a newer Quill. Two kinds of install know their version:
 /// releases (the installer or zip from a GitHub Release, with a release.txt next to Quill.exe) look for a newer
 /// GitHub Release; builds installed by the updater script (with a version.txt) look for a newer build of main.
-/// Anything else is a developer build and never checks.
+/// Anything else is a developer build and never checks. The Microsoft Store build never checks either: the Store
+/// updates it, and Store policy doesn't allow offering updates from elsewhere.
 /// </summary>
 public static class UpdateChecker
 {
@@ -29,14 +30,19 @@ public static class UpdateChecker
         }
     }
 
+    /// <summary>The version to show and to put in feedback: "1.0.0", a short build hash, or null for a developer build.</summary>
+    public static string? DisplayVersion =>
+        AppPackage.Version ?? ReleaseVersion ?? (InstalledVersion is { Length: > 0 } v ? v[..Math.Min(7, v.Length)] : null);
+
     /// <summary>"Version 1.0.0", "Build abc1234" or null for a developer build.</summary>
     public static string? VersionLabel =>
-        ReleaseVersion is { } r ? $"Version {r}"
+        AppPackage.Version is { } store ? $"Version {store}"
+        : ReleaseVersion is { } r ? $"Version {r}"
         : InstalledVersion is { Length: > 0 } v ? $"Build {v[..Math.Min(7, v.Length)]}"
         : null;
 
     /// <summary>True when there is something to check for: a release or an updater-installed build.</summary>
-    public static bool CanCheck => ReleaseVersion is not null || (InstalledVersion is { Length: > 0 } && File.Exists(UpdaterScript));
+    public static bool CanCheck => !AppPackage.IsPackaged && (ReleaseVersion is not null || (InstalledVersion is { Length: > 0 } && File.Exists(UpdaterScript)));
 
     public static string? InstalledVersion
     {
@@ -53,6 +59,7 @@ public static class UpdateChecker
     /// <summary>Returns the newer build, or null if up to date / can't tell (no gh, offline, not signed in).</summary>
     public static async Task<LatestBuild?> CheckAsync()
     {
+        if (!CanCheck) return null;
         if (ReleaseVersion is { } release) return await CheckReleaseAsync(release);
         var installed = InstalledVersion;
         if (string.IsNullOrEmpty(installed) || !File.Exists(UpdaterScript)) return null;
