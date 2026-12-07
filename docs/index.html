@@ -63,6 +63,8 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 /* hero window: built from the app's own layout (MainWindow, NavTree, FormatBar, PageEditor, InkToolbar) and Palette colours */
 :root{--qfont:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",Inter,system-ui,sans-serif;--qw:light-dark(#F3F5F8,#202020);--qp:light-dark(#FDFDFE,#202020);--qs:light-dark(#F9FAFB,#2b2b2b);--qr:light-dark(#F8F9FB,#2c2c2c);--qf:light-dark(#ffffff,#2d2d2d);--qk:light-dark(#D5DAE1,#3a3a3a);--qd:light-dark(#E0E4EA,#333333);--qi:light-dark(#1B1F24,#ffffff);--qm:light-dark(#4A5361,#c5c5c5);--qg:light-dark(#7F8897,#8b8b8b);--qa:light-dark(#005FB8,#60CDFF);--qaf:light-dark(#ffffff,#000000);--qsel:light-dark(rgba(0,95,184,.12),rgba(255,255,255,.07));--qsub:light-dark(rgba(0,0,0,.045),rgba(255,255,255,.07));--qcard:light-dark(#F6F7F9,#262626);--qblack:light-dark(#000000,#F2F2F2);--qdlg:light-dark(#ffffff,#2b2b2b);--qfoot:light-dark(#F3F5F8,#202020);--qcode:light-dark(#F3F5F8,#1b1b1b)}
 .stage{margin-top:clamp(36px,5vw,64px);position:relative}
+.shot{display:block;border-radius:10px;overflow:hidden;border:1px solid var(--line);box-shadow:0 1px 0 var(--line),0 30px 60px -30px rgba(30,40,120,.35);background:var(--qw)}
+.shot img{display:block;width:100%;height:auto}
 .win{font-family:var(--qfont);color:var(--qi);border-radius:9px;background:var(--qw);border:1px solid var(--qk);overflow:hidden;box-shadow:0 1px 0 var(--line),0 30px 60px -30px rgba(30,40,120,.35)}
 .ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .qtb{display:flex;align-items:center;gap:10px;height:46px;padding-left:6px;font-size:12.5px}
@@ -478,52 +480,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     </div>
 
     <div class="stage">
-      <div class="win anim" role="img" aria-label="The Quill window: a typed line, then a drawing area opens where the pen lands and a formula is handwritten, then more typing.">
-        <div class="qtb"><b class="qb"><svg class="ic "><use href="#i-Panel"/></svg></b><img data-ico alt="">Quill<span class="cap"><i><svg class="ic "><use href="#i-Minus"/></svg></i><i><svg class="ic "><use href="#i-Max"/></svg></i><i><svg class="ic "><use href="#i-Close"/></svg></i></span></div>
-        <div class="app">
-          <aside class="side">
-            <div class="srow"><div class="srch"><span>Search notes and handwriting</span><svg class="ic "><use href="#i-Search"/></svg></div><b class="qb"><svg class="ic "><use href="#i-Pop"/></svg></b></div>
-            <div class="row home"><i class="chev"></i><svg class="ic "><use href="#i-Home"/></svg><span>Home</span></div>
-            <div class="tree">
-              <div class="row " style="--d:0"><i class="chev"><svg class="ic "><use href="#i-ChevronDown"/></svg></i><svg class="ic "><use href="#i-Book"/></svg><span>Physics</span></div>
-              <div class="row " style="--d:1"><i class="chev"><svg class="ic "><use href="#i-ChevronDown"/></svg></i><svg class="ic "><use href="#i-Folder"/></svg><span>Thermodynamics</span></div>
-              <div class="row on" style="--d:2"><i class="chev"></i><svg class="ic "><use href="#i-Page"/></svg><span>Heat engines</span></div>
-              <div class="row " style="--d:2"><i class="chev"></i><svg class="ic "><use href="#i-Page"/></svg><span>Entropy</span></div>
-              <div class="row " style="--d:1"><i class="chev"><svg class="ic "><use href="#i-Right"/></svg></i><svg class="ic "><use href="#i-Folder"/></svg><span>Waves</span></div>
-              <div class="row " style="--d:0"><i class="chev"><svg class="ic "><use href="#i-Right"/></svg></i><svg class="ic "><use href="#i-Book"/></svg><span>Reading</span></div>
-              <div class="row " style="--d:0"><i class="chev"><svg class="ic "><use href="#i-Right"/></svg></i><svg class="ic "><use href="#i-Book"/></svg><span>Work</span></div>
-            </div>
-            <div class="cmds"><span class="new"><b><svg class="ic "><use href="#i-Plus"/></svg>New</b><i><svg class="ic "><use href="#i-ChevronDown"/></svg></i></span><b class="qbtn"><svg class="ic "><use href="#i-Gear"/></svg></b></div>
-          </aside>
-          <div class="ed">
-            <div class="fbar" aria-hidden="true"><span class="cb">Normal text<svg class="ic "><use href="#i-ChevronDown"/></svg></span><span class="sz"><i><svg class="ic "><use href="#i-Minus"/></svg></i><u>14</u><i><svg class="ic "><use href="#i-Plus"/></svg></i></span><s></s><b><svg class="ic "><use href="#i-Bold"/></svg></b><b><svg class="ic "><use href="#i-Italic"/></svg></b><b><svg class="ic "><use href="#i-Underline"/></svg></b><b><svg class="ic "><use href="#i-TextColor"/></svg></b><b><svg class="ic "><use href="#i-Highlighter"/></svg></b><s></s><b><svg class="ic "><use href="#i-Link"/></svg></b><b><svg class="ic "><use href="#i-Picture"/></svg></b><s class="opt"></s><b class="opt"><svg class="ic "><use href="#i-AlignLeft"/></svg></b><b class="opt"><svg class="ic "><use href="#i-ListChecks"/></svg></b><b class="opt"><svg class="ic "><use href="#i-ListBullets"/></svg></b><b class="opt"><svg class="ic "><use href="#i-ListOrdered"/></svg></b></div>
-            <div class="page"><div class="pagefx">
-              <h3>Heat engines</h3>
-              <div class="date">Thursday, December 3, 2026&nbsp;&nbsp;9:41 AM</div>
-              <p class="ty t1"><span>Efficiency depends on the two temperatures.<i></i></span></p>
-              <div class="inkz"><div class="da">
-                <svg viewBox="0 0 560 130" aria-hidden="true">
-                  <g class="wipe">
-                    <text class="hw" x="30" y="76">η = 1 − Tc / Th</text>
-                    <path class="stroke" d="M316 60 C 338 56, 358 58, 378 60 M366 50 L380 60 L366 70"/>
-                    <text class="hws" x="390" y="70">temps only</text>
-                  </g>
-                  <ellipse class="stroke circ dr" pathLength="1" cx="48" cy="62" rx="30" ry="34" transform="rotate(-8 48 62)"/>
-                  <g class="hpen v" style="opacity:0">
-                    <path d="M0 0 L8 -22 L48 -88 L60 -80 L20 -14 Z" fill="var(--qi)" opacity=".85"/>
-                    <path d="M0 0 L8 -22 L20 -14 Z" fill="#1F5FE0"/>
-                  </g>
-                </svg>
-                <i class="rg"></i>
-              </div></div>
-              <p class="ty t2"><span>Ideal engines only. Real ones lose more.<i></i></span></p>
-            </div></div>
-            <div class="itb" aria-hidden="true"><span class="grip"><i></i></span><b><svg class="ic "><use href="#i-Plus"/></svg></b><b><svg class="ic "><use href="#i-Undo"/></svg></b><b class="off"><svg class="ic "><use href="#i-Redo"/></svg></b><s></s><b class="on"><svg class="ic "><use href="#i-Pen"/></svg><em style="background:#1F5FE0"></em></b><b><svg class="ic "><use href="#i-Highlighter"/></svg><em style="background:#FFE600"></em></b><b><svg class="ic "><use href="#i-Eraser"/></svg></b><b class="opt"><svg class="ic "><use href="#i-Line"/></svg></b><b class="opt"><svg class="ic "><use href="#i-Square"/></svg></b><b class="opt"><svg class="ic "><use href="#i-Lasso"/></svg></b><s></s><span class="sw" style="--c:var(--qblack)"></span><span class="sw on" style="--c:#1F5FE0"></span><span class="sw" style="--c:#E02020"></span><s></s><b><svg class="ic "><use href="#i-DrawingArea"/></svg></b><b><svg class="ic "><use href="#i-More"/></svg></b></div>
-          </div>
-        </div>
-      </div>
+      <picture class="shot">
+        <source srcset="assets/screenshot-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="assets/screenshot-light.webp" width="2400" height="1500" alt="The Quill window: the notebook sidebar on the left, the formatting bar and pen toolbar across the top, and a page titled Heat engines with two typed lines.">
+      </picture>
     </div>
-
   </div>
 </header>
 
