@@ -23,7 +23,10 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 
 ---
 
-![Quill](docs/assets/screenshot-placeholder.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.webp">
+  <img src="docs/assets/screenshot-light.webp" alt="The Quill window: the notebook sidebar, the formatting bar and pen toolbar, and a page titled Heat engines.">
+</picture>
 
 ## What it is
 
