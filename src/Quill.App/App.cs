@@ -67,7 +67,8 @@ public sealed class App : Application, IXamlMetadataProvider
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(3));
-                Services.ShellPreview.Register(Log);
+                // The Store package registers the handlers from its manifest; HKCU writes from a package stay private to it.
+                if (!Services.AppPackage.IsPackaged) Services.ShellPreview.Register(Log);
                 var added = library.Store.AddMissingPreviews();
                 if (added > 0) Log($"Added Explorer previews to {added} older page file(s).");
             }
