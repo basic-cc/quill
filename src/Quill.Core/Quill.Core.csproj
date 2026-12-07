@@ -4,7 +4,7 @@
     <RootNamespace>Quill.Core</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <!-- Keep PDFsharp on 6.2.x: it is MIT licensed. 6.5+ is AGPL/commercial and needs a license key. -->
     <PackageReference Include="PDFsharp" Version="6.2.4" />
     <!-- LaTeX typesetting for math blocks (MIT). SkiaSharp is pinned to the 3.x line CSharpMath is built against. -->
