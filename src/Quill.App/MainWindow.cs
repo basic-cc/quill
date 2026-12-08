@@ -458,12 +458,7 @@ public sealed class MainWindow : Window
         });
 
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
-            SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quillnote file. Changes you make in File Explorer show up here.",
-                "Open in File Explorer", () => OpenPath(App.Library.RootPath), ""),
-            App.CanChangeNotesFolder
-                ? SettingsView.ActionCard("Change notes folder", "Keep your notes in a Google Drive, OneDrive or Dropbox folder to sync them between your PCs.",
-                    "Change…", async () => await ChangeNotesFolderAsync(), "\uE8B7")
-                : SettingsView.Card("Change notes folder", "Not available while QUILL_DATA is set.", null, "\uE8B7"),
+            NotesFolderCard(),
             SettingsView.ActionCard("Settings and search index", App.Library.DataPath + "\nNot needed to read your notes; rebuilt if deleted.",
                 "Open", () => OpenPath(App.Library.DataPath), "")));
 
@@ -1234,6 +1229,20 @@ public sealed class MainWindow : Window
             OpenFirstPage();
             ShowMessage("Restore failed: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>Settings > Notes folder: where the notes are, with Open and Change buttons.</summary>
+    private FrameworkElement NotesFolderCard()
+    {
+        var open = new Button { Content = "Open" };
+        open.Click += (_, _) => OpenPath(App.Library.RootPath);
+        var change = new Button { Content = "Change…", IsEnabled = App.CanChangeNotesFolder };
+        change.Click += async (_, _) => await ChangeNotesFolderAsync();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, change } };
+        var note = App.CanChangeNotesFolder
+            ? "Documents by default. Use a Google Drive, OneDrive or Dropbox folder to sync between PCs."
+            : "Set by QUILL_DATA.";
+        return SettingsView.Card("Change notes folder", App.Library.RootPath + "\n" + note, buttons, "\uE8B7");
     }
 
     /// <summary>
