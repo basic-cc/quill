@@ -3,6 +3,13 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Sync with Google Drive, OneDrive and Dropbox
+- Move your notes folder anywhere from Settings → Notes folder → Change…, such as Google Drive, OneDrive or Dropbox, to sync your notes between PCs. Pick a folder that already has Quill notes and Quill opens those.
+- If a page was edited on two PCs at once, both versions are kept: the other one appears beside it as "(other version)".
+- Pages your sync app brings in from another PC show up within 30 seconds, and an open page reloads to show them.
+- Pages stored online only now say they couldn't be downloaded when you're offline, instead of doing nothing.
+- Saving retries for a moment when a sync app has the file locked.
+
 ## 2026-12-08 · Crash logs you can see
 - If Quill runs into an error it saves a crash report on your PC. Open Settings → Crash logs to read them, copy one for a bug report or open the folder.
 - If Quill closed because of an error, it tells you the next time it starts.
