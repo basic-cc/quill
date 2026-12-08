@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Easier code blocks
+- Code in code blocks is a little smaller, so more of each line fits.
+- Tab indents code instead of jumping to the language picker. Shift+Tab outdents, and both work on several selected lines at once.
+
 ## 2026-12-08 · Writing over text in exports
 - PDF exports now include what you wrote over your text, on top of the same paragraphs, and so do the page pictures in File Explorer.
 - Older pages get the same treatment: open a page once and its PDF lines up exactly.
