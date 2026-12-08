@@ -175,6 +175,12 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);margin-top:clamp(40px,5vw,72px)}
 .facts div{padding:22px 24px 0 0;font-size:15px;color:var(--mute)}
 .facts b{display:block;color:var(--ink);font:700 18px "Inter Tight",sans-serif;letter-spacing:-.01em;margin-bottom:4px}
+/* release */
+.rel{padding-bottom:0}
+.rel .head{margin-bottom:0}
+.rel .head a{color:var(--bink)}
+.rel .facts{margin-top:clamp(24px,3vw,36px)}
+.rel .facts div{font-size:16px}
 /* features */
 .head{display:flex;flex-wrap:wrap;gap:16px 48px;justify-content:space-between;align-items:flex-end;margin-bottom:clamp(28px,4vw,48px)}
 .head h2{font-size:clamp(26px,3.2vw,42px);max-width:14ch}
@@ -526,6 +532,21 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
   </div>
 </header>
+
+<section class="band rel" id="release">
+  <div class="wrap">
+    <div class="head">
+      <h2>Quill 1.0 is out.</h2>
+      <p>Released December 6, 2026. The <a href="https://github.com/basic-cc/quill/releases/tag/v1.0.0">full notes are on GitHub</a>.</p>
+    </div>
+    <div class="facts">
+      <div>Type by default. Touch the pen to the page and a drawing area opens where it lands, even on top of your text.</div>
+      <div>Type <code>/</code> for headings, checklists, code, images and LaTeX equations. Every block has a grip you can drag.</div>
+      <div>Notebooks are real folders in <code>Documents\Quill</code>, and your handwriting is searchable.</div>
+      <div>Import Markdown and PDFs, export to PDF or Markdown, and back up daily to a folder you choose.</div>
+    </div>
+  </div>
+</section>
 
 <section class="band" id="features">
   <div class="wrap">
