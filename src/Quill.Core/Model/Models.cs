@@ -110,7 +110,7 @@ public sealed class Block
     /// in DIPs. Recorded for pages with "write over text" ink so exports can put that ink back over the right block
     /// (see <see cref="Export.OverTextInk"/>). Null when unknown, e.g. a page not opened since this was added.
     /// </summary>
-    public BlockSlot? Layout { get; set; }
+    public EditorSlot? Layout { get; set; }
 
     public bool IsText => Type < BlockType.Ink && Type != BlockType.Divider;
     public bool IsList => Type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
@@ -137,7 +137,7 @@ public enum StrokeTool
 }
 
 /// <summary>A block's place in the editor's page column, in DIPs.</summary>
-public readonly record struct BlockSlot(double Top, double Height)
+public readonly record struct EditorSlot(double Top, double Height)
 {
     public double Bottom => Top + Height;
 }
