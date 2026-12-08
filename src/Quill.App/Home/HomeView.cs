@@ -467,7 +467,8 @@ public sealed class HomeView : Grid
 
     private static string AppInfo()
     {
-        var build = UpdateChecker.ReleaseVersion ?? (UpdateChecker.InstalledVersion is { Length: > 0 } v ? v[..Math.Min(7, v.Length)] : "developer build");
+        var build = UpdateChecker.DisplayVersion ?? "developer build";
+        if (Services.AppPackage.IsPackaged) build += " (Microsoft Store)";
         return $"Quill {build} · {RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture}";
     }
 

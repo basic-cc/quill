@@ -10,8 +10,9 @@
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
-    <!-- Unpackaged: F5 / dotnet run starts the exe directly, no MSIX install step. -->
-    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Unpackaged: F5 / dotnet run starts the exe directly, no MSIX install step. The Microsoft Store build passes
+         -p:WindowsPackageType=MSIX (.github/workflows/store.yml), which packages it with Package.appxmanifest. -->
+    <WindowsPackageType Condition="'$(WindowsPackageType)' == ''">None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <EnableMsixTooling>true</EnableMsixTooling>
     <!-- The UI is built in C# (no .xaml pages), so the entry point lives in Program.cs. -->
@@ -45,7 +46,7 @@
   </ItemGroup>
 
   <!-- App icon: Quill.ico (16-256 px, rebuilt by scripts/build-icon.py) is the exe, window, taskbar, Start menu and installer icon.
-       The Square*/StoreLogo PNGs are ready for MSIX packaging. -->
+       The Square*/StoreLogo PNGs are the Microsoft Store package's logos. -->
   <ItemGroup>
     <None Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
@@ -55,6 +56,13 @@
        Both architectures ship in every build: Quill registers the one matching Windows (an x64 Quill can run on ARM64). -->
   <ItemGroup>
     <None Include="..\Quill.Shell\out\QuillShell-*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Microsoft Store (MSIX) build: Package.appxmanifest registers the Explorer handlers itself and points at QuillShell.dll,
+       so ship the DLL for this package's architecture under that name (the Store gives each device its own package). -->
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <None Include="..\Quill.Shell\out\QuillShell-arm64.dll" Condition="'$(Platform)' == 'ARM64'" Link="QuillShell.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\Quill.Shell\out\QuillShell-x64.dll" Condition="'$(Platform)' != 'ARM64'" Link="QuillShell.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- License texts ship next to Quill.exe in every build, zip and installer (GPL-3.0 requires the license with the binary). -->
