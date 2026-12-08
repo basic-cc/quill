@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Font size stays put when you zoom
+- The font size box now shows the same number at every zoom level, in lists and everywhere else, and text you type no longer picks up an odd size like 14.5 from the editor's rounding.
+
 ## 2026-12-08 · Easier code blocks
 - Code in code blocks is a little smaller, so more of each line fits.
 - Tab indents code instead of jumping to the language picker. Shift+Tab outdents, and both work on several selected lines at once.
