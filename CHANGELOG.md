@@ -6,6 +6,15 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-08 · Font size stays put when you zoom
 - The font size box now shows the same number at every zoom level, in lists and everywhere else, and text you type no longer picks up an odd size like 14.5 from the editor's rounding.
 
+## 2026-12-08 · Easier code blocks
+- Code in code blocks is a little smaller, so more of each line fits.
+- Tab indents code instead of jumping to the language picker. Shift+Tab outdents, and both work on several selected lines at once.
+
+## 2026-12-08 · Writing over text in exports
+- PDF exports now include what you wrote over your text, on top of the same paragraphs, and so do the page pictures in File Explorer.
+- Older pages get the same treatment: open a page once and its PDF lines up exactly.
+- Markdown can't draw over text, so a Markdown export adds a short note on pages that have writing over text, pointing you to PDF.
+
 ## 2026-12-06 · v1.0.0 — the first release
 - A stylus-first notebook for Windows. Type by default; touch the pen to the page and it writes, below a block, between blocks or right on top of your text.
 - Drawing areas open where the pen lands and grow as you write. Ink near an area joins it, and areas you write across become one. Tap the + at an area's bottom edge for more room.

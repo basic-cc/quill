@@ -266,6 +266,7 @@ public sealed class TextBlockView : Grid, IBlockView
         BlockType.Heading3 => (18, 600, false),
         BlockType.Quote => (15, 400, true),
         BlockType.Math => (14, 400, false),
+        BlockType.Code => (13, 400, false),
         _ => (15, 400, false),
     };
 
@@ -1210,6 +1211,12 @@ public sealed class TextBlockView : Grid, IBlockView
                 e.Handled = true;
                 break;
 
+            case VirtualKey.Tab when Block.Type == BlockType.Code && !ctrl && !alt:
+                // Tab indents code (Shift+Tab outdents) instead of moving focus to the language picker.
+                IndentCode(shift);
+                e.Handled = true;
+                break;
+
             case VirtualKey.Up when !shift && IsOnFirstLine():
                 _host.FocusNeighbour(this, -1, true);
                 e.Handled = true;
@@ -1237,6 +1244,24 @@ public sealed class TextBlockView : Grid, IBlockView
         Block.Indent = Math.Clamp(Block.Indent + delta, 0, 6);
         _host.ChangeType(this, Block.Type);
         _host.FormatChanged(this);
+    }
+
+    /// <summary>Tab / Shift+Tab in a code block: spaces at the caret, or indent / outdent the selected lines.</summary>
+    private void IndentCode(bool outdent)
+    {
+        var result = CodeIndent.Apply(Block.Text, SelectionStart, SelectionEnd, outdent);
+        if (result.Edits.Count == 0) return;
+        Doc.BeginUndoGroup();
+        try
+        {
+            foreach (var edit in result.Edits)
+                Doc.GetRange(edit.Position, edit.Position + edit.Remove).SetText(TextSetOptions.None, edit.Insert);
+        }
+        finally { Doc.EndUndoGroup(); }
+        Doc.Selection.SetRange(result.SelectionStart, result.SelectionEnd);
+        SyncFromEditor();
+        _lastText = Block.Text;
+        Changed();
     }
 
     private bool IsOnFirstLine()

@@ -8,6 +8,7 @@ namespace Quill.Core.Export;
 /// <summary>
 /// Vector PDF export (US Letter). Text is real, selectable text; ink is drawn as vector strokes.
 /// A page, a whole section or a whole notebook goes into one PDF, each Quill page starting on a new PDF page.
+/// "Write over text" ink is drawn on top of the text it was written over (see <see cref="OverTextInk"/>).
 /// </summary>
 public sealed class PdfExporter
 {
@@ -73,6 +74,12 @@ public sealed class PdfExporter
         private XGraphics? _g;
         private double _y;
 
+        // Ink over text is placed by "distance": how far down the page's content we are, not counting the unused
+        // space left at the bottom of a PDF page before a break. Each PDF page records the distance at its top.
+        private readonly List<(PdfPage Page, double Start)> _pages = new();
+        private double _pageStart;
+        private double Distance => _pageStart + (_y - Margin);
+
         private static readonly XFont Body = new(QuillFontResolver.Sans, 11);
         private static readonly XFont BodyBold = new(QuillFontResolver.Sans, 11, XFontStyleEx.Bold);
         private static readonly XFont Title = new(QuillFontResolver.Sans, 24, XFontStyleEx.Bold);
@@ -96,12 +103,15 @@ public sealed class PdfExporter
 
         private void NewPage()
         {
+            var start = _pages.Count == 0 ? 0 : Distance;
             _g?.Dispose();
             var p = _doc.AddPage();
             p.Width = XUnit.FromPoint(PageW);
             p.Height = XUnit.FromPoint(PageH);
             _g = XGraphics.FromPdfPage(p);
             _y = Margin;
+            _pageStart = start;
+            _pages.Add((p, start));
         }
 
         private void Ensure(double height)
@@ -123,12 +133,61 @@ public sealed class PdfExporter
             _y += 22;
 
             int number = 0;
+            var blocksStart = Distance;
+            var spans = new List<(double Start, double End)>(page.Blocks.Count);
             foreach (var b in page.Blocks)
             {
                 number = b.Type == BlockType.Numbered ? number + 1 : 0;
+                var start = Distance;
                 WriteBlock(b, number);
+                spans.Add((start, Distance));
             }
             _g?.Dispose();
+            _g = null;
+            WriteInkOverText(page, spans, blocksStart);
+        }
+
+        /// <summary>Draws the page's write-over-text ink over the blocks it was written on, once they are all laid out.</summary>
+        private void WriteInkOverText(Page page, List<(double Start, double End)> spans, double blocksStart)
+        {
+            if (page.Annotations.Count == 0) return;
+            var slots = OverTextInk.EditorSlots(page, spans.Select(sp => sp.End - sp.Start).ToList(), InkScale);
+            var byPage = new Dictionary<int, List<(Stroke Stroke, double Y)>>();
+            foreach (var (stroke, anchor) in OverTextInk.Place(page, slots))
+            {
+                double middle;
+                if (anchor.Block < 0)
+                    middle = blocksStart + (OverTextInk.MiddleY(stroke) - OverTextInk.EstimatedBlocksTop) * InkScale;
+                else
+                {
+                    var (start, end) = spans[anchor.Block];
+                    middle = start + (end - start) * anchor.Fraction + anchor.Beyond * InkScale;
+                }
+                var (index, y) = Locate(middle);
+                if (!byPage.TryGetValue(index, out var list)) byPage[index] = list = new();
+                list.Add((stroke, y));
+            }
+            foreach (var (index, strokes) in byPage)
+            {
+                using var g = XGraphics.FromPdfPage(_pages[index].Page, XGraphicsPdfPageOptions.Append);
+                foreach (var (stroke, y) in strokes)
+                {
+                    var state = g.Save();
+                    // Editor column x -> PDF x; the stroke's middle lands on y, keeping its shape at the export scale.
+                    g.TranslateTransform(Margin, y - OverTextInk.MiddleY(stroke) * InkScale);
+                    g.ScaleTransform(InkScale);
+                    DrawStroke(g, stroke);
+                    g.Restore(state);
+                }
+            }
+        }
+
+        /// <summary>The PDF page (index into this Quill page's PDF pages) and y for a content distance.</summary>
+        private (int Page, double Y) Locate(double distance)
+        {
+            int i = 0;
+            while (i + 1 < _pages.Count && _pages[i + 1].Start <= distance) i++;
+            return (i, Margin + distance - _pages[i].Start);
         }
 
         private void WriteBlock(Block b, int number)
