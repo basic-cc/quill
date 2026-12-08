@@ -3,6 +3,13 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Writing over text stays with its text
+- Handwriting on top of text now moves with the text under it: type above it, drag the block, or press Enter in the middle, and the writing stays over the same words.
+- While you write over text, a thin outline shows which text the writing belongs to. Writing across two blocks joins them, and joined blocks drag together.
+- Writing over text can use the whole width of the window.
+- Deleting a block takes its writing with it, and Ctrl+Z brings both back.
+- Notes keep their writing over text exactly as before, in every older note and in PDF exports.
+
 ## 2026-12-08 · Font size stays put when you zoom
 - The font size box now shows the same number at every zoom level, in lists and everywhere else, and text you type no longer picks up an odd size like 14.5 from the editor's rounding.
 
