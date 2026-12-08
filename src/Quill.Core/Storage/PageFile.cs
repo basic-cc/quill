@@ -147,7 +147,7 @@ public static class PageFile
                         b.Spans = RichText.Normalize(ReadSpans(sp), b.Text.Length);
                     if (el.TryGetProperty(LayoutProperty, out var lay) && lay.ValueKind == JsonValueKind.Array && lay.GetArrayLength() == 2
                         && lay[0].TryGetDouble(out var top) && lay[1].TryGetDouble(out var lh) && double.IsFinite(top) && double.IsFinite(lh) && lh >= 0)
-                        b.Layout = new BlockSlot(top, lh);
+                        b.Layout = new EditorSlot(top, lh);
                     if (el.TryGetProperty("strokes", out var st) && st.ValueKind == JsonValueKind.Array)
                         b.Strokes = StrokeSerializer.Deserialize(st);
                     page.Blocks.Add(b);

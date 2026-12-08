@@ -821,7 +821,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private bool RecordInkLayout()
     {
         if (_page is null || _page.Annotations.Count == 0 || _views.Count == 0) return false;
-        var slots = new List<BlockSlot>(_views.Count);
+        var slots = new List<EditorSlot>(_views.Count);
         foreach (var v in _views)
         {
             var el = v.Element;
@@ -830,7 +830,7 @@ public sealed class PageEditor : Grid, IBlockHost
             try { r = BoundsInColumn(el); }
             catch { return false; }
             var m = el.Margin;
-            slots.Add(new BlockSlot(r.Top - m.Top, r.Height + m.Top + m.Bottom));
+            slots.Add(new EditorSlot(r.Top - m.Top, r.Height + m.Top + m.Bottom));
         }
         var changed = false;
         for (int i = 0; i < _views.Count; i++)

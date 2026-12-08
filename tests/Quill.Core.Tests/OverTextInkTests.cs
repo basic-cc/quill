@@ -23,7 +23,7 @@ public class OverTextInkTests
             page.Blocks.Add(new Block
             {
                 Type = BlockType.Paragraph, Text = "Paragraph " + i,
-                Layout = withLayout ? new BlockSlot(100 + 30 * i, 30) : null,
+                Layout = withLayout ? new EditorSlot(100 + 30 * i, 30) : null,
             });
         return page;
     }
@@ -37,7 +37,7 @@ public class OverTextInkTests
         Assert.Single(back.Annotations);
         Assert.Equal(page.Annotations[0].Points, back.Annotations[0].Points);
         Assert.Equal(Red, back.Annotations[0].Color);
-        Assert.Equal(new BlockSlot(130, 30), back.Blocks[1].Layout);
+        Assert.Equal(new EditorSlot(130, 30), back.Blocks[1].Layout);
     }
 
     [Fact]
@@ -87,8 +87,8 @@ public class OverTextInkTests
     {
         var page = Paragraphs(2, withLayout: false);
         var slots = OverTextInk.EditorSlots(page, new[] { 10.0, 20.0 }, 0.5);
-        Assert.Equal(new BlockSlot(OverTextInk.EstimatedBlocksTop, 20), slots[0]);
-        Assert.Equal(new BlockSlot(OverTextInk.EstimatedBlocksTop + 20, 40), slots[1]);
+        Assert.Equal(new EditorSlot(OverTextInk.EstimatedBlocksTop, 20), slots[0]);
+        Assert.Equal(new EditorSlot(OverTextInk.EstimatedBlocksTop + 20, 40), slots[1]);
     }
 
     [Fact]

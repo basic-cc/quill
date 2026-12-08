@@ -29,16 +29,16 @@ public static class OverTextInk
     /// The editor slot of each block: the saved layout if every block has one, otherwise an estimate that stacks the
     /// blocks from <see cref="EstimatedBlocksTop"/> using <paramref name="exportHeights"/> divided by <paramref name="scale"/>.
     /// </summary>
-    public static IReadOnlyList<BlockSlot> EditorSlots(Page page, IReadOnlyList<double> exportHeights, double scale)
+    public static IReadOnlyList<EditorSlot> EditorSlots(Page page, IReadOnlyList<double> exportHeights, double scale)
     {
         if (page.Blocks.Count > 0 && page.Blocks.All(b => b.Layout is not null))
             return page.Blocks.Select(b => b.Layout!.Value).ToList();
-        var slots = new List<BlockSlot>(page.Blocks.Count);
+        var slots = new List<EditorSlot>(page.Blocks.Count);
         var y = EstimatedBlocksTop;
         for (int i = 0; i < page.Blocks.Count; i++)
         {
             var h = (i < exportHeights.Count ? exportHeights[i] : 0) / Math.Max(1e-6, scale);
-            slots.Add(new BlockSlot(y, h));
+            slots.Add(new EditorSlot(y, h));
             y += h;
         }
         return slots;
@@ -54,7 +54,7 @@ public static class OverTextInk
     }
 
     /// <summary>Ties a stroke to the block whose slot holds its middle, or the nearest one.</summary>
-    public static Anchor Locate(Stroke s, IReadOnlyList<BlockSlot> slots)
+    public static Anchor Locate(Stroke s, IReadOnlyList<EditorSlot> slots)
     {
         if (slots.Count == 0) return new Anchor(-1, 0, 0);
         var y = MiddleY(s);
@@ -73,7 +73,7 @@ public static class OverTextInk
     }
 
     /// <summary>The strokes worth drawing (non-empty), each with its anchor.</summary>
-    public static IEnumerable<(Stroke Stroke, Anchor Anchor)> Place(Page page, IReadOnlyList<BlockSlot> slots)
+    public static IEnumerable<(Stroke Stroke, Anchor Anchor)> Place(Page page, IReadOnlyList<EditorSlot> slots)
     {
         foreach (var s in page.Annotations)
             if (s.Points.Count > 0) yield return (s, Locate(s, slots));
