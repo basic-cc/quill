@@ -61,15 +61,45 @@ public static class PagePreview
             _y += 14;
 
             int number = 0;
+            var blocksStart = _y;
+            var spans = new List<(float Start, float End)>(page.Blocks.Count);
             foreach (var b in page.Blocks)
             {
                 if (Full) break;
                 number = b.Type == BlockType.Numbered ? number + 1 : 0;
+                var start = _y;
                 try { Block(b, number); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
                 {
                     // One broken image or equation shouldn't cost the whole preview.
                 }
+                spans.Add((start, _y));
+            }
+            InkOverText(page, spans, blocksStart);
+        }
+
+        /// <summary>Draws write-over-text ink over the blocks it was written on (see <see cref="OverTextInk"/>).</summary>
+        private void InkOverText(Page page, List<(float Start, float End)> spans, float blocksStart)
+        {
+            if (page.Annotations.Count == 0) return;
+            var heights = page.Blocks.Select((_, i) => i < spans.Count ? (double)(spans[i].End - spans[i].Start) : 0).ToList();
+            var slots = OverTextInk.EditorSlots(page, heights, InkScale);
+            foreach (var (stroke, anchor) in OverTextInk.Place(page, slots))
+            {
+                double middle;
+                if (anchor.Block < 0)
+                    middle = blocksStart + (OverTextInk.MiddleY(stroke) - OverTextInk.EstimatedBlocksTop) * InkScale;
+                else if (anchor.Block < spans.Count)
+                {
+                    var (start, end) = spans[anchor.Block];
+                    middle = start + (end - start) * anchor.Fraction + anchor.Beyond * InkScale;
+                }
+                else continue; // its block is below the bottom of the preview
+                _c.Save();
+                _c.Translate(Margin, (float)(middle - OverTextInk.MiddleY(stroke) * InkScale));
+                _c.Scale(InkScale);
+                Stroke(_c, stroke);
+                _c.Restore();
             }
         }
 
