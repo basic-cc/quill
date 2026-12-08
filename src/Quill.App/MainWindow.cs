@@ -14,6 +14,7 @@ using Quill.App.Ink;
 using Quill.App.Services;
 using Quill.Core;
 using Quill.Core.Backup;
+using Quill.Core.Diagnostics;
 using Quill.Core.Export;
 using Quill.Core.Import;
 using Quill.Core.Model;
@@ -38,6 +39,7 @@ public sealed class MainWindow : Window
     private const string LaunchSetting = "launch.open";
     private const string SidebarSetting = "ui.sidebarOpen";
     private const string ThemeSetting = "app.theme";
+    private const string CrashLogSeenSetting = "crashlog.seen";
 
     private enum View { Home, Editor, Explorer, Settings }
 
@@ -308,6 +310,26 @@ public sealed class MainWindow : Window
                 ? $"{online} page(s) are stored online only and couldn't be downloaded. Check your internet connection and your sync app; they'll appear once they download."
                 : $"Couldn't read {unreadable.Count} page file(s), e.g. {unreadable[0]}. They were left as they are.", InfoBarSeverity.Warning);
         }
+        ShowCrashNotice();
+    }
+
+    /// <summary>If Quill closed because of an error since the crash logs were last opened, say so once.</summary>
+    private void ShowCrashNotice()
+    {
+        var store = App.Library.Store;
+        var seen = DateTime.TryParse(store.GetSetting(CrashLogSeenSetting), null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t : DateTime.MinValue;
+        var count = CrashLog.CountFatalSince(seen);
+        if (count == 0) return;
+        store.SetSetting(CrashLogSeenSetting, DateTime.Now.ToString("O"));
+        ShowMessage(count == 1
+            ? "Quill closed unexpectedly last time. A crash log was saved: Settings → Crash logs → View."
+            : $"Quill closed unexpectedly {count} times. Crash logs were saved: Settings → Crash logs → View.", InfoBarSeverity.Warning);
+    }
+
+    private async Task ShowCrashLogsAsync()
+    {
+        App.Library.Store.SetSetting(CrashLogSeenSetting, DateTime.Now.ToString("O"));
+        await CrashLogViewer.ShowAsync(_dialogs, ShowMessage);
     }
 
     // =====================================================================================  shell: views, sidebar, theme
@@ -456,6 +478,30 @@ public sealed class MainWindow : Window
                 SettingsView.ActionCard("Back up now", null, "Back up", async () => { await BackupNowAsync(); _settings.Refresh(); }, ""),
                 SettingsView.ActionCard("Restore from a backup", "Your current notes are backed up first, so a restore can be undone.", "Restore…",
                     async () => await RestoreAsync(), ""));
+        });
+
+        SettingsView.Register("Crash logs", 90, () =>
+        {
+            var crashes = CrashLog.List();
+            var summary = crashes.Count switch
+            {
+                0 => "No crashes recorded.",
+                1 => $"1 report, {crashes[0].Time:ddd d MMM, h:mm tt}.",
+                var count => $"{count} reports, latest {crashes[0].Time:ddd d MMM, h:mm tt}.",
+            };
+            return SettingsView.Group(
+                SettingsView.ActionCard("Crash logs", summary + " Saved on this PC and never sent anywhere. Copy one into a bug report if something goes wrong.",
+                    "View…", async () => { await ShowCrashLogsAsync(); _settings.Refresh(); }, "\uEBE8"),
+                SettingsView.ActionCard("Logs folder", CrashLog.Folder, "Open",
+                    () => { Directory.CreateDirectory(CrashLog.Folder); OpenPath(CrashLog.Folder); }, "\uE8B7"),
+                SettingsView.ActionCard("Clear crash logs", "Deletes every saved crash report and the app log.", "Clear…",
+                    async () =>
+                    {
+                        if (!await _dialogs.ConfirmAsync("Clear crash logs?", "Every saved crash report and the app log will be deleted.", "Clear")) return;
+                        var n = CrashLog.Clear();
+                        ShowMessage(n == 0 ? "There was nothing to clear." : $"Cleared {n} log file(s).");
+                        _settings.Refresh();
+                    }, "\uE74D"));
         });
 
         SettingsView.Register("About", 100, () => SettingsView.Group(
@@ -1004,7 +1050,7 @@ public sealed class MainWindow : Window
 
     private async Task ExportPdfAsync(NavItem item)
     {
-        _editor.Save();
+        _editor.SaveInkLayout();
         var file = await _dialogs.PickSaveFileAsync(MarkdownExporter.SafeFileName(item.DisplayTitle), "PDF document", ".pdf");
         if (file is null) return;
         try
@@ -1035,7 +1081,7 @@ public sealed class MainWindow : Window
 
     private async Task ExportMarkdownAsync(NavItem item)
     {
-        _editor.Save();
+        _editor.SaveInkLayout();
         var store = App.Library.Store;
         var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1");
         if (choice is not { } opts) return;

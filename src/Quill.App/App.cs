@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.XamlTypeInfo;
 using Quill.Core;
 using Quill.Core.Backup;
+using Quill.Core.Diagnostics;
 using Quill.Core.Storage;
 
 namespace Quill.App;
@@ -27,9 +28,11 @@ public sealed class App : Application, IXamlMetadataProvider
     {
         UnhandledException += (_, e) =>
         {
-            Log("Unhandled: " + e.Exception);
+            // Errors on the UI thread (event handlers, async void code). Quill keeps running; the report is saved so
+            // it can be looked at in Settings → Crash logs.
+            CrashLog.WriteCrash(e.Exception, "UI thread", fatal: false);
             e.Handled = true;
-            Window?.ShowMessage("Something went wrong: " + e.Message, InfoBarSeverity.Error);
+            Window?.ShowMessage($"Something went wrong: {e.Message.TrimEnd('.')}. A crash log was saved (Settings → Crash logs).", InfoBarSeverity.Error);
         };
     }
 
@@ -43,7 +46,6 @@ public sealed class App : Application, IXamlMetadataProvider
         // the search index stay in %LOCALAPPDATA%\Quill, where older versions kept the database (migrated on first run).
         if (Environment.GetEnvironmentVariable("QUILL_DATA") is { Length: > 0 } custom)
         {
-            _logFolder = custom;
             Library = new Library(custom, Path.Combine(custom, Library.HiddenFolderName, "cache"), legacyPath: custom);
         }
         else
@@ -87,17 +89,8 @@ public sealed class App : Application, IXamlMetadataProvider
         });
     }
 
-    private static string? _logFolder;
-
-    public static void Log(string message)
-    {
-        try
-        {
-            var path = Path.Combine(_logFolder ?? Library?.DataPath ?? Path.GetTempPath(), "quill.log");
-            File.AppendAllText(path, $"{DateTime.Now:O} {message}{Environment.NewLine}");
-        }
-        catch { /* logging must never throw */ }
-    }
+    /// <summary>Adds a line to the app log (logs\quill.log, shown in Settings → Crash logs). Never throws.</summary>
+    public static void Log(string message) => CrashLog.Log(message);
 
     public IXamlType GetXamlType(Type type) => _metadata.GetXamlType(type);
     public IXamlType GetXamlType(string fullName) => _metadata.GetXamlType(fullName);

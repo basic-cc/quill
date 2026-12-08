@@ -18,6 +18,10 @@ namespace Quill.Core.Storage;
 /// thumbnail handler (<c>src/Quill.Shell</c>) reads only that property, so it stays near the start of the file and is
 /// written without JSON escapes.
 /// </para>
+/// <para>
+/// Pages with <c>"annotations"</c> (write-over-text ink) also give each block <c>"layout": [top, height]</c>: where the
+/// editor last laid it out, so exports can put the ink back over the right text. Older versions ignore it.
+/// </para>
 /// </summary>
 public static class PageFile
 {
@@ -28,6 +32,9 @@ public static class PageFile
     public const string Format = "quill-page";
     public const int Version = 1;
     public const string PreviewProperty = "preview";
+
+    /// <summary>Per block: <c>"layout": [top, height]</c>, where the editor last laid it out (see <see cref="Block.Layout"/>).</summary>
+    public const string LayoutProperty = "layout";
 
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -69,6 +76,14 @@ public static class PageFile
                         w.WritePropertyName("strokes");
                         w.WriteRawValue(StrokeSerializer.Serialize(b.Strokes), skipInputValidation: true);
                     }
+                }
+                // Editor layout, only kept for pages with write-over-text ink (exports use it to place that ink).
+                if (page.Annotations.Count > 0 && b.Layout is { } slot)
+                {
+                    w.WriteStartArray(LayoutProperty);
+                    w.WriteNumberValue(Math.Round(slot.Top, 1));
+                    w.WriteNumberValue(Math.Round(slot.Height, 1));
+                    w.WriteEndArray();
                 }
                 if (b.ImagePath is not null)
                 {
@@ -130,6 +145,9 @@ public static class PageFile
                     if (Str(el, "align") is { } al && Enum.TryParse<TextAlign>(al, ignoreCase: true, out var align)) b.Align = align;
                     if (el.TryGetProperty("spans", out var sp) && sp.ValueKind == JsonValueKind.Array)
                         b.Spans = RichText.Normalize(ReadSpans(sp), b.Text.Length);
+                    if (el.TryGetProperty(LayoutProperty, out var lay) && lay.ValueKind == JsonValueKind.Array && lay.GetArrayLength() == 2
+                        && lay[0].TryGetDouble(out var top) && lay[1].TryGetDouble(out var lh) && double.IsFinite(top) && double.IsFinite(lh) && lh >= 0)
+                        b.Layout = new EditorSlot(top, lh);
                     if (el.TryGetProperty("strokes", out var st) && st.ValueKind == JsonValueKind.Array)
                         b.Strokes = StrokeSerializer.Deserialize(st);
                     page.Blocks.Add(b);

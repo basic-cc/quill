@@ -18,6 +18,14 @@ scripts/           Updater for CI builds (see below), Explorer extension build a
 
 `dotnet test tests/Quill.Core.Tests` runs on any OS. `dotnet build src/Quill.App` also compiles on Linux and macOS as a type check; the app only runs on Windows.
 
+## Crash logs
+
+`Quill.Core/Diagnostics/CrashLog.cs` writes the app log and crash reports to `%LOCALAPPDATA%\Quill\logs` (`QUILL_DATA\logs`
+when set). `Program.StartCrashLog` hooks `AppDomain.UnhandledException` (fatal, written synchronously before the process
+ends) and `TaskScheduler.UnobservedTaskException`; `App` hooks `Application.UnhandledException` for the UI thread and
+keeps running. `App.Log` goes to the same `quill.log`. Settings → Crash logs (`Controls/CrashLogViewer.cs`) views,
+copies and clears them. Never log note text: error types, messages and stack traces only.
+
 ## CI
 
 - **Build** (`.github/workflows/build.yml`) runs on every push and PR: core tests, then a self-contained folder build for x64 and ARM64, uploaded as workflow artifacts.

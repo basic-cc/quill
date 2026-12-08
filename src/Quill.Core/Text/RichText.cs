@@ -162,6 +162,51 @@ public static class RichText
         return Normalize(result, newText.Length);
     }
 
+    /// <summary>
+    /// The font size (null: the paragraph style's size) of every character of <paramref name="newText"/>, carried over
+    /// from <paramref name="spans"/> (the runs of <paramref name="oldText"/>) through a text edit. The text editor can't
+    /// be asked for sizes: it reports them rounded to whole screen pixels, so the number changes with the zoom level and
+    /// screen scaling. Typed text takes <paramref name="typedSize"/> when <paramref name="hasTypedSize"/> (a size picked
+    /// with the caret in place); otherwise the size of the character before it, or after it at the start.
+    /// </summary>
+    public static double?[] TrackSizes(IReadOnlyList<TextSpan> spans, string oldText, string newText, bool hasTypedSize = false, double? typedSize = null)
+    {
+        var old = new double?[oldText.Length];
+        foreach (var s in Normalize(spans, oldText.Length))
+            for (var i = s.Start; i < s.End; i++) old[i] = s.Style.Size;
+
+        var prefix = 0;
+        var max = Math.Min(oldText.Length, newText.Length);
+        while (prefix < max && oldText[prefix] == newText[prefix]) prefix++;
+        var suffix = 0;
+        while (suffix < max - prefix && oldText[oldText.Length - 1 - suffix] == newText[newText.Length - 1 - suffix]) suffix++;
+        var oldEnd = oldText.Length - suffix;
+        var inserted = newText.Length - suffix - prefix;
+
+        double? typed = hasTypedSize ? typedSize
+            : prefix > 0 ? old[prefix - 1]
+            : oldEnd < oldText.Length ? old[oldEnd]
+            : null;
+        var result = new double?[newText.Length];
+        for (var i = 0; i < newText.Length; i++)
+            result[i] = i < prefix ? old[i] : i < prefix + inserted ? typed : old[i - prefix - inserted + oldEnd];
+        return result;
+    }
+
+    /// <summary>Gives every character of <paramref name="spans"/> (other formatting kept) the size from <paramref name="sizes"/>.</summary>
+    public static List<TextSpan> WithSizes(IReadOnlyList<TextSpan> spans, IReadOnlyList<double?> sizes)
+    {
+        var length = sizes.Count;
+        var styles = new TextStyle[length];
+        Array.Fill(styles, TextStyle.Plain);
+        foreach (var s in Normalize(spans, length))
+            for (var i = s.Start; i < s.End; i++) styles[i] = s.Style;
+        var result = new List<TextSpan>();
+        for (var i = 0; i < length; i++)
+            result.Add(new TextSpan(i, 1, styles[i] with { Size = sizes[i] }));
+        return Normalize(result, length);
+    }
+
     /// <summary>Splits the text into consecutive segments that each have one style (plain gaps included).</summary>
     public static IEnumerable<(int Start, int End, TextStyle Style)> Segments(string text, IReadOnlyList<TextSpan> spans)
     {

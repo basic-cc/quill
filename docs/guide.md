@@ -51,7 +51,7 @@ Documents\Quill\
 - A `.quillnote` page is UTF-8 JSON: title, blocks and ink strokes. Notebooks and folders carry a hidden `.quill.json` (id, colour, order).
 - Pages saved by earlier test builds as `.quill` files are renamed to `.quillnote` the next time Quill starts.
 - Changes made in File Explorer (rename, move, copy, delete) are picked up immediately. Deleting inside Quill uses the Recycle Bin.
-- `%LOCALAPPDATA%\Quill\` holds settings, the search index (`index.db`) and the log. It is rebuilt from the files if deleted.
+- `%LOCALAPPDATA%\Quill\` holds settings and the search index (`index.db`). It is rebuilt from the files if deleted.
 - Upgrading from a build with `quill.db`: the first launch converts it to folders and files and keeps it as `quill-v1-before-folders.db`. Old backups still restore.
 
 Set the `QUILL_DATA` environment variable to keep notes, settings and index together in another folder.
@@ -66,6 +66,16 @@ Quill has no sync service of its own, but its notes are plain files, so any sync
 - If a page was edited on two PCs at once, nothing is lost. Your version keeps the page's name and the other one is kept beside it as *Page (other version)*. Copies a sync app makes on its own, like *Page (1)*, show up as separate pages.
 - Online-only files (Files On-Demand, streamed Google Drive files) download when you open them. Offline, Quill tells you the page couldn't be downloaded instead of opening a blank one.
 - Images and imported PDF pages live in the hidden `.quill` folder inside the notes folder. Make sure your sync app includes it.
+
+## Crash logs
+
+If Quill runs into an error, it saves a crash report in `%LOCALAPPDATA%\Quill\logs\` (the newest 20 are kept), next to
+`quill.log`, a small running log that rotates to `quill.old.log`. **Settings → Crash logs → View** lists them; select one
+and press **Copy report** to paste it into a bug report, or **Open folder** to find the file. If Quill closed because of an
+error, it tells you the next time it starts.
+
+Reports hold the error, its stack trace, the Quill and Windows versions and the last lines of the log. They never hold
+the text of your notes, your Windows user name is shortened to `%USERPROFILE%`, and nothing is sent anywhere.
 
 ## Handwriting recognition
 

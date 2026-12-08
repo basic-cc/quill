@@ -76,6 +76,12 @@ public sealed class TextBlockView : Grid, IBlockView
     private readonly StackPanel _content;
     private readonly SmoothCaret _caret;
     private bool _updating;
+    /// <summary>A size picked with nothing selected: what is typed next at <see cref="_typedSizeAt"/> takes it (null: the style's size).</summary>
+    private bool _hasTypedSize;
+    private double? _typedSize;
+    private int _typedSizeAt;
+    /// <summary>Set by undo/redo: the editor changed sizes itself, so the next sync reads them back (once).</summary>
+    private bool _sizesFromEditor;
 
     // Rich text state
     private string _lastText = "";
@@ -164,7 +170,10 @@ public sealed class TextBlockView : Grid, IBlockView
         {
             if (_updating) return;
             // Selection changes arrive before the text change while typing, so look at the editor's own text.
-            if (_slash?.IsOpen == true && SlashCommands.FindTrigger(ReadDocumentText(), Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
+            var editorText = ReadDocumentText();
+            if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
+            // Moving the caret away (not typing) drops a size picked for the next text.
+            if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
             _host.FormatChanged(this);
         };
         // Ctrl+click opens a link.
@@ -218,6 +227,7 @@ public sealed class TextBlockView : Grid, IBlockView
             Doc.SetText(TextSetOptions.None, Block.Text.Replace('\n', '\v'));
             _lastText = Block.Text;
             _links = Block.Spans.Where(s => s.Style.Link is not null).ToList();
+            _hasTypedSize = false;
             _formatKey = null;
             ApplyFormatting();
             Doc.ClearUndoRedoHistory();
@@ -256,6 +266,7 @@ public sealed class TextBlockView : Grid, IBlockView
         BlockType.Heading3 => (18, 600, false),
         BlockType.Quote => (15, 400, true),
         BlockType.Math => (14, 400, false),
+        BlockType.Code => (13, 400, false),
         _ => (15, 400, false),
     };
 
@@ -306,6 +317,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
             // With the caret in the block, what you type next (and the size box) follows the new style too.
             if (styleChanged && Doc.Selection.Length == 0) Doc.Selection.CharacterFormat.Size = (float)size;
+            if (styleChanged) _hasTypedSize = false;
         }
         catch (Exception ex) { App.Log("Applying text formatting failed: " + ex); }
         finally { _updating = wasUpdating; }
@@ -334,9 +346,12 @@ public sealed class TextBlockView : Grid, IBlockView
     private void SyncFromEditor()
     {
         var text = ReadDocumentText();
+        var oldText = _lastText;
+        var oldSpans = Block.Spans;
+        (int Start, int Length)? inserted = null;
         if (text != _lastText)
         {
-            var inserted = InsertedRange(_lastText, text);
+            inserted = InsertedRange(_lastText, text);
             _links = RichText.TrackEdit(_links, _lastText, text);
             // Text typed right after a link picks up its blue underline from the character before; take that off.
             if (inserted is { } r && r.Length > 0 && LinkAt(r.Start) is null && _links.Any(l => l.End == r.Start))
@@ -351,7 +366,28 @@ public sealed class TextBlockView : Grid, IBlockView
             _lastText = text;
         }
         Block.Text = text;
-        Block.Spans = Block.IsRich ? ReadSpans(text.Length) : new List<TextSpan>();
+        if (Block.IsRich)
+        {
+            // Sizes come from the block, not the editor (see RichText.TrackSizes); everything else is read back.
+            var sizes = RichText.TrackSizes(oldSpans, oldText, text, _hasTypedSize, _typedSize);
+            if (_sizesFromEditor)
+            {
+                _sizesFromEditor = false;
+                ReadEditorSizes(sizes);
+            }
+            Block.Spans = RichText.WithSizes(ReadSpans(text.Length), sizes);
+            if (inserted is { } ins && ins.Length > 0)
+            {
+                // Show new text (typed or pasted) at the size it's stored with.
+                var wasUpdating = _updating;
+                _updating = true;
+                try { Doc.GetRange(ins.Start, ins.Start + ins.Length).CharacterFormat.Size = (float)(sizes[ins.Start] ?? BaseStyle.Size); }
+                catch (Exception ex) { App.Log("Sizing new text failed: " + ex.Message); }
+                finally { _updating = wasUpdating; }
+                _hasTypedSize = false;
+            }
+        }
+        else Block.Spans = new List<TextSpan>();
         Block.Align = Doc.GetRange(0, 0).ParagraphFormat.Alignment switch
         {
             ParagraphAlignment.Center => TextAlign.Center,
@@ -359,6 +395,27 @@ public sealed class TextBlockView : Grid, IBlockView
             ParagraphAlignment.Justify => TextAlign.Justify,
             _ => TextAlign.Left,
         };
+    }
+
+    /// <summary>
+    /// After undo/redo: takes the editor's sizes where they clearly differ from <paramref name="sizes"/>. Small
+    /// differences are the editor's rounding to screen pixels (it depends on the zoom level), not a real change.
+    /// </summary>
+    private void ReadEditorSizes(double?[] sizes)
+    {
+        var baseSize = BaseStyle.Size;
+        try
+        {
+            for (var i = 0; i < sizes.Length; i++)
+            {
+                var reported = Doc.GetRange(i, i + 1).CharacterFormat.Size;
+                if (reported <= 0 || reported == TextConstants.UndefinedFloatValue) continue;
+                if (Math.Abs(reported - (sizes[i] ?? baseSize)) < 0.75) continue;
+                var size = Math.Round(reported * 2) / 2;
+                sizes[i] = Math.Abs(size - baseSize) < 0.75 ? null : size;
+            }
+        }
+        catch (Exception ex) { App.Log("Reading sizes after undo failed: " + ex.Message); }
     }
 
     private static (int Start, int Length)? InsertedRange(string oldText, string newText)
@@ -420,7 +477,7 @@ public sealed class TextBlockView : Grid, IBlockView
         var fg = f.ForegroundColor;
         var bg = f.BackgroundColor;
         if (fg.Equals(TextConstants.UndefinedColor) || bg.Equals(TextConstants.UndefinedColor)) return null;
-        var (baseSize, _, baseItalic) = BaseStyle;
+        var (_, _, baseItalic) = BaseStyle;
         return new TextStyle
         {
             Bold = weight >= BoldWeight,
@@ -429,7 +486,7 @@ public sealed class TextBlockView : Grid, IBlockView
             Strikethrough = strike == FormatEffect.On,
             Color = TextPalette.MatchText(ToArgb(fg)),
             Highlight = TextPalette.MatchHighlight(ToArgb(bg)),
-            Size = Math.Abs(size - baseSize) < 0.3 ? null : Math.Round(size * 2) / 2,
+            // Size: filled in from the block by SyncFromEditor; the editor's figure depends on the zoom level.
         };
     }
 
@@ -461,14 +518,13 @@ public sealed class TextBlockView : Grid, IBlockView
         var rich = Block.IsRich;
         var f = Doc.Selection.CharacterFormat;
         var (_, _, baseItalic) = BaseStyle;
-        var size = f.Size;
         var link = LinkAt(SelectionStart);
         return new FormatState(
             Block.Type, rich,
             Bold: rich && f.Weight != TextConstants.UndefinedInt32Value && f.Weight >= BoldWeight,
             Italic: rich && f.Italic != FormatEffect.Undefined && (f.Italic == FormatEffect.On) != baseItalic,
             Underline: rich && f.Underline is not (UnderlineType.None or UnderlineType.Undefined) && link is null,
-            Size: size > 0 && size != TextConstants.UndefinedFloatValue ? Math.Round(size * 2) / 2 : null,
+            Size: SelectionFontSize(),
             Link: link?.Style.Link,
             Block.Align, Block.LineSpacing, SelectionLength > 0);
     }
@@ -497,17 +553,56 @@ public sealed class TextBlockView : Grid, IBlockView
     public void SetHighlight(uint? argb) => FormatSelection(f =>
         f.BackgroundColor = argb is { } h ? ToColor(TextPalette.HighlightFor(h, IsDark)) : Microsoft.UI.Colors.Transparent);
 
+    /// <summary>
+    /// The font size at the caret (what typing would use) or at the start of the selection. Read from the block, not
+    /// the editor: the editor reports sizes rounded to whole screen pixels, so its figure changed with the zoom level.
+    /// </summary>
     public double CurrentFontSize
     {
         get
         {
-            var size = Doc.GetRange(SelectionStart, Math.Min(SelectionStart + 1, Math.Max(SelectionStart, Block.Text.Length))).CharacterFormat.Size;
-            if (SelectionLength == 0) size = Doc.Selection.CharacterFormat.Size;
-            return size > 0 && size != TextConstants.UndefinedFloatValue ? size : BaseStyle.Size;
+            if (!Block.IsRich) return BaseStyle.Size;
+            int start = SelectionStart, length = Block.Text.Length;
+            double? size;
+            if (SelectionLength > 0) size = SizeAt(start);
+            else if (_hasTypedSize && start == _typedSizeAt) size = _typedSize;
+            else size = start > 0 ? SizeAt(start - 1) : length > 0 ? SizeAt(0) : null;
+            return size ?? BaseStyle.Size;
         }
     }
 
-    public void SetFontSize(double size) => FormatSelection(f => f.Size = (float)Math.Clamp(Math.Round(size * 2) / 2, 6, 96));
+    private double? SizeAt(int index) => RichText.StyleAt(Block.Spans, index).Size;
+
+    /// <summary>The size box's figure: the size at the caret, or of the selected text (null when it has several sizes).</summary>
+    private double? SelectionFontSize()
+    {
+        if (SelectionLength == 0) return CurrentFontSize;
+        var first = SizeAt(SelectionStart);
+        for (var i = SelectionStart + 1; i < SelectionEnd; i++)
+            if (SizeAt(i) != first) return null;
+        return first ?? BaseStyle.Size;
+    }
+
+    public void SetFontSize(double size)
+    {
+        if (!Block.IsRich) return;
+        SyncFromEditor();
+        size = Math.Clamp(Math.Round(size * 2) / 2, 6, 96);
+        double? stored = Math.Abs(size - BaseStyle.Size) < 0.01 ? null : size;
+        var wasUpdating = _updating;
+        _updating = true;
+        try { Doc.Selection.CharacterFormat.Size = (float)size; }
+        finally { _updating = wasUpdating; }
+        if (SelectionLength > 0)
+            Block.Spans = RichText.Restyle(Block.Spans, Block.Text.Length, SelectionStart, SelectionEnd, s => s with { Size = stored });
+        else
+        {
+            _hasTypedSize = true;
+            _typedSize = stored;
+            _typedSizeAt = SelectionStart;
+        }
+        Changed();
+    }
 
     /// <summary>Links the selection to <paramref name="url"/> (null removes the link). With no selection: edits the link
     /// under the caret, or inserts <paramref name="text"/> (or the address) as a new link.</summary>
@@ -1045,6 +1140,9 @@ public sealed class TextBlockView : Grid, IBlockView
             switch ((int)e.Key)
             {
                 case (int)VirtualKey.K when !shift: _host.EditLinkRequested(this); e.Handled = true; return;
+                case (int)VirtualKey.Z:
+                case (int)VirtualKey.Y:
+                    _sizesFromEditor = true; break; // the editor's own undo/redo can change sizes
                 case 220 when !shift: ClearFormatting(); e.Handled = true; return;                       // Ctrl+\
                 case 190 when shift: SetFontSize(CurrentFontSize + 1); e.Handled = true; return;          // Ctrl+Shift+.
                 case 188 when shift: SetFontSize(CurrentFontSize - 1); e.Handled = true; return;          // Ctrl+Shift+,
@@ -1113,6 +1211,12 @@ public sealed class TextBlockView : Grid, IBlockView
                 e.Handled = true;
                 break;
 
+            case VirtualKey.Tab when Block.Type == BlockType.Code && !ctrl && !alt:
+                // Tab indents code (Shift+Tab outdents) instead of moving focus to the language picker.
+                IndentCode(shift);
+                e.Handled = true;
+                break;
+
             case VirtualKey.Up when !shift && IsOnFirstLine():
                 _host.FocusNeighbour(this, -1, true);
                 e.Handled = true;
@@ -1140,6 +1244,24 @@ public sealed class TextBlockView : Grid, IBlockView
         Block.Indent = Math.Clamp(Block.Indent + delta, 0, 6);
         _host.ChangeType(this, Block.Type);
         _host.FormatChanged(this);
+    }
+
+    /// <summary>Tab / Shift+Tab in a code block: spaces at the caret, or indent / outdent the selected lines.</summary>
+    private void IndentCode(bool outdent)
+    {
+        var result = CodeIndent.Apply(Block.Text, SelectionStart, SelectionEnd, outdent);
+        if (result.Edits.Count == 0) return;
+        Doc.BeginUndoGroup();
+        try
+        {
+            foreach (var edit in result.Edits)
+                Doc.GetRange(edit.Position, edit.Position + edit.Remove).SetText(TextSetOptions.None, edit.Insert);
+        }
+        finally { Doc.EndUndoGroup(); }
+        Doc.Selection.SetRange(result.SelectionStart, result.SelectionEnd);
+        SyncFromEditor();
+        _lastText = Block.Text;
+        Changed();
     }
 
     private bool IsOnFirstLine()
