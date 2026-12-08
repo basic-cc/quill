@@ -51,10 +51,20 @@ Documents\Quill\
 - A `.quillnote` page is UTF-8 JSON: title, blocks and ink strokes. Notebooks and folders carry a hidden `.quill.json` (id, colour, order).
 - Pages saved by earlier test builds as `.quill` files are renamed to `.quillnote` the next time Quill starts.
 - Changes made in File Explorer (rename, move, copy, delete) are picked up immediately. Deleting inside Quill uses the Recycle Bin.
-- `%LOCALAPPDATA%\Quill\` holds settings, the search index (`index.db`) and the log. It is rebuilt from the files if deleted.
+- `%LOCALAPPDATA%\Quill\` holds settings and the search index (`index.db`). It is rebuilt from the files if deleted.
 - Upgrading from a build with `quill.db`: the first launch converts it to folders and files and keeps it as `quill-v1-before-folders.db`. Old backups still restore.
 
 Set the `QUILL_DATA` environment variable to keep notes, settings and index together in another folder.
+
+## Crash logs
+
+If Quill runs into an error, it saves a crash report in `%LOCALAPPDATA%\Quill\logs\` (the newest 20 are kept), next to
+`quill.log`, a small running log that rotates to `quill.old.log`. **Settings → Crash logs → View** lists them; select one
+and press **Copy report** to paste it into a bug report, or **Open folder** to find the file. If Quill closed because of an
+error, it tells you the next time it starts.
+
+Reports hold the error, its stack trace, the Quill and Windows versions and the last lines of the log. They never hold
+the text of your notes, your Windows user name is shortened to `%USERPROFILE%`, and nothing is sent anywhere.
 
 ## Handwriting recognition
 
