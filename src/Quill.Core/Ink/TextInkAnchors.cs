@@ -161,7 +161,8 @@ public sealed class TextInkAnchors
     /// The groups of blocks that writing over text has joined: blocks are in one group when ink tied to one reaches
     /// more than <see cref="MergeDepth"/> into the next, or when the area was stretched over the next block by hand
     /// (<paramref name="joinNext"/>, from <see cref="Block.JoinNext"/>). Returns a group number per block (-1 for
-    /// blocks in none). Drawing areas (not <see cref="AnchorSlot.Linkable"/>) never join a group.
+    /// blocks in none). Drawing areas (not <see cref="AnchorSlot.Linkable"/>) never join a group. A group with no
+    /// writing left in it (all erased) is no group: its blocks get -1, whatever <paramref name="joinNext"/> says.
     /// </summary>
     public int[] Groups(IReadOnlyList<Stroke> ink, IReadOnlyList<AnchorSlot> slots, IReadOnlyList<bool>? joinNext = null)
     {
@@ -181,7 +182,24 @@ public sealed class TextInkAnchors
             for (int i = Math.Min(a, r.First); i < Math.Max(a, r.Last); i++)
                 if (slots[i].Linkable && slots[i + 1].Linkable) links[i] = true;
         }
-        return Number(links, hasInk, slots.Count);
+        var groups = Number(links, hasInk, slots.Count);
+        var withInk = new HashSet<int>();
+        for (int i = 0; i < groups.Length; i++) if (hasInk[i]) withInk.Add(groups[i]);
+        for (int i = 0; i < groups.Length; i++) if (groups[i] >= 0 && !withInk.Contains(groups[i])) groups[i] = -1;
+        return groups;
+    }
+
+    /// <summary>
+    /// Blocks whose <see cref="Block.JoinNext"/> no longer joins anything because the area's writing is all gone
+    /// (indices, given the <paramref name="groups"/> from <see cref="Groups"/>). Clearing them keeps an old, emptied
+    /// area from coming back when something new is written there.
+    /// </summary>
+    public static List<int> StaleJoins(int[] groups, IReadOnlyList<bool> joinNext)
+    {
+        var stale = new List<int>();
+        for (int i = 0; i < joinNext.Count && i < groups.Length; i++)
+            if (joinNext[i] && !(i + 1 < groups.Length && groups[i] >= 0 && groups[i] == groups[i + 1])) stale.Add(i);
+        return stale;
     }
 
     /// <summary>Widens the run of blocks <paramref name="first"/>..<paramref name="last"/> to the whole groups at its ends, for the border.</summary>
