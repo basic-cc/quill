@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Easier code blocks
+- Code in code blocks is a little smaller, so more of each line fits.
+- Tab indents code instead of jumping to the language picker. Shift+Tab outdents, and both work on several selected lines at once.
+
 ## 2026-12-06 · v1.0.0 — the first release
 - A stylus-first notebook for Windows. Type by default; touch the pen to the page and it writes, below a block, between blocks or right on top of your text.
 - Drawing areas open where the pen lands and grow as you write. Ink near an area joins it, and areas you write across become one. Tap the + at an area's bottom edge for more room.
