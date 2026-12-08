@@ -123,10 +123,11 @@ public static class PagePreview
                         if (b.Checked)
                         {
                             using var tick = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.8f, Color = new SKColor(0xFF2563EB), StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
-                            using var path = new SKPath();
-                            path.MoveTo(x + 3.5f, _y + 9.5f);
-                            path.LineTo(x + 6, _y + 12.5f);
-                            path.LineTo(x + 10.5f, _y + 6.5f);
+                            using var builder = new SKPathBuilder();
+                            builder.MoveTo(x + 3.5f, _y + 9.5f);
+                            builder.LineTo(x + 6, _y + 12.5f);
+                            builder.LineTo(x + 10.5f, _y + 6.5f);
+                            using var path = builder.Detach();
                             _c.DrawPath(path, tick);
                         }
                         Text(b.Text, Sans, 13, b.Checked ? Muted : Ink, x + 20, ContentW - indent - 20, 1.4f);
@@ -323,8 +324,9 @@ public static class PagePreview
             if (s.Fill != 0 && s.IsClosedShape)
             {
                 using var fill = new SKPaint { IsAntialias = true, Color = new SKColor(s.Fill), Style = SKPaintStyle.Fill };
-                using var shape = new SKPath();
-                shape.AddPoly(s.Points.Select(p => new SKPoint(p.X, p.Y)).ToArray(), close: true);
+                using var builder = new SKPathBuilder();
+                builder.AddPoly(s.Points.Select(p => new SKPoint(p.X, p.Y)).ToArray(), close: true);
+                using var shape = builder.Detach();
                 c.DrawPath(shape, fill);
             }
             if (s.Points.Count == 1)
@@ -337,8 +339,9 @@ public static class PagePreview
             if (s.Uniform || s.Tool == StrokeTool.Highlighter)
             {
                 using var pen = new SKPaint { IsAntialias = true, Color = color, Style = SKPaintStyle.Stroke, StrokeWidth = s.Width, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
-                using var path = new SKPath();
-                path.AddPoly(s.Points.Select(p => new SKPoint(p.X, p.Y)).ToArray(), close: false);
+                using var builder = new SKPathBuilder();
+                builder.AddPoly(s.Points.Select(p => new SKPoint(p.X, p.Y)).ToArray(), close: false);
+                using var path = builder.Detach();
                 c.DrawPath(path, pen);
                 return;
             }
