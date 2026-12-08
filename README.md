@@ -41,6 +41,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
 - **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quillnote` file. Browse, copy or sync them in File Explorer, with a picture of the page as the file's thumbnail and in the preview pane.
 - **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
+- **Works with Google Drive, OneDrive and Dropbox.** Move your notes folder into one from Settings to sync between PCs. Edits made on two PCs at once are both kept.
 
 ## Pen
 

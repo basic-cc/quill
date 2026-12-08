@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.XamlTypeInfo;
 using Quill.Core;
 using Quill.Core.Backup;
+using Quill.Core.Diagnostics;
+using Quill.Core.Storage;
 
 namespace Quill.App;
 
@@ -17,15 +19,20 @@ public sealed class App : Application, IXamlMetadataProvider
 
     public static Library Library { get; private set; } = null!;
     public static BackupService Backups { get; private set; } = null!;
+
+    /// <summary>False when QUILL_DATA pins everything to one folder (tests).</summary>
+    public static bool CanChangeNotesFolder { get; private set; }
     public static MainWindow? Window { get; private set; }
 
     public App()
     {
         UnhandledException += (_, e) =>
         {
-            Log("Unhandled: " + e.Exception);
+            // Errors on the UI thread (event handlers, async void code). Quill keeps running; the report is saved so
+            // it can be looked at in Settings → Crash logs.
+            CrashLog.WriteCrash(e.Exception, "UI thread", fatal: false);
             e.Handled = true;
-            Window?.ShowMessage("Something went wrong: " + e.Message, InfoBarSeverity.Error);
+            Window?.ShowMessage($"Something went wrong: {e.Message.TrimEnd('.')}. A crash log was saved (Settings → Crash logs).", InfoBarSeverity.Error);
         };
     }
 
@@ -39,11 +46,15 @@ public sealed class App : Application, IXamlMetadataProvider
         // the search index stay in %LOCALAPPDATA%\Quill, where older versions kept the database (migrated on first run).
         if (Environment.GetEnvironmentVariable("QUILL_DATA") is { Length: > 0 } custom)
         {
-            _logFolder = custom;
             Library = new Library(custom, Path.Combine(custom, Library.HiddenFolderName, "cache"), legacyPath: custom);
         }
         else
-            Library = new Library(Library.DefaultRoot, Library.DefaultDataPath, legacyPath: Library.DefaultDataPath);
+        {
+            // The notes folder can be moved in Settings (e.g. into Google Drive); the choice is kept in the local data folder.
+            CanChangeNotesFolder = true;
+            Library = new Library(NotesFolder.Resolve(Library.DefaultDataPath, Library.DefaultRoot), Library.DefaultDataPath,
+                legacyPath: Library.DefaultDataPath);
+        }
         Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
         Library.Store.PreviewError = ex => Log("Page preview not drawn: " + ex.GetType().Name + ": " + ex.Message);
         Backups = new BackupService(Library);
@@ -78,17 +89,8 @@ public sealed class App : Application, IXamlMetadataProvider
         });
     }
 
-    private static string? _logFolder;
-
-    public static void Log(string message)
-    {
-        try
-        {
-            var path = Path.Combine(_logFolder ?? Library?.DataPath ?? Path.GetTempPath(), "quill.log");
-            File.AppendAllText(path, $"{DateTime.Now:O} {message}{Environment.NewLine}");
-        }
-        catch { /* logging must never throw */ }
-    }
+    /// <summary>Adds a line to the app log (logs\quill.log, shown in Settings → Crash logs). Never throws.</summary>
+    public static void Log(string message) => CrashLog.Log(message);
 
     public IXamlType GetXamlType(Type type) => _metadata.GetXamlType(type);
     public IXamlType GetXamlType(string fullName) => _metadata.GetXamlType(fullName);
