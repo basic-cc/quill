@@ -33,7 +33,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -66,8 +66,36 @@ public sealed class PageEditor : Grid, IBlockHost
     private Point _penGripStart;
     private bool _penGripMoved;
     private int _shapeTargetsKey;
-    /// <summary>The overlay reaches this far past the column on each side, so ink there still shows.</summary>
-    private const double OverlayBleed = 160;
+    /// <summary>
+    /// The overlay reaches this far past the column on each side, so ink there still shows. Writing over text can use
+    /// the full width of the window, up to this far out (so pages look the same on every screen and zoom).
+    /// </summary>
+    private const double OverlayBleed = 400;
+
+    // Write-over-text ink follows the blocks it was written over (see TextInkAnchors and ReconcileInk).
+    private readonly TextInkAnchors _inkAnchors = new();
+    /// <summary>Blocks being deleted on purpose: their write-over ink leaves with them (and comes back on undo).</summary>
+    private readonly HashSet<string> _deletingBlocks = new();
+    private bool _reconcileQueued;
+    /// <summary>The run of blocks (indices) outlined while writing over text, or null.</summary>
+    private (int First, int Last)? _inkBorder;
+    private readonly DispatcherQueueTimer _inkBorderTimer;
+    // Dragging a group of blocks joined by writing over text: all of them move together.
+    private List<IBlockView>? _dragGroup;
+    // Writing areas (blocks with writing over them, and what they're joined to): a grip each, always showing, that
+    // drags the whole area; an outline that only shows while the pointer is over the area; and its top and bottom
+    // edges, which drag to take in more blocks or fewer (snapping to block edges).
+    private readonly Canvas _areaLayer = new() { Background = null };
+    private readonly Dictionary<IBlockView, BlockHandle> _areaGrips = new();
+    private readonly AreaEdgeTarget _topEdgeTarget, _bottomEdgeTarget;
+    private (int First, int Last)? _hoverArea;
+    /// <summary>Which edge of the hovered area the pointer is on: 0 none, 1 top, 2 bottom.</summary>
+    private int _hoverEdge;
+    private sealed record EdgeDrag(int First, int Last, bool Top, List<int> Stops, int Target);
+    private EdgeDrag? _edgeDrag;
+    /// <summary>Bumped on every edit, so the cached list of writing areas is worked out again.</summary>
+    private int _areaVersion;
+    private (int Version, int Ink, int Blocks, List<(int First, int Last)> Areas)? _areaCache;
     private double _wheelTarget = double.NaN;
     /// <summary>Where an animated zoom is heading (NaN when idle), so quick wheel notches build on each other.</summary>
     private double _zoomTarget = double.NaN, _zoomTargetH, _zoomTargetV;
@@ -251,6 +279,8 @@ public sealed class PageEditor : Grid, IBlockHost
 
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
+        // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
+        _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
         _bottomSpacer = new Border { Height = 420, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
@@ -342,6 +372,13 @@ public sealed class PageEditor : Grid, IBlockHost
         Canvas.SetZIndex(_handleTargets, 12);
         _column.Children.Add(_handleTargets);
         SetRowSpan(_handleTargets, 4);
+        Canvas.SetZIndex(_areaLayer, 12);
+        _column.Children.Add(_areaLayer);
+        SetRowSpan(_areaLayer, 4);
+        _topEdgeTarget = new AreaEdgeTarget(this, top: true);
+        _bottomEdgeTarget = new AreaEdgeTarget(this, top: false);
+        _areaLayer.Children.Add(_topEdgeTarget);
+        _areaLayer.Children.Add(_bottomEdgeTarget);
         Canvas.SetZIndex(_dropLine, 13);
         _column.Children.Add(_dropLine);
         SetRowSpan(_dropLine, 4);
@@ -432,6 +469,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _inkLayoutTimer.Interval = TimeSpan.FromSeconds(1.5);
         _inkLayoutTimer.IsRepeating = false;
         _inkLayoutTimer.Tick += (_, _) => SaveInkLayout();
+
+        // The outline around the text being written over stays a moment after the pen lifts.
+        _inkBorderTimer = dq.CreateTimer();
+        _inkBorderTimer.Interval = TimeSpan.FromMilliseconds(900);
+        _inkBorderTimer.IsRepeating = false;
+        _inkBorderTimer.Tick += (_, _) => { if (_dragGroup is null && _gesture == Gesture.None) SetInkBorder(null); };
 
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
@@ -689,6 +732,17 @@ public sealed class PageEditor : Grid, IBlockHost
         ClearSelection();
         Undo.Clear();
         _page = page;
+        // The page's write-over ink matches the layout it was saved with; once this page is laid out, any difference
+        // (text that wraps differently now, a block that changed size) moves the ink with its block.
+        _inkAnchors.Reset(page is { Blocks.Count: > 0 } && page.Blocks.All(b => b.Layout is not null)
+            ? page.Blocks.Select(b => new AnchorSlot(b.Id, b.Layout!.Value, b.Type != BlockType.Ink)).ToList()
+            : null);
+        _deletingBlocks.Clear();
+        _inkBorder = null;
+        _dragGroup = null;
+        _hoverArea = null;
+        _edgeDrag = null;
+        _areaCache = null;
         _loading = true;
         _blocksPanel.Children.Clear();
         _views.Clear();
@@ -765,6 +819,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     public void MarkDirty()
     {
+        _areaVersion++;
         if (_loading || _page is null) return;
         _dirty = true;
         _saveTimer.Stop();
@@ -819,31 +874,92 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>
     /// Stores each block's slot in the column (<see cref="Block.Layout"/>) on pages with write-over-text ink, which is
     /// kept in column coordinates; PDF export and the Explorer preview use it to put that ink over the same blocks.
+    /// The ink is brought in line with the layout first, so the two always match in the file.
     /// Returns true if anything changed. Does nothing until every block has been laid out.
     /// </summary>
     private bool RecordInkLayout()
     {
+        ReconcileInk();
         if (_page is null || _page.Annotations.Count == 0 || _views.Count == 0) return false;
-        var slots = new List<EditorSlot>(_views.Count);
+        // The layout the ink was last brought in line with (not a fresher one it hasn't followed yet), so that when
+        // the page is opened again the ink moves by exactly what changed since.
+        if (_inkAnchors.Layout is not { } layout) return false;
+        var slots = new Dictionary<string, EditorSlot>();
+        foreach (var a in layout) slots[a.Id] = a.Slot;
+        var changed = false;
         foreach (var v in _views)
         {
-            var el = v.Element;
-            if (!el.IsLoaded) return false;
-            Rect r;
-            try { r = BoundsInColumn(el); }
-            catch { return false; }
-            var m = el.Margin;
-            slots.Add(new EditorSlot(r.Top - m.Top, r.Height + m.Top + m.Bottom));
-        }
-        var changed = false;
-        for (int i = 0; i < _views.Count; i++)
-        {
-            var block = _views[i].Block;
-            if (block.Layout is { } old && Math.Abs(old.Top - slots[i].Top) < 0.5 && Math.Abs(old.Height - slots[i].Height) < 0.5) continue;
-            block.Layout = slots[i];
+            var block = v.Block;
+            if (!slots.TryGetValue(block.Id, out var slot)) continue;
+            if (block.Layout is { } old && Math.Abs(old.Top - slot.Top) < 0.5 && Math.Abs(old.Height - slot.Height) < 0.5) continue;
+            block.Layout = slot;
             changed = true;
         }
         return changed;
+    }
+
+    /// <summary>
+    /// Where each block sits in the column: its slot (margins included), stacked from the top of the blocks panel.
+    /// Layout positions, not animated ones, so a block easing into place doesn't drag ink along mid-animation.
+    /// Null until every block has been laid out.
+    /// </summary>
+    private List<AnchorSlot>? CurrentSlots()
+    {
+        if (_views.Count == 0 || !_blocksPanel.IsLoaded) return null;
+        double top;
+        try { top = _blocksPanel.TransformToVisual(_column).TransformPoint(new Point(0, 0)).Y; }
+        catch { return null; }
+        var slots = new List<AnchorSlot>(_views.Count);
+        foreach (var v in _views)
+        {
+            var el = v.Element;
+            if (!el.IsLoaded) return null;
+            var m = el.Margin;
+            var h = el.Visibility == Visibility.Visible ? el.ActualHeight + m.Top + m.Bottom : 0;
+            slots.Add(new AnchorSlot(v.Block.Id, new EditorSlot(top, h), v is not InkBlockView));
+            top += h;
+        }
+        return slots;
+    }
+
+    /// <summary>
+    /// Moves write-over-text ink with the blocks it was written over, after anything changed their layout. Ink on
+    /// blocks deleted on purpose (<see cref="_deletingBlocks"/>) is set aside, and comes back if the block does.
+    /// </summary>
+    /// <param name="force">Also when the page has no such ink yet, so the next stroke starts from the current layout.</param>
+    private void ReconcileInk(bool force = false)
+    {
+        if (_page is null || _loading) return;
+        if (!force && _page.Annotations.Count == 0 && !_inkAnchors.HasDetached && _inkAnchors.Layout is not null)
+        {
+            _deletingBlocks.Clear();
+            return;
+        }
+        if (CurrentSlots() is not { } slots)
+        {
+            // Some block isn't laid out yet (just inserted): try again once it is.
+            if (!_reconcileQueued)
+            {
+                _reconcileQueued = true;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _reconcileQueued = false; ReconcileInk(force); });
+            }
+            return;
+        }
+        var layoutChanged = !TextInkAnchors.SameLayout(_inkAnchors.Layout, slots);
+        if (!layoutChanged && _deletingBlocks.Count == 0) return;
+        var moved = _inkAnchors.Update(_page.Annotations, slots, _deletingBlocks);
+        _deletingBlocks.Clear();
+        if (moved && _selection.Any(x => ReferenceEquals(x.Owner, _page.Annotations))) ClearSelection();
+        // The outline and the areas' grips follow the blocks too (they're placed when the overlay redraws).
+        if (moved || _inkBorder is not null || _hoverArea is not null || _areaGrips.Count > 0) _overlay.Invalidate();
+    }
+
+    /// <summary>Ties write-over strokes that were just drawn, moved or resized to the block under them now.</summary>
+    private void RelocateInk(IEnumerable<(List<Stroke> Owner, Stroke Stroke)> strokes)
+    {
+        if (_page is null) return;
+        var anns = _page.Annotations;
+        _inkAnchors.Relocate(strokes.Where(x => ReferenceEquals(x.Owner, anns)).Select(x => x.Stroke));
     }
 
     /// <summary>Draws the preview pictures of pages saved since their last one, on a background thread.</summary>
@@ -902,9 +1018,9 @@ public sealed class PageEditor : Grid, IBlockHost
         if (i < 0) return;
         ClearSelection();
         var block = ink.Block;
-        RemoveBlock(ink);
+        DeleteBlockWithInk(ink);
         Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
-                  () => { if (ViewFor(block) is { } v) RemoveBlock(v); });
+                  () => { if (ViewFor(block) is { } v) DeleteBlockWithInk(v); });
         FocusInk();
     }
 
@@ -1155,6 +1271,8 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         var i = IndexOf(view);
         if (i < 0) return;
+        // A writing area stretched across this block now stretches from the block above to the one below.
+        if (i > 0) _views[i - 1].Block.JoinNext &= view.Block.JoinNext;
         _views.RemoveAt(i);
         _blocksPanel.Children.RemoveAt(i);
         if (_focused == view) _focused = null;
@@ -1218,6 +1336,7 @@ public sealed class PageEditor : Grid, IBlockHost
             Spans = afterSpans,
             Align = t is BlockType.Code or BlockType.Math ? default : b.Align,
             LineSpacing = b.LineSpacing,
+            JoinNext = b.JoinNext, // the second half stays in the same writing area
         };
         var nv = (TextBlockView)InsertBlockAt(IndexOf(view) + 1, next);
         nv.DispatcherQueue.TryEnqueue(() => nv.FocusText(false));
@@ -1236,6 +1355,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 ? Quill.Core.Text.RichText.Concat(pt.Block.Spans, caret, view.Block.Spans)
                 : new List<Quill.Core.Text.TextSpan>();
             pt.SetText(pt.Block.Text + view.Block.Text, spans);
+            pt.Block.JoinNext = view.Block.JoinNext; // the joined text keeps the lower block's place in a writing area
             RemoveBlock(view);
             pt.FocusText(caret: caret);
         }
@@ -1340,12 +1460,21 @@ public sealed class PageEditor : Grid, IBlockHost
         var i = IndexOf(view);
         if (i < 0) return;
         var block = view.Block;
-        RemoveBlock(view);
-        if (block.Type is BlockType.Image or BlockType.Divider)
+        // Writing over the block leaves with it; undo brings both back (text blocks too, when they had writing on them).
+        var hadInk = _page is not null && _inkAnchors.HasInk(block.Id, _page.Annotations);
+        DeleteBlockWithInk(view);
+        if (block.Type is BlockType.Image or BlockType.Divider || hadInk)
             Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
-                      () => { if (ViewFor(block) is { } v) RemoveBlock(v); });
+                      () => { if (ViewFor(block) is { } v) DeleteBlockWithInk(v); });
         if (i > 0 && i - 1 < _views.Count) FocusNeighbour(_views[i - 1], 0, true);
         if (i > 0 && i - 1 < _views.Count && _views[i - 1] is TextBlockView t) t.FocusText();
+    }
+
+    /// <summary>Removes a block on purpose: write-over ink tied to it is set aside with it (see ReconcileInk).</summary>
+    private void DeleteBlockWithInk(IBlockView view)
+    {
+        _deletingBlocks.Add(view.Block.Id);
+        RemoveBlock(view);
     }
 
     public void InsertBlockAfter(IBlockView view, Block block, bool focus)
@@ -1464,10 +1593,13 @@ public sealed class PageEditor : Grid, IBlockHost
         if (i < 0) return;
         to = Math.Clamp(to, 0, _views.Count - 1);
         if (to == i) return;
+        // Writing areas stretched by hand close up behind the block, and one it lands inside takes it in.
+        if (i > 0) _views[i - 1].Block.JoinNext &= view.Block.JoinNext;
         _views.RemoveAt(i);
         _blocksPanel.Children.RemoveAt(i);
         _views.Insert(to, view);
         _blocksPanel.Children.Insert(to, view.Element);
+        view.Block.JoinNext = to > 0 && _views[to - 1].Block.JoinNext;
         Renumber();
         MarkDirty();
     }
@@ -1480,8 +1612,28 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_dragView is not null) EndBlockDrag();
         _dragView = view;
         _dropIndex = -1;
-        view.Element.Opacity = 0.45;
+        _dragGroups = InkGroups();
+        // Blocks joined by writing over text move as one, so the writing stays whole.
+        var i = IndexOf(view);
+        var (first, last) = _dragGroups is { } g ? TextInkAnchors.Extend(g, i, i) : (i, i);
+        _dragGroup = _views.GetRange(first, last - first + 1);
+        foreach (var v in _dragGroup) v.Element.Opacity = 0.45;
+        if (_dragGroup.Count > 1)
+        {
+            _inkBorderTimer.Stop();
+            SetInkBorder((first, last));
+        }
     }
+
+    /// <summary>The group number of each block joined by writing over text (see TextInkAnchors.Groups), or null.</summary>
+    private int[]? InkGroups()
+    {
+        if (_page is null || (_page.Annotations.Count == 0 && !_views.Any(v => v.Block.JoinNext))) return null;
+        ReconcileInk();
+        return CurrentSlots() is { } slots ? _inkAnchors.Groups(_page.Annotations, slots, JoinFlags()) : null;
+    }
+
+    private int[]? _dragGroups;
 
     public void ContinueBlockDrag(PointerRoutedEventArgs e) =>
         DragBlockTo(e.GetCurrentPoint(_column).Position.Y, e.GetCurrentPoint(_scroll).Position.Y);
@@ -1503,13 +1655,18 @@ public sealed class PageEditor : Grid, IBlockHost
             var r = BoundsInColumn(_views[k].Element);
             if (y < r.Top + r.Height / 2) break;
         }
-        _dropIndex = k;
-        var from = IndexOf(_dragView);
-        if (k == from || k == from + 1)
+        var from = IndexOf(_dragGroup?[0] ?? _dragView);
+        var count = _dragGroup?.Count ?? 1;
+        // Right where it already is, or between two blocks joined by writing over text (it would land under the writing).
+        var g = _dragGroups;
+        var insideGroup = g is not null && k > 0 && k < g.Length && g[k - 1] >= 0 && g[k - 1] == g[k];
+        if ((k >= from && k <= from + count) || insideGroup)
         {
-            _dropLine.Visibility = Visibility.Collapsed; // right where it already is
+            _dropIndex = -1;
+            _dropLine.Visibility = Visibility.Collapsed;
             return;
         }
+        _dropIndex = k;
         var lineY = k < _views.Count ? BoundsInColumn(_views[k].Element).Top : BoundsInColumn(_views[^1].Element).Bottom;
         _dropLine.Margin = new Thickness(0, lineY - _column.Padding.Top - 1.5, 0, 0);
         _dropLine.Visibility = Visibility.Visible;
@@ -1519,17 +1676,46 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         var view = _dragView;
         if (view is null) return;
+        var group = _dragGroup ?? new List<IBlockView> { view };
         _dragView = null;
-        view.Element.Opacity = 1;
+        _dragGroup = null;
+        _dragGroups = null;
+        foreach (var v in group) v.Element.Opacity = 1;
         _dropLine.Visibility = Visibility.Collapsed;
-        var from = IndexOf(view);
+        if (_inkBorder is not null) _inkBorderTimer.Start();
+        var from = IndexOf(group[0]);
         var k = _dropIndex;
         _dropIndex = -1;
         if (from < 0 || k < 0) return;
-        var to = k > from ? k - 1 : k;
+        var to = k > from ? k - group.Count : k;
         if (to == from) return;
-        MoveTo(view, to);
-        Undo.Push(() => MoveTo(view, from), () => MoveTo(view, to));
+        MoveGroupTo(group, to);
+        if (_inkBorder is not null) _inkBorder = (to, to + group.Count - 1);
+        Undo.Push(() => MoveGroupTo(group, from), () => MoveGroupTo(group, to));
+    }
+
+    /// <summary>
+    /// Puts a run of blocks at position <paramref name="to"/> (an index into the blocks as they are after the run is
+    /// taken out), keeping their order. Write-over ink follows once they're laid out (ReconcileInk).
+    /// </summary>
+    private void MoveGroupTo(IReadOnlyList<IBlockView> group, int to)
+    {
+        if (group.Count == 1) { MoveTo(group[0], to); return; }
+        if (group.Any(v => IndexOf(v) < 0)) return;
+        foreach (var v in group)
+        {
+            var i = IndexOf(v);
+            _views.RemoveAt(i);
+            _blocksPanel.Children.RemoveAt(i);
+        }
+        to = Math.Clamp(to, 0, _views.Count);
+        for (int j = 0; j < group.Count; j++)
+        {
+            _views.Insert(to + j, group[j]);
+            _blocksPanel.Children.Insert(to + j, group[j].Element);
+        }
+        Renumber();
+        MarkDirty();
     }
 
     private static bool IsInGrip(object? source)
@@ -1542,6 +1728,13 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>The block whose grip is showing under <paramref name="p"/> (column coordinates), for the pen.</summary>
     private IBlockView? BlockGripAt(StrokePoint p)
     {
+        foreach (var (v, grip) in _areaGrips)
+        {
+            if (!grip.IsShown || grip.ActualWidth <= 0 || IndexOf(v) < 0) continue;
+            var r = BoundsInColumn(grip);
+            const double slack = 4;
+            if (p.X >= r.Left - slack && p.X <= r.Right + slack && p.Y >= r.Top - slack && p.Y <= r.Bottom + slack) return v;
+        }
         foreach (var v in _views)
         {
             var h = v.Handle;
@@ -1620,6 +1813,14 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
 
         // Buttons and grips inside the page: the pen lands on this input layer, not on them, so route it by hand.
+        if (PenAreaEdgeAt(p) is { } edgeTop)
+        {
+            Capture(e, pp);
+            _gesture = Gesture.AreaEdge;
+            BeginAreaEdge(edgeTop);
+            e.Handled = true;
+            return;
+        }
         if (BlockGripAt(p) is { } gripView)
         {
             Capture(e, pp);
@@ -1684,6 +1885,7 @@ public sealed class PageEditor : Grid, IBlockHost
             _shapeStart = p;
             _live.Add(p);
             _toolbar.CollapseForWriting();
+            BeginInkBorder();
         }
         e.Handled = true;
         _overlay.Invalidate();
@@ -2048,6 +2250,7 @@ public sealed class PageEditor : Grid, IBlockHost
             v.Handle.SetEditorHover(hovered);
             if (v is InkBlockView ink) ink.SetHovered(inside);
         }
+        UpdateAreaHover(p);
     }
 
     private Action? FooterActionAt(StrokePoint p)
@@ -2077,6 +2280,11 @@ public sealed class PageEditor : Grid, IBlockHost
     private void ContinueInput(PointerRoutedEventArgs e)
     {
         if (_gesture == Gesture.None || e.Pointer.PointerId != _pointerId) return;
+        if (_gesture == Gesture.AreaEdge)
+        {
+            DragAreaEdge(e.GetCurrentPoint(_column).Position.Y);
+            return;
+        }
         if (_gesture == Gesture.BlockDrag)
         {
             var at = e.GetCurrentPoint(_column).Position;
@@ -2156,6 +2364,7 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         _lastPoint = cur.Position;
         e.Handled = true;
+        if (_borderGroups is not null && UpdateInkBorder()) { _overlay.Invalidate(); return; }
         // Plain writing only adds segments at the end of the live stroke: redraw just the box around them instead of the
         // whole page of ink, many times a second. Everything else (shapes, lasso, erasing, moving) redraws it all.
         if (_gesture == Gesture.Stroke && _liveStroke is not null && liveBefore > 0)
@@ -2163,6 +2372,329 @@ public sealed class PageEditor : Grid, IBlockHost
             if (_live.Count > liveBefore) InvalidateLive(liveBefore - 1);
         }
         else _overlay.Invalidate();
+    }
+
+    // =====================================================================================  the outline while writing over text
+
+    /// <summary>Groups of blocks joined by writing over text, taken when a write-over stroke starts (null otherwise).</summary>
+    private int[]? _borderGroups;
+
+    /// <summary>Starts outlining the text under the pen, when the pen writes over text.</summary>
+    private void BeginInkBorder()
+    {
+        _borderGroups = null;
+        if (!Tools.WriteOverText || _page is null || _gesture is not (Gesture.Stroke or Gesture.Shape)) return;
+        ReconcileInk(force: true);
+        if (_inkAnchors.Layout is not { Count: > 0 } slots || slots.Count != _views.Count) return;
+        _borderGroups = _inkAnchors.Groups(_page.Annotations, slots, JoinFlags());
+        _inkBorderTimer.Stop();
+        UpdateInkBorder();
+    }
+
+    /// <summary>
+    /// Outlines the blocks the live stroke is over: the block it started on, any block it has reached well into
+    /// (crossing into the next block joins the two), and blocks already joined to those by earlier writing.
+    /// Stops at drawing areas and at the page title. Returns true if the outline changed.
+    /// </summary>
+    private bool UpdateInkBorder()
+    {
+        if (_borderGroups is not { } groups || _inkAnchors.Layout is not { } layout || layout.Count != groups.Length || _live.Count == 0)
+            return false;
+        var slots = layout.Select(x => x.Slot).ToList();
+        var start = TextInkAnchors.Locate(new Stroke { Points = { _live[0] } }, slots);
+        if (start < 0 || !layout[start].Linkable) return SetInkBorder(null);
+        float top = float.MaxValue, bottom = float.MinValue;
+        foreach (var p in _live) { top = MathF.Min(top, p.Y); bottom = MathF.Max(bottom, p.Y); }
+        int first = start, last = start;
+        if (TextInkAnchors.Reach(top, bottom, slots) is { } reach)
+        {
+            // Only blocks next to each other count, up to a drawing area.
+            for (int i = start - 1; i >= reach.First && layout[i].Linkable; i--) first = i;
+            for (int i = start + 1; i <= reach.Last && layout[i].Linkable; i++) last = i;
+        }
+        return SetInkBorder(TextInkAnchors.Extend(groups, first, last));
+    }
+
+    private bool SetInkBorder((int First, int Last)? border)
+    {
+        if (_inkBorder == border) return false;
+        _inkBorder = border;
+        _overlay.Invalidate();
+        return true;
+    }
+
+    /// <summary>Which blocks have their writing area stretched over the next block by hand, in page order.</summary>
+    private List<bool> JoinFlags() => _views.Select(v => v.Block.JoinNext).ToList();
+
+    /// <summary>The writing areas on the page (first and last block index of each), worked out again after each edit.</summary>
+    private List<(int First, int Last)> InkAreas()
+    {
+        if (_page is null) return new();
+        var key = (_areaVersion, _page.Annotations.Count, _views.Count);
+        if (_areaCache is { } c && (c.Version, c.Ink, c.Blocks) == key) return c.Areas;
+        if (_page.Annotations.Count == 0 && !_views.Any(v => v.Block.JoinNext))
+        {
+            _areaCache = (key.Item1, key.Item2, key.Item3, new());
+            return _areaCache.Value.Areas;
+        }
+        if (CurrentSlots() is not { } slots) return _areaCache?.Areas ?? new();
+        var areas = TextInkAnchors.Areas(_inkAnchors.Groups(_page.Annotations, slots, JoinFlags()));
+        _areaCache = (key.Item1, key.Item2, key.Item3, areas);
+        return areas;
+    }
+
+    /// <summary>Top and bottom (column coordinates) of the outline round blocks first..last.</summary>
+    private static (double Top, double Bottom) OutlineSpan(List<AnchorSlot> slots, int first, int last)
+    {
+        const double outside = 2; // a little beyond the blocks' edges, short of the 4 DIP padding round the next block's text
+        return (slots[first].Slot.Top - outside, slots[last].Slot.Bottom + outside);
+    }
+
+    /// <summary>Left and right (column coordinates) of outlines: the window's width, at most <see cref="OverlayBleed"/> past the column.</summary>
+    private (double Left, double Right)? OutlineWidth()
+    {
+        Rect view;
+        try { view = _scroll.TransformToVisual(_column).TransformBounds(new Rect(0, 0, _scroll.ViewportWidth, _scroll.ViewportHeight)); }
+        catch { return null; }
+        var inset = 6 / Math.Max(0.25f, _scroll.ZoomFactor);
+        var left = Math.Max(view.Left + inset, -OverlayBleed + 2);
+        var right = Math.Min(view.Right - inset, _column.ActualWidth + OverlayBleed - 2);
+        return right > left ? (left, right) : null;
+    }
+
+    /// <summary>
+    /// The outline round a writing area. It only shows while the pointer is over the area (or the pen is writing in
+    /// it, or it's being dragged or stretched), and then only as a faint, see-through line. The edge under the
+    /// pointer gets a small handle to show it can be dragged.
+    /// </summary>
+    private void DrawInkBorder(Microsoft.Graphics.Canvas.CanvasDrawingSession ds)
+    {
+        (int First, int Last)? range = _edgeDrag is { } d
+            ? (d.Top ? d.Target : d.First, d.Top ? d.Last : d.Target)
+            : _inkBorder ?? (_hoverArea is { } h && InkAreas().Contains(h) ? h : null);
+        if (range is not { } b || CurrentSlots() is not { } slots || b.First < 0 || b.Last >= slots.Count || b.First > b.Last) return;
+        if (OutlineWidth() is not (var left, var right)) return;
+        var zoom = Math.Max(0.25f, _scroll.ZoomFactor);
+        var (top, bottom) = OutlineSpan(slots, b.First, b.Last);
+        var line = Microsoft.UI.ColorHelper.FromArgb(0x47, 0x80, 0x80, 0x80); // neutral grey, reads on light and dark pages
+        var strong = Microsoft.UI.ColorHelper.FromArgb(0x8C, 0x80, 0x80, 0x80);
+        ds.DrawRoundedRectangle(new Rect(left, top, right - left, bottom - top), 6, 6, line, 1f / zoom);
+
+        // Edge handles: on the edge being dragged, or the one under the pointer.
+        var edge = _edgeDrag is { } dd ? (dd.Top ? 1 : 2) : _inkBorder is null ? _hoverEdge : 0;
+        if (edge == 0) return;
+        var y = edge == 1 ? top : bottom;
+        ds.DrawLine((float)left + 6, (float)y, (float)right - 6, (float)y, strong, 1.5f / zoom);
+        var mid = (left + right) / 2;
+        ds.FillRoundedRectangle(new Rect(mid - 14, y - 2, 28, 4), 2, 2, strong);
+    }
+
+    /// <summary>How close (DIPs) the pointer has to be to an area's edge to drag it.</summary>
+    private double EdgeGrab => 5 / Math.Max(0.25f, _scroll.ZoomFactor);
+
+    /// <summary>Tracks which writing area the pointer is over (and whether it's on an edge), for the outline.</summary>
+    private void UpdateAreaHover(StrokePoint? p)
+    {
+        if (_edgeDrag is not null) return;
+        (int First, int Last)? hover = null;
+        var edge = 0;
+        if (p is { } q && InkAreas() is { Count: > 0 } areas && CurrentSlots() is { } slots && slots.Count == _views.Count)
+        {
+            var grab = EdgeGrab;
+            foreach (var a in areas)
+            {
+                if (a.Last >= slots.Count) continue;
+                var (top, bottom) = OutlineSpan(slots, a.First, a.Last);
+                if (q.Y < top - grab || q.Y > bottom + grab) continue;
+                hover = a;
+                edge = Math.Abs(q.Y - top) <= grab ? 1 : Math.Abs(q.Y - bottom) <= grab ? 2 : 0;
+                break;
+            }
+        }
+        if (hover == _hoverArea && edge == _hoverEdge) return;
+        _hoverArea = hover;
+        _hoverEdge = edge;
+        _overlay.Invalidate();
+        SyncEdgeTargets();
+    }
+
+    /// <summary>
+    /// The edge a pen press starts dragging (true: top), or null. A pen near an edge is often just writing the next
+    /// line, so over the text it takes the small handle in the middle of the edge; beside the column, anywhere on it.
+    /// </summary>
+    private bool? PenAreaEdgeAt(StrokePoint p)
+    {
+        UpdateAreaHover(p);
+        if (_hoverEdge == 0 || _hoverArea is null || OutlineWidth() is not (var left, var right)) return null;
+        var mid = (left + right) / 2;
+        var onHandle = Math.Abs(p.X - mid) <= 24;
+        var besideColumn = p.X < 0 || p.X > _column.ActualWidth;
+        return onHandle || besideColumn ? _hoverEdge == 1 : null;
+    }
+
+    /// <summary>Starts dragging the top or bottom edge of the hovered writing area.</summary>
+    private void BeginAreaEdge(bool top)
+    {
+        if (_page is null || _hoverArea is not { } a || CurrentSlots() is not { } slots || a.Last >= slots.Count) return;
+        // Groups from the ink alone: the edge can't be pulled through writing that joins two blocks.
+        var inkGroups = _inkAnchors.Groups(_page.Annotations, slots);
+        var stops = TextInkAnchors.EdgeStops(slots, inkGroups, a.First, a.Last, top);
+        _edgeDrag = new EdgeDrag(a.First, a.Last, top, stops, top ? a.First : a.Last);
+        _inkBorderTimer.Stop();
+        _overlay.Invalidate();
+    }
+
+    /// <summary>Moves the dragged edge to the block edge nearest <paramref name="y"/> (column coordinates) that it can stop at.</summary>
+    private void DragAreaEdge(double y)
+    {
+        if (_edgeDrag is not { } d || CurrentSlots() is not { } slots) return;
+        var best = d.Target;
+        var bestDistance = double.MaxValue;
+        foreach (var k in d.Stops)
+        {
+            if (k >= slots.Count) continue;
+            var edgeY = d.Top ? slots[k].Slot.Top : slots[k].Slot.Bottom;
+            var dist = Math.Abs(edgeY - y);
+            if (dist < bestDistance) { bestDistance = dist; best = k; }
+        }
+        if (best == d.Target) return;
+        _edgeDrag = d with { Target = best };
+        _overlay.Invalidate();
+    }
+
+    /// <summary>Lets go of the dragged edge: the area now covers the blocks up to it (one undo step).</summary>
+    private void EndAreaEdge()
+    {
+        var d = _edgeDrag;
+        _edgeDrag = null;
+        _overlay.Invalidate();
+        if (d is null) return;
+        int newFirst = d.Top ? d.Target : d.First, newLast = d.Top ? d.Last : d.Target;
+        if ((newFirst, newLast) == (d.First, d.Last) || newLast >= _views.Count) return;
+        var blocks = _views.Select(v => v.Block).ToList();
+        var before = blocks.Select(b => b.JoinNext).ToList();
+        // Blocks inside the new edge join their neighbour below; at and past it they let go.
+        if (d.Top)
+            for (int i = Math.Min(d.First, newFirst); i < Math.Max(d.First, newFirst); i++) blocks[i].JoinNext = i >= newFirst;
+        else
+            for (int i = Math.Min(d.Last, newLast); i < Math.Max(d.Last, newLast); i++) blocks[i].JoinNext = i < newLast;
+        var after = blocks.Select(b => b.JoinNext).ToList();
+        void Set(List<bool> flags)
+        {
+            for (int i = 0; i < blocks.Count; i++) blocks[i].JoinNext = flags[i];
+            MarkDirty();
+            _overlay.Invalidate();
+        }
+        Set(after);
+        _hoverArea = (newFirst, newLast);
+        Undo.Push(() => Set(before), () => Set(after));
+        FocusInk();
+    }
+
+    /// <summary>Puts the mouse and touch targets for dragging edges over the hovered area's top and bottom.</summary>
+    private void SyncEdgeTargets()
+    {
+        void Hide(AreaEdgeTarget t) { if (t.Visibility != Visibility.Collapsed) t.Visibility = Visibility.Collapsed; }
+        if (_hoverArea is not { } a || Tools.DrawWithMouseAndTouch || CurrentSlots() is not { } slots || a.Last >= slots.Count
+            || OutlineWidth() is not (var left, var right))
+        {
+            if (_edgeDrag is null) { Hide(_topEdgeTarget); Hide(_bottomEdgeTarget); }
+            return;
+        }
+        var (top, bottom) = OutlineSpan(slots, a.First, a.Last);
+        var grab = EdgeGrab;
+        foreach (var (t, y) in new[] { (_topEdgeTarget, top), (_bottomEdgeTarget, bottom) })
+        {
+            t.Width = right - left;
+            t.Height = 2 * grab;
+            Canvas.SetLeft(t, left);
+            Canvas.SetTop(t, y - grab - _column.Padding.Top);
+            t.Visibility = Visibility.Visible;
+        }
+    }
+
+    /// <summary>Keeps one grip beside each writing area, always showing, that drags the whole area (writing and text).</summary>
+    private void SyncAreaGrips()
+    {
+        var areas = InkAreas();
+        var slots = areas.Count > 0 ? CurrentSlots() : null;
+        var keep = new HashSet<IBlockView>();
+        if (slots is not null && slots.Count == _views.Count)
+            foreach (var a in areas)
+            {
+                if (a.Last >= _views.Count) continue;
+                var view = _views[a.First];
+                keep.Add(view);
+                if (!_areaGrips.TryGetValue(view, out var grip))
+                {
+                    grip = new BlockHandle(view, this)
+                    {
+                        AlwaysVisible = true,
+                        GlyphBrush = Palette.Get("AccentTextFillColorPrimaryBrush"),
+                        Description = "Drag to move this writing and its text · Click for options",
+                    };
+                    _areaGrips[view] = grip;
+                    _areaLayer.Children.Add(grip);
+                }
+                // Left of the blocks' own grips, level with the first block's.
+                var x = -30.0;
+                var y = slots[a.First].Slot.Top - _column.Padding.Top + 6;
+                if (Canvas.GetLeft(grip) != x) Canvas.SetLeft(grip, x);
+                if (Math.Abs(Canvas.GetTop(grip) - y) > 0.25) Canvas.SetTop(grip, y);
+            }
+        foreach (var gone in _areaGrips.Keys.Where(v => !keep.Contains(v)).ToList())
+        {
+            _areaLayer.Children.Remove(_areaGrips[gone]);
+            _areaGrips.Remove(gone);
+        }
+    }
+
+    /// <summary>A strip over a writing area's top or bottom edge that the mouse or a finger drags to stretch the area.</summary>
+    private sealed class AreaEdgeTarget : Grid
+    {
+        private readonly PageEditor _editor;
+        private readonly bool _top;
+        private uint? _pointer;
+
+        public AreaEdgeTarget(PageEditor editor, bool top)
+        {
+            _editor = editor;
+            _top = top;
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            Visibility = Visibility.Collapsed;
+            ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
+            // A finger drags the edge instead of panning the page.
+            ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY;
+            AutomationProperties.SetName(this, top ? "Drag to stretch the writing area up" : "Drag to stretch the writing area down");
+            PointerPressed += (_, e) =>
+            {
+                if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen) return; // the pen goes through the input layer
+                if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+                _pointer = e.Pointer.PointerId;
+                CapturePointer(e.Pointer);
+                _editor.BeginAreaEdge(_top);
+                e.Handled = true;
+            };
+            PointerMoved += (_, e) =>
+            {
+                if (_pointer != e.Pointer.PointerId) return;
+                _editor.DragAreaEdge(e.GetCurrentPoint(_editor._column).Position.Y);
+                e.Handled = true;
+            };
+            PointerReleased += (_, e) => Finish(e);
+            PointerCanceled += (_, e) => Finish(e);
+            PointerCaptureLost += (_, e) => Finish(e);
+        }
+
+        private void Finish(PointerRoutedEventArgs e)
+        {
+            if (_pointer != e.Pointer.PointerId) return;
+            _pointer = null;
+            ReleasePointerCaptures();
+            _editor.EndAreaEdge();
+            _editor.SyncEdgeTargets();
+            e.Handled = true;
+        }
     }
 
     /// <summary>Redraws only the overlay area covering the live stroke from point <paramref name="from"/> on.</summary>
@@ -2251,6 +2783,9 @@ public sealed class PageEditor : Grid, IBlockHost
 
         switch (gesture)
         {
+            case Gesture.AreaEdge:
+                EndAreaEdge();
+                break;
             case Gesture.BlockDrag:
                 if (_penGripMoved) EndBlockDrag();
                 else if (_penGripView is { } tapped && IndexOf(tapped) >= 0) ShowBlockMenu(tapped, tapped.Handle); // a tap on the grip
@@ -2304,9 +2839,11 @@ public sealed class PageEditor : Grid, IBlockHost
                 {
                     var moved = _selection.ToList();
                     float dx = _moveDx, dy = _moveDy;
+                    var movedInk = moved.Select(m => (m.Owner, m.Stroke)).ToList();
+                    RelocateInk(movedInk);
                     Undo.Push(
-                        () => { foreach (var x in moved) InkGeometry.Translate(x.Stroke, -dx, -dy); RedrawAll(moved.Select(m => m.View)); },
-                        () => { foreach (var x in moved) InkGeometry.Translate(x.Stroke, dx, dy); RedrawAll(moved.Select(m => m.View)); });
+                        () => { foreach (var x in moved) InkGeometry.Translate(x.Stroke, -dx, -dy); RelocateInk(movedInk); RedrawAll(moved.Select(m => m.View)); },
+                        () => { foreach (var x in moved) InkGeometry.Translate(x.Stroke, dx, dy); RelocateInk(movedInk); RedrawAll(moved.Select(m => m.View)); });
                     foreach (var v in moved.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
                     MarkDirty();
                 }
@@ -2329,8 +2866,10 @@ public sealed class PageEditor : Grid, IBlockHost
                         foreach (var x in state) { x.Stroke.Points = new List<StrokePoint>(x.Points); x.Stroke.Width = x.Width; }
                         // Turn the frame back too, if the same ink is still selected.
                         if (_selection.Count == state.Count && _selection.All(sel => state.Any(x => x.Stroke == sel.Stroke))) _selAngle = angle;
+                        RelocateInk(state.Select(x => (x.Owner, x.Stroke)));
                         RedrawAll(state.Select(x => x.View));
                     }
+                    RelocateInk(after.Select(x => (x.Owner, x.Stroke)));
                     Undo.Push(() => Apply(before, angleBefore), () => Apply(after, angleAfter));
                     foreach (var v in after.Select(m => m.View).OfType<InkBlockView>().Distinct()) v.GrowToFit(40);
                     _resizeSnapshot = new();
@@ -2340,6 +2879,8 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         _live.Clear();
         _liveStroke = null;
+        _borderGroups = null;
+        if (_inkBorder is not null && _dragGroup is null) _inkBorderTimer.Start();
         _overlay.Invalidate();
         if (e.Pointer.PointerDeviceType != PointerDeviceType.Pen) SetInputLayer(false);
     }
@@ -2371,9 +2912,17 @@ public sealed class PageEditor : Grid, IBlockHost
         if (Tools.WriteOverText)
         {
             var anns = _page.Annotations;
+            ReconcileInk(force: true); // so the stroke is tied against the blocks as they are now
+            // Areas whose writing was all erased are gone: let go of their stretched edges before writing again,
+            // so an old area doesn't come back around the new writing.
+            var stale = CurrentSlots() is { } nowSlots
+                ? TextInkAnchors.StaleJoins(_inkAnchors.Groups(anns, nowSlots, JoinFlags()), JoinFlags()).Select(i => _views[i].Block).ToList()
+                : new List<Block>();
+            foreach (var b in stale) b.JoinNext = false;
             anns.Add(stroke);
-            Undo.Push(() => { anns.Remove(stroke); _overlay.Invalidate(); MarkDirty(); },
-                      () => { anns.Add(stroke); _overlay.Invalidate(); MarkDirty(); });
+            _inkAnchors.Relocate(new[] { stroke });
+            Undo.Push(() => { anns.Remove(stroke); foreach (var b in stale) b.JoinNext = true; _overlay.Invalidate(); MarkDirty(); },
+                      () => { foreach (var b in stale) b.JoinNext = false; anns.Add(stroke); _overlay.Invalidate(); MarkDirty(); });
             MarkDirty();
             return;
         }
@@ -2976,6 +3525,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private void OnOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
         SyncTouchTargets();
+        SyncAreaGrips();
         foreach (var region in args.InvalidatedRegions)
         {
             using var ds = sender.CreateDrawingSession(region);
@@ -2999,6 +3549,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var clip = new RectF((float)(region.X - o.X), (float)(region.Y - o.Y), (float)region.Width, (float)region.Height);
         var selected = _selection.Count > 0 ? _selection.Select(x => x.Stroke).ToHashSet() : null;
 
+        DrawInkBorder(ds);
         foreach (var s in _page.Annotations)
         {
             if (!InkGeometry.Bounds(s).Inflate(4).Intersects(clip)) continue; // Bounds pads by the widest pressure width; 4 covers the halo
