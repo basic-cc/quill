@@ -973,26 +973,55 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>
     /// Removes empty space above and below the writing: strokes move up to the trim margin from the top
     /// (keeping their positions relative to each other), then the area shrinks to the trim margin below the lowest stroke.
+    /// Write-over-text ink that lies partly inside the area joins the area first and is kept whole: the trimmed area
+    /// grows just enough to contain it, so trimming never cuts it off or leaves it stranded over other blocks.
     /// Drawing areas with a background (e.g. an imported PDF page) only trim the bottom, so ink stays on its page.
     /// </summary>
     private void TrimInk(InkBlockView ink)
     {
         var block = ink.Block;
+        var canMove = block.ImagePath is null;
         var strokes = block.Strokes.ToList();
-        var dy = block.ImagePath is null ? InkGeometry.TopTrimOffset(strokes, Tools.TrimMargin) : 0f;
-        if (dy < 1) dy = 0;
+
+        // Write-over-text ink touching the area, in area coordinates (copies, for planning only).
+        var anns = _page?.Annotations;
+        var r = BoundsInColumn(ink);
+        float ox = (float)r.Left, oy = (float)r.Top;
+        var area = new RectF(ox, oy, (float)r.Width, (float)block.Height);
+        var adopted = new List<(int Index, Stroke Stroke)>();
+        var adoptedLocal = new List<Stroke>();
+        if (anns is not null)
+            for (int i = 0; i < anns.Count; i++)
+            {
+                if (!InkGeometry.Overlaps(anns[i], area)) continue;
+                var local = anns[i].Clone();
+                InkGeometry.Translate(local, -ox, -oy);
+                // An area with a background can't move its ink down, so ink reaching above its top stays where it is.
+                if (!canMove && InkGeometry.MinY(new[] { local }) < 0) continue;
+                adopted.Add((i, anns[i]));
+                adoptedLocal.Add(local);
+            }
+
+        var (dy, trimmed) = InkGeometry.PlanTrim(strokes, adoptedLocal, Tools.TrimMargin, canMove);
+        if (dy is > 0 and < 1) dy = 0;
         var old = block.Height;
-        var trimmed = InkGeometry.TrimmedHeight(strokes, Tools.TrimMargin) - dy;
-        trimmed = Math.Max(80, trimmed);
-        if (dy == 0 && Math.Abs(trimmed - old) < 1) return;
+        if (dy == 0 && adopted.Count == 0 && Math.Abs(trimmed - old) < 1) return;
         ClearSelection();
+        var moved = strokes.Concat(adopted.Select(a => a.Stroke)).ToList();
 
         void Apply()
         {
             var from = ink.ActualHeight > 0 ? ink.ActualHeight : old;
-            if (dy != 0) foreach (var s in strokes) InkGeometry.Translate(s, 0, -dy);
+            foreach (var (_, st) in adopted)
+            {
+                anns!.Remove(st);
+                InkGeometry.Translate(st, -ox, -oy);
+                block.Strokes.Add(st);
+            }
+            if (dy != 0) foreach (var s in moved) InkGeometry.Translate(s, 0, -dy);
             ink.SetHeight(trimmed);
             ink.Redraw();
+            if (adopted.Count > 0) _overlay.Invalidate();
             ink.AnimateLayoutFrom(from, dy);
             MarkDirty();
         }
@@ -1000,9 +1029,16 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             ClearSelection();
             var from = ink.ActualHeight > 0 ? ink.ActualHeight : trimmed;
-            if (dy != 0) foreach (var s in strokes) InkGeometry.Translate(s, 0, dy);
+            if (dy != 0) foreach (var s in moved) InkGeometry.Translate(s, 0, dy);
+            foreach (var (i, st) in adopted)
+            {
+                block.Strokes.Remove(st);
+                InkGeometry.Translate(st, ox, oy);
+                anns!.Insert(Math.Min(i, anns.Count), st);
+            }
             ink.SetHeight(old);
             ink.Redraw();
+            if (adopted.Count > 0) _overlay.Invalidate();
             ink.AnimateLayoutFrom(from, -dy);
             MarkDirty();
         }
