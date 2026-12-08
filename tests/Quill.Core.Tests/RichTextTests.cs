@@ -149,6 +149,32 @@ public class RichTextEditingTests
     }
 
     [Fact]
+    public void TrackSizes_keeps_sizes_through_an_edit_and_typed_text_takes_the_size_before_it()
+    {
+        var big = new TextStyle { Size = 20 };
+        var spans = new[] { new TextSpan(0, 3, big) };            // "abc" at 20, "def" at the style's size
+        Assert.Equal(new double?[] { 20, 20, 20, 20, null, null, null }, RichText.TrackSizes(spans, "abcdef", "abcXdef"));
+        Assert.Equal(new double?[] { 20, 20, 20, null, null }, RichText.TrackSizes(spans, "abcdef", "abcef"));
+        Assert.Equal(new double?[] { 20, 20, 20, 20 }, RichText.TrackSizes(spans, "abc", "Xabc")); // at the start: the size after
+    }
+
+    [Fact]
+    public void TrackSizes_uses_a_size_picked_for_the_next_text()
+    {
+        var spans = new[] { new TextSpan(0, 2, new TextStyle { Size = 20 }) };
+        Assert.Equal(new double?[] { 20, 20, 9, null }, RichText.TrackSizes(spans, "abc", "abXc", hasTypedSize: true, typedSize: 9));
+        Assert.Equal(new double?[] { 20, 20, null, null }, RichText.TrackSizes(spans, "abc", "abXc", hasTypedSize: true, typedSize: null));
+    }
+
+    [Fact]
+    public void WithSizes_replaces_sizes_and_keeps_other_formatting()
+    {
+        var spans = new[] { new TextSpan(0, 4, Bold with { Size = 13.5 }) };
+        Assert.Equal(new[] { new TextSpan(0, 2, Bold), new TextSpan(2, 2, Bold with { Size = 18 }), new TextSpan(4, 1, new TextStyle { Size = 18 }) },
+            RichText.WithSizes(spans, new double?[] { null, null, 18, 18, 18 }));
+    }
+
+    [Fact]
     public void TrackEdit_grows_a_run_when_typing_inside_it_but_not_after_it()
     {
         var spans = new[] { new TextSpan(4, 4, Link) }; // "see docs here" -> "docs"

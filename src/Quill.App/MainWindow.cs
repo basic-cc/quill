@@ -1003,7 +1003,7 @@ public sealed class MainWindow : Window
 
     private async Task ExportPdfAsync(NavItem item)
     {
-        _editor.Save();
+        _editor.SaveInkLayout();
         var file = await _dialogs.PickSaveFileAsync(MarkdownExporter.SafeFileName(item.DisplayTitle), "PDF document", ".pdf");
         if (file is null) return;
         try
@@ -1034,7 +1034,7 @@ public sealed class MainWindow : Window
 
     private async Task ExportMarkdownAsync(NavItem item)
     {
-        _editor.Save();
+        _editor.SaveInkLayout();
         var store = App.Library.Store;
         var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1");
         if (choice is not { } opts) return;
