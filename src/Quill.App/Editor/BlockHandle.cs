@@ -32,6 +32,19 @@ public sealed class BlockHandle : Button
     /// <summary>Show the grip at rest (dimmed), not only on hover.</summary>
     public bool AlwaysVisible { get; init; }
 
+    /// <summary>The grip icon's colour (default: the theme's secondary text colour).</summary>
+    public Brush GlyphBrush { init => ((FontIcon)Content).Foreground = value; }
+
+    /// <summary>Tooltip and accessible name, for grips that move more than one block.</summary>
+    public string Description
+    {
+        init
+        {
+            ToolTipService.SetToolTip(this, value);
+            AutomationProperties.SetName(this, value);
+        }
+    }
+
     public BlockHandle(IBlockView view, IBlockHost host)
     {
         _view = view;

@@ -1,5 +1,7 @@
+using System.Text;
 using Quill.Core.Ink;
 using Quill.Core.Model;
+using Quill.Core.Storage;
 
 namespace Quill.Core.Tests;
 
@@ -223,5 +225,53 @@ public class TextInkAnchorTests
         Assert.Equal((1, 3), TextInkAnchors.Extend(groups, 2, 2));
         Assert.Equal((0, 3), TextInkAnchors.Extend(groups, 0, 1));
         Assert.Equal((4, 4), TextInkAnchors.Extend(groups, 4, 4));
+    }
+
+    [Fact]
+    public void StretchedAreasJoinBlocksWithoutInkCrossing()
+    {
+        var anchors = new TextInkAnchors();
+        var layout = Layout(("a", 30), ("b", 30), ("c", 30), ("d", 30));
+        anchors.Reset(layout);
+        var onA = Mark(105, 115);
+        var groups = anchors.Groups(new[] { onA }, layout, new[] { true, true, false, false });
+        Assert.Equal(groups[0], groups[1]);
+        Assert.Equal(groups[0], groups[2]);
+        Assert.Equal(-1, groups[3]);
+        Assert.Equal(new[] { (0, 2) }, TextInkAnchors.Areas(groups));
+    }
+
+    [Fact]
+    public void StretchingStopsAtDrawingAreas()
+    {
+        var anchors = new TextInkAnchors();
+        var layout = Layout(("a", 30), ("ink", 100), ("c", 30));
+        anchors.Reset(layout);
+        var groups = anchors.Groups(new[] { Mark(105, 115) }, layout, new[] { true, true, false });
+        Assert.Equal(-1, groups[1]);
+        Assert.Equal(new[] { 0 }, TextInkAnchors.EdgeStops(layout, groups, 0, 0, top: false));
+    }
+
+    [Fact]
+    public void EdgesGrowOverNeighboursAndShrinkWithoutCuttingWriting()
+    {
+        var layout = Layout(("a", 30), ("b", 30), ("c", 30), ("d", 30), ("e", 30));
+        // Writing joins c and d; the area was stretched over b by hand.
+        var inkGroups = new[] { -1, -1, 0, 0, -1 };
+        Assert.Equal(new[] { 0, 1, 2 }, TextInkAnchors.EdgeStops(layout, inkGroups, 1, 3, top: true));
+        Assert.Equal(new[] { 1, 3, 4 }, TextInkAnchors.EdgeStops(layout, inkGroups, 1, 3, top: false));
+    }
+
+    [Fact]
+    public void JoinNextIsSavedAndLoaded()
+    {
+        var page = new Page();
+        page.Blocks.Add(new Block { Type = BlockType.Paragraph, Text = "a", JoinNext = true });
+        page.Blocks.Add(new Block { Type = BlockType.Paragraph, Text = "b" });
+        var bytes = PageFile.Serialize(page);
+        Assert.Contains("\"joinNext\": true", Encoding.UTF8.GetString(bytes));
+        var back = PageFile.Deserialize(bytes);
+        Assert.True(back.Blocks[0].JoinNext);
+        Assert.False(back.Blocks[1].JoinNext);
     }
 }
