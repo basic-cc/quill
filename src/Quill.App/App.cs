@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.XamlTypeInfo;
 using Quill.Core;
 using Quill.Core.Backup;
 using Quill.Core.Diagnostics;
+using Quill.Core.Storage;
 
 namespace Quill.App;
 
@@ -18,6 +19,9 @@ public sealed class App : Application, IXamlMetadataProvider
 
     public static Library Library { get; private set; } = null!;
     public static BackupService Backups { get; private set; } = null!;
+
+    /// <summary>False when QUILL_DATA pins everything to one folder (tests).</summary>
+    public static bool CanChangeNotesFolder { get; private set; }
     public static MainWindow? Window { get; private set; }
 
     public App()
@@ -45,7 +49,12 @@ public sealed class App : Application, IXamlMetadataProvider
             Library = new Library(custom, Path.Combine(custom, Library.HiddenFolderName, "cache"), legacyPath: custom);
         }
         else
-            Library = new Library(Library.DefaultRoot, Library.DefaultDataPath, legacyPath: Library.DefaultDataPath);
+        {
+            // The notes folder can be moved in Settings (e.g. into Google Drive); the choice is kept in the local data folder.
+            CanChangeNotesFolder = true;
+            Library = new Library(NotesFolder.Resolve(Library.DefaultDataPath, Library.DefaultRoot), Library.DefaultDataPath,
+                legacyPath: Library.DefaultDataPath);
+        }
         Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
         Library.Store.PreviewError = ex => Log("Page preview not drawn: " + ex.GetType().Name + ": " + ex.Message);
         Backups = new BackupService(Library);

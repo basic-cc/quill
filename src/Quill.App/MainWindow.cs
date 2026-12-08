@@ -12,11 +12,13 @@ using Quill.App.Editor;
 using Quill.App.Home;
 using Quill.App.Ink;
 using Quill.App.Services;
+using Quill.Core;
 using Quill.Core.Backup;
 using Quill.Core.Diagnostics;
 using Quill.Core.Export;
 using Quill.Core.Import;
 using Quill.Core.Model;
+using Quill.Core.Storage;
 using Windows.Foundation;
 
 namespace Quill.App;
@@ -67,6 +69,8 @@ public sealed class MainWindow : Window
     private bool _backupRunning;
     private FileSystemWatcher? _watcher;
     private DispatcherQueueTimer? _rescanTimer;
+    private DispatcherQueueTimer? _pollTimer;
+    private bool _restartOnClose;
     private View _view = View.Editor;
     /// <summary>Where Settings and the explorer go back to: Home or the page editor, whichever was showing last.</summary>
     private View _backView = View.Home;
@@ -275,7 +279,20 @@ public sealed class MainWindow : Window
             _editor.Save();
             _editor.FlushPreview();
             App.Library.Dispose();
+            if (_restartOnClose && Environment.ProcessPath is { } exe)
+            {
+                try { Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false }); }
+                catch (Exception ex) { App.Log("Restart failed: " + ex.Message); }
+            }
         };
+
+        // A sync app (Google Drive, OneDrive, Dropbox) brought in another PC's edit to a page while it was open here.
+        App.Library.Store.SaveConflict = (title, copy) => dq.TryEnqueue(() =>
+        {
+            BuildTree();
+            ShowMessage($"\"{title}\" was also changed on another device. That version was kept as a separate page, \"{copy}\".",
+                InfoBarSeverity.Warning);
+        });
 
         SeedIfEmpty();
         BuildTree();
@@ -286,7 +303,13 @@ public sealed class MainWindow : Window
             ShowMessage($"Your notes are now regular folders and files in {App.Library.RootPath}, so you can see them in File Explorer. " +
                         $"Moved {m.Pages} page(s); the old database is kept at {m.OldDatabaseKeptAt}.", InfoBarSeverity.Informational);
         if (App.Library.Store.UnreadableFiles.Count > 0)
-            ShowMessage($"Couldn't read {App.Library.Store.UnreadableFiles.Count} page file(s), e.g. {App.Library.Store.UnreadableFiles[0]}. They were left as they are.", InfoBarSeverity.Warning);
+        {
+            var unreadable = App.Library.Store.UnreadableFiles;
+            var online = unreadable.Count(NotebookStore.IsOnlineOnlyFile);
+            ShowMessage(online == unreadable.Count
+                ? $"{online} page(s) are stored online only and couldn't be downloaded. Check your internet connection and your sync app; they'll appear once they download."
+                : $"Couldn't read {unreadable.Count} page file(s), e.g. {unreadable[0]}. They were left as they are.", InfoBarSeverity.Warning);
+        }
         ShowCrashNotice();
     }
 
@@ -437,6 +460,10 @@ public sealed class MainWindow : Window
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
             SettingsView.ActionCard("Where your notes live", App.Library.RootPath + "\nNotebooks and folders are real folders and each page is a .quillnote file. Changes you make in File Explorer show up here.",
                 "Open in File Explorer", () => OpenPath(App.Library.RootPath), ""),
+            App.CanChangeNotesFolder
+                ? SettingsView.ActionCard("Change notes folder", "Keep your notes in a Google Drive, OneDrive or Dropbox folder to sync them between your PCs.",
+                    "Change…", async () => await ChangeNotesFolderAsync(), "\uE8B7")
+                : SettingsView.Card("Change notes folder", "Not available while QUILL_DATA is set.", null, "\uE8B7"),
             SettingsView.ActionCard("Settings and search index", App.Library.DataPath + "\nNot needed to read your notes; rebuilt if deleted.",
                 "Open", () => OpenPath(App.Library.DataPath), "")));
 
@@ -615,7 +642,13 @@ public sealed class MainWindow : Window
         if (_editor.Page?.Id == id) { _tree.Reveal(id); return; }
         _editor.Save();
         var page = App.Library.Store.LoadPage(id);
-        if (page is null) return;
+        if (page is null)
+        {
+            ShowMessage(App.Library.Store.IsOnlineOnly(id)
+                ? "This page is stored online only and couldn't be downloaded. Check your internet connection and your sync app, then try again."
+                : "Couldn't open that page. Its file may be open in another app.", InfoBarSeverity.Warning);
+            return;
+        }
         _currentSectionId = page.SectionId;
         _currentNotebookId = App.Library.Store.GetSection(page.SectionId)?.NotebookId;
         _editor.LoadPage(page);
@@ -849,6 +882,14 @@ public sealed class MainWindow : Window
         {
             if (e.WindowActivationState != WindowActivationState.Deactivated) { _rescanTimer.Stop(); _rescanTimer.Start(); }
         };
+
+        // Some sync drives (Google Drive's virtual drive, network folders) may not report changes to the watcher, so
+        // also look every 30 seconds. A rescan only re-reads files whose modified time or size changed.
+        _pollTimer = dq.CreateTimer();
+        _pollTimer.Interval = TimeSpan.FromSeconds(30);
+        _pollTimer.IsRepeating = true;
+        _pollTimer.Tick += (_, _) => RescanLibrary();
+        _pollTimer.Start();
     }
 
     private void RescanLibrary()
@@ -857,6 +898,12 @@ public sealed class MainWindow : Window
         _editor.Save(); // so the files on disk match what's on screen before we compare
         try { changed = App.Library.Store.Rescan(); }
         catch (Exception ex) { App.Log("Rescan failed: " + ex); return; }
+
+        // The open page was changed outside Quill (a sync app brought in an edit from another PC) and has no unsaved
+        // edits here: show the new version. (With unsaved edits, the save above kept the other version as its own page.)
+        if (_editor.Page is { } current && !_editor.IsDirty && App.Library.Store.ChangedOnDisk(current.Id)
+            && App.Library.Store.LoadPage(current.Id) is { } fresh)
+            _editor.LoadPage(fresh);
         if (!changed) return;
 
         // The open page may have been renamed, moved or deleted outside Quill: follow it rather than undo it.
@@ -1187,6 +1234,63 @@ public sealed class MainWindow : Window
             OpenFirstPage();
             ShowMessage("Restore failed: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>
+    /// Settings > Change notes folder: pick a folder (e.g. in Google Drive), then either move the notes there or, if it
+    /// already holds Quill notes (synced from another PC), switch to those. Quill restarts to open the new folder.
+    /// The old folder is never deleted.
+    /// </summary>
+    private async Task ChangeNotesFolderAsync()
+    {
+        var picked = await _dialogs.PickFolderAsync();
+        if (picked is null) return;
+        var current = App.Library.RootPath;
+        var target = NotesFolder.TargetFor(picked);
+        if (NotesFolder.Problem(current, App.Library.DataPath, target) is { } problem)
+        {
+            ShowMessage(problem, InfoBarSeverity.Warning);
+            return;
+        }
+
+        if (NotesFolder.HasNotes(target))
+        {
+            if (!await _dialogs.ConfirmAsync("Use the notes in this folder?",
+                    $"{target} already has Quill notes in it, for example from another PC. Quill will restart and open them.\n\n" +
+                    $"Your current notes stay where they are, in {current}.", "Switch and restart"))
+                return;
+        }
+        else
+        {
+            if (!await _dialogs.ConfirmAsync("Move your notes?",
+                    $"Quill will copy your notebooks, pages and pictures to {target} and restart.\n\n" +
+                    $"Your current folder, {current}, is left as it is. Delete it yourself once you've checked everything is there.",
+                    "Move and restart"))
+                return;
+            _editor.Save();
+            _editor.FlushPreview();
+            try
+            {
+                var copied = await Task.Run(() => NotesFolder.CopyLibrary(current, target));
+                App.Log($"Copied {copied} file(s) from {current} to {target}");
+            }
+            catch (Exception ex)
+            {
+                App.Log("Moving notes failed: " + ex);
+                ShowMessage("Couldn't copy your notes there: " + ex.Message + " Nothing was changed; your notes are still in " + current + ".",
+                    InfoBarSeverity.Error);
+                return;
+            }
+        }
+
+        try { NotesFolder.WriteOverride(Library.DefaultDataPath, target, Library.DefaultRoot); }
+        catch (Exception ex)
+        {
+            ShowMessage("Couldn't save the new notes folder: " + ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        _restartOnClose = true;
+        Close();
     }
 
     private async Task BackupSettingsAsync()
