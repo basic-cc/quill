@@ -22,7 +22,7 @@ public class CodeIndentTests
     public void Tab_inserts_spaces_up_to_the_next_indent_stop()
     {
         Assert.Equal(("ab  c", 4, 4), Run("abc", 2, 2, false));
-        Assert.Equal(("if:\n      y", 10, 10), Run("if:\n  y", 6, 6, false));
+        Assert.Equal(("if:\n    y", 8, 8), Run("if:\n  y", 6, 6, false));
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class CodeIndentTests
     [Fact]
     public void Shift_tab_removes_one_indent_from_the_caret_line()
     {
-        Assert.Equal(("a\n    b", 3, 3), Run("a\n        b", 9, 9, true));
+        Assert.Equal(("a\n    b", 5, 5), Run("a\n        b", 9, 9, true));
         Assert.Equal(("b", 0, 0), Run("  b", 1, 1, true));
         Assert.Equal(("b", 0, 0), Run("\tb", 1, 1, true));
     }
