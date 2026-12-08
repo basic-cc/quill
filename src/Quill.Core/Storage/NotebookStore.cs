@@ -59,6 +59,28 @@ public sealed class NotebookStore : IDisposable
     /// <summary>Page files that couldn't be read during the last scan (left untouched on disk).</summary>
     public IReadOnlyList<string> UnreadableFiles { get; private set; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Called (inside the store's lock: just hand it to the UI thread) when a save found that the page file had been
+    /// changed outside Quill since it was opened, typically by a sync app bringing in an edit from another PC. The
+    /// other version is kept as a new page next to it; the arguments are the page's title and the new page's title.
+    /// </summary>
+    public Action<string, string>? SaveConflict { get; set; }
+
+    // Modified time and size of each page file as of when Quill last read or wrote it, so a save can tell whether
+    // something else (a sync app) changed the file in the meantime. Only for pages loaded or saved this session.
+    private readonly record struct FileStamp(long Ticks, long Size);
+    private readonly Dictionary<string, FileStamp> _known = new();
+
+    private static FileStamp? StampOf(string file)
+    {
+        try
+        {
+            var fi = new FileInfo(file);
+            return fi.Exists ? new FileStamp(fi.LastWriteTimeUtc.Ticks, fi.Length) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     public NotebookStore(string rootPath, string indexPath)
     {
         RootPath = Path.GetFullPath(rootPath);
@@ -171,7 +193,9 @@ public sealed class NotebookStore : IDisposable
                 sections[sec.Id] = new SectionEntry(sec, secDir);
 
                 MigrateLegacyPages(secDir);
-                foreach (var file in Directory.EnumerateFiles(secDir, "*" + PageFile.Extension))
+                // Files Quill already knew go first, so when a sync app or Explorer makes a copy ("Page (1)") the
+                // original keeps its identity and the copy is the one that gets a new id.
+                foreach (var file in Directory.EnumerateFiles(secDir, "*" + PageFile.Extension).OrderBy(f => cache.ContainsKey(f) ? 0 : 1))
                 {
                     if (!file.EndsWith(PageFile.Extension, StringComparison.OrdinalIgnoreCase)) continue; // "*.ext" also matches "*.extx" on Windows
                     seenPaths.Add(file);
@@ -501,8 +525,10 @@ public sealed class NotebookStore : IDisposable
         {
             if (!_pages.TryGetValue(id, out var e)) return null;
             Page page;
+            var stamp = StampOf(e.File);
             try { page = PageFile.Deserialize(File.ReadAllBytes(e.File)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+            if (stamp is { } st) _known[id] = st;
             page.Id = id;
             page.SectionId = e.Header.SectionId;
             page.Title = e.Header.Title;
@@ -571,6 +597,13 @@ public sealed class NotebookStore : IDisposable
                 if (WritePreviews) _stalePreviews.Add(page.Id);
             }
             var data = PageFile.Serialize(page);
+
+            // Changed outside Quill since we last read or wrote it (a sync app brought in an edit made on another PC)?
+            // Keep that version as its own page rather than writing over it.
+            string? conflictTitle = null;
+            if (oldFile is not null && _known.TryGetValue(page.Id, out var known) && StampOf(oldFile) is { } now && now != known)
+                conflictTitle = KeepOtherVersion(oldFile, page.Title);
+
             if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
             {
                 // Rename/move: write the new file first, then drop the old one.
@@ -590,7 +623,67 @@ public sealed class NotebookStore : IDisposable
             UpsertFts(page);
             tx.Commit();
             _pages[page.Id] = new PageEntry(header, file);
+            if (StampOf(file) is { } saved) _known[page.Id] = saved;
+
+            if (conflictTitle is not null)
+            {
+                ScanLocked(); // list the kept copy right away
+                SaveConflict?.Invoke(header.Title, conflictTitle);
+            }
         }
+    }
+
+    /// <summary>
+    /// Copies the page file as it is on disk now into a new page beside it (with its own ids, so both show up), named
+    /// "Title (other version)". Returns the new page's title.
+    /// </summary>
+    private string KeepOtherVersion(string file, string title)
+    {
+        var dir = Path.GetDirectoryName(file)!;
+        var baseTitle = (string.IsNullOrWhiteSpace(title) ? "Untitled page" : title.Trim()) + " (other version)";
+        var target = UniquePath(dir, SafeName(baseTitle, "Untitled page"), PageFile.Extension, null);
+        var bytes = File.ReadAllBytes(file);
+        try
+        {
+            var other = PageFile.Deserialize(bytes);
+            other.Id = Notebook.NewId();
+            foreach (var b in other.Blocks) b.Id = Notebook.NewId();
+            other.Title = Path.GetFileNameWithoutExtension(target);
+            bytes = PageFile.Serialize(other);
+        }
+        catch (InvalidDataException) { /* not readable as a page: keep the bytes as they are */ }
+        WriteAtomic(target, bytes);
+        return Path.GetFileNameWithoutExtension(target);
+    }
+
+    /// <summary>
+    /// True if the page's file was changed outside Quill (e.g. by a sync app) since Quill last read or wrote it. The
+    /// app reloads an open page with no unsaved edits when this is true.
+    /// </summary>
+    public bool ChangedOnDisk(string pageId)
+    {
+        lock (_lock)
+            return _pages.TryGetValue(pageId, out var e) && _known.TryGetValue(pageId, out var known)
+                && StampOf(e.File) is { } now && now != known;
+    }
+
+    /// <summary>True if the page's file is only in the cloud (OneDrive, Google Drive, Dropbox "online-only") right now.</summary>
+    public bool IsOnlineOnly(string pageId)
+    {
+        string file;
+        lock (_lock)
+        {
+            if (!_pages.TryGetValue(pageId, out var e)) return false;
+            file = e.File;
+        }
+        return IsOnlineOnlyFile(file);
+    }
+
+    /// <summary>True if the file is a cloud placeholder whose contents aren't on this PC.</summary>
+    public static bool IsOnlineOnlyFile(string file)
+    {
+        try { return File.Exists(file) && IsCloudOnly(File.GetAttributes(file)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private string AttachmentsPath => Path.Combine(RootPath, Library.HiddenFolderName, Library.AttachmentsFolderName);
@@ -652,6 +745,7 @@ public sealed class NotebookStore : IDisposable
                 WriteAtomic(file, data);
                 File.SetLastWriteTimeUtc(file, mtime);
                 UpsertCache(file, e.Header, new FileInfo(file));
+                if (_known.ContainsKey(pageId) && StampOf(file) is { } st) _known[pageId] = st;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
             _stalePreviews.Remove(pageId);
@@ -695,10 +789,12 @@ public sealed class NotebookStore : IDisposable
                     if (!_pages.TryGetValue(id, out var e) || !string.Equals(e.File, file, StringComparison.Ordinal)) continue;
                     fi.Refresh();
                     if (!fi.Exists || fi.Length != bytes.Length || !File.ReadAllBytes(file).AsSpan().SequenceEqual(bytes)) continue;
+                    var known = _known.TryGetValue(id, out var k) && StampOf(file) == k;
                     var mtime = fi.LastWriteTimeUtc;
                     WriteAtomic(file, data);
                     File.SetLastWriteTimeUtc(file, mtime);
                     UpsertCache(file, e.Header, new FileInfo(file));
+                    if (known && StampOf(file) is { } st) _known[id] = st;
                     updated++;
                 }
             }
@@ -734,6 +830,7 @@ public sealed class NotebookStore : IDisposable
         {
             if (!_pages.TryGetValue(id, out var e)) return;
             if (File.Exists(e.File)) Delete(e.File, false);
+            _known.Remove(id);
             Exec("DELETE FROM page_fts WHERE page_id=$id", ("$id", id));
             Exec("DELETE FROM page_cache WHERE path=$p", ("$p", e.File));
             _pages.Remove(id);
@@ -826,11 +923,31 @@ public sealed class NotebookStore : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes to a temp file and swaps it in, so a sync app never uploads half a page. Sync apps briefly lock files
+    /// while they upload them, so the swap is retried for about a second before giving up.
+    /// </summary>
     internal static void WriteAtomic(string path, byte[] data)
     {
         var tmp = path + ".tmp";
         File.WriteAllBytes(tmp, data);
-        File.Move(tmp, path, overwrite: true);
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 6)
+                {
+                    try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    throw;
+                }
+                Thread.Sleep(50 * attempt);
+            }
+        }
     }
 
     // ================================================================ search

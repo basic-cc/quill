@@ -27,7 +27,7 @@ Drag a widget by its header to move it; the others make room, and Quill remember
 - **Home** opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
 - **New.** Double-click for a new page. Click once for page, notebook or folder. The arrow beside it imports a PDF or Markdown file.
-- **⚙ Settings.** Theme, start page, pen options, notes folder, backups.
+- **⚙ Settings.** Theme, start page, pen options, notes folder (move it into Google Drive, OneDrive or Dropbox), backups.
 
 ## Import, export and backups
 
@@ -51,10 +51,31 @@ Documents\Quill\
 - A `.quillnote` page is UTF-8 JSON: title, blocks and ink strokes. Notebooks and folders carry a hidden `.quill.json` (id, colour, order).
 - Pages saved by earlier test builds as `.quill` files are renamed to `.quillnote` the next time Quill starts.
 - Changes made in File Explorer (rename, move, copy, delete) are picked up immediately. Deleting inside Quill uses the Recycle Bin.
-- `%LOCALAPPDATA%\Quill\` holds settings, the search index (`index.db`) and the log. It is rebuilt from the files if deleted.
+- `%LOCALAPPDATA%\Quill\` holds settings and the search index (`index.db`). It is rebuilt from the files if deleted.
 - Upgrading from a build with `quill.db`: the first launch converts it to folders and files and keeps it as `quill-v1-before-folders.db`. Old backups still restore.
 
 Set the `QUILL_DATA` environment variable to keep notes, settings and index together in another folder.
+
+## Syncing with Google Drive, OneDrive or Dropbox
+
+Quill has no sync service of its own, but its notes are plain files, so any sync app can carry them between PCs.
+
+- **⚙ Settings → Notes folder → Change…** and pick a folder in Google Drive, OneDrive or Dropbox. If the folder is empty, Quill copies your notes there and restarts. If it already has Quill notes (synced from another PC), Quill switches to them. Pick a busy folder like *My Drive* and the notes go in a `Quill` folder inside it. Your old folder is never deleted.
+- Settings and the search index stay on each PC in `%LOCALAPPDATA%\Quill`, so the sync app never touches a database.
+- Pages synced in from another PC show up within about 30 seconds, or as soon as you switch back to Quill. An open page with no unsaved edits reloads to show them.
+- If a page was edited on two PCs at once, nothing is lost. Your version keeps the page's name and the other one is kept beside it as *Page (other version)*. Copies a sync app makes on its own, like *Page (1)*, show up as separate pages.
+- Online-only files (Files On-Demand, streamed Google Drive files) download when you open them. Offline, Quill tells you the page couldn't be downloaded instead of opening a blank one.
+- Images and imported PDF pages live in the hidden `.quill` folder inside the notes folder. Make sure your sync app includes it.
+
+## Crash logs
+
+If Quill runs into an error, it saves a crash report in `%LOCALAPPDATA%\Quill\logs\` (the newest 20 are kept), next to
+`quill.log`, a small running log that rotates to `quill.old.log`. **Settings → Crash logs → View** lists them; select one
+and press **Copy report** to paste it into a bug report, or **Open folder** to find the file. If Quill closed because of an
+error, it tells you the next time it starts.
+
+Reports hold the error, its stack trace, the Quill and Windows versions and the last lines of the log. They never hold
+the text of your notes, your Windows user name is shortened to `%USERPROFILE%`, and nothing is sent anywhere.
 
 ## Handwriting recognition
 
