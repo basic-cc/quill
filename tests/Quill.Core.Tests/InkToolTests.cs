@@ -95,6 +95,51 @@ public sealed class InkToolTests
     }
 
     [Fact]
+    public void OverlapsWhenAnyPointIsInside()
+    {
+        var area = new RectF(0, 100, 500, 200);
+        Assert.True(InkGeometry.Overlaps(new Stroke { Points = { new(10, 50), new(10, 150) } }, area));
+        Assert.False(InkGeometry.Overlaps(new Stroke { Points = { new(10, 20), new(10, 80) } }, area));
+        Assert.False(InkGeometry.Overlaps(new Stroke(), area));
+    }
+
+    [Fact]
+    public void PlanTrimWithoutAdoptedInkMatchesPlainTrim()
+    {
+        var own = new List<Stroke> { new() { Width = 2, Points = { new(0, 200), new(10, 300) } } };
+        var (dy, h) = InkGeometry.PlanTrim(own, new List<Stroke>(), 48);
+        Assert.Equal(InkGeometry.TopTrimOffset(own, 48), dy, 3);
+        Assert.Equal(InkGeometry.TrimmedHeight(own, 48) - dy, h, 3);
+    }
+
+    [Fact]
+    public void PlanTrimKeepsInkCrossingTheBottomWhole()
+    {
+        // Area ink ends at 202; write-over-text ink starts inside and runs on to 452, below the area's old bottom.
+        var own = new List<Stroke> { new() { Width = 2, Points = { new(0, 150), new(10, 200) } } };
+        var crossing = new List<Stroke> { new() { Width = 2, Points = { new(0, 180), new(10, 450) } } };
+        var (dy, h) = InkGeometry.PlanTrim(own, crossing, 48);
+        Assert.Equal(148 - 48, dy, 3);
+        Assert.Equal(452 - dy + 48, h, 3); // the bottom of the crossing ink is inside the trimmed area
+    }
+
+    [Fact]
+    public void PlanTrimMovesInkDownJustEnoughForInkCrossingTheTop()
+    {
+        // Write-over-text ink starts 30 above the area's top (y = -32 with its width) and ends inside it.
+        var own = new List<Stroke> { new() { Width = 2, Points = { new(0, 150), new(10, 200) } } };
+        var crossing = new List<Stroke> { new() { Width = 2, Points = { new(0, -30), new(10, 60) } } };
+        var (dy, h) = InkGeometry.PlanTrim(own, crossing, 48);
+        Assert.Equal(-32, dy, 3);          // everything moves down 32, so the crossing ink's top lands on the area's top
+        Assert.Equal(202 + 32 + 48, h, 3);
+
+        // An area with a background never moves its ink.
+        var (dy2, h2) = InkGeometry.PlanTrim(own, new List<Stroke>(), 48, canMoveInk: false);
+        Assert.Equal(0, dy2);
+        Assert.Equal(202 + 48, h2, 3);
+    }
+
+    [Fact]
     public void EaseOutCubicRunsFromZeroToOneAndFrontLoads()
     {
         Assert.Equal(0, Motion.EaseOutCubic(0), 6);
