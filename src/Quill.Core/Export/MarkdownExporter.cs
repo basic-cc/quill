@@ -48,6 +48,14 @@ public sealed class MarkdownExporter
 
     private bool Embed => _options.Images == MarkdownImageMode.Embedded;
 
+    /// <summary>
+    /// Added to pages that have "write over text" ink. Markdown has no way to draw over its own text, and the text
+    /// reflows in every viewer, so that ink can't be placed over the words it was written on.
+    /// </summary>
+    public const string InkOverTextNote =
+        "> **Note:** This page has handwriting written over its text, which Markdown can't show. " +
+        "Export the page as PDF to keep it.";
+
     /// <summary>Converts a page to Markdown. Assets are written to <paramref name="assetsDir"/>, referenced via <paramref name="assetsRelative"/>.</summary>
     public string ToMarkdown(Page page, string? assetsDir = null, string assetsRelative = ImagesFolder)
     {
@@ -98,6 +106,11 @@ public sealed class MarkdownExporter
                     break;
             }
             previous = b.Type;
+        }
+        if (page.Annotations.Any(a => a.Points.Count > 0))
+        {
+            if (!EndsWithBlankLine(sb)) sb.AppendLine();
+            sb.AppendLine(InkOverTextNote);
         }
         return sb.ToString().TrimEnd() + "\n";
     }
