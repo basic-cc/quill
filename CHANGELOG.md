@@ -3,6 +3,11 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Crash logs you can see
+- If Quill runs into an error it saves a crash report on your PC. Open Settings → Crash logs to read them, copy one for a bug report or open the folder.
+- If Quill closed because of an error, it tells you the next time it starts.
+- Reports hold error details only, never the text of your notes, and nothing is sent anywhere.
+
 ## 2026-12-08 · Font size stays put when you zoom
 - The font size box now shows the same number at every zoom level, in lists and everywhere else, and text you type no longer picks up an odd size like 14.5 from the editor's rounding.
 
