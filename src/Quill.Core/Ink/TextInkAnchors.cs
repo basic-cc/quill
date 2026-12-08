@@ -159,12 +159,16 @@ public sealed class TextInkAnchors
 
     /// <summary>
     /// The groups of blocks that writing over text has joined: blocks are in one group when ink tied to one reaches
-    /// more than <see cref="MergeDepth"/> into the next. Returns a group number per block (-1 for blocks in none).
-    /// Drawing areas (not <see cref="AnchorSlot.Linkable"/>) never join a group.
+    /// more than <see cref="MergeDepth"/> into the next, or when the area was stretched over the next block by hand
+    /// (<paramref name="joinNext"/>, from <see cref="Block.JoinNext"/>). Returns a group number per block (-1 for
+    /// blocks in none). Drawing areas (not <see cref="AnchorSlot.Linkable"/>) never join a group.
     /// </summary>
-    public int[] Groups(IReadOnlyList<Stroke> ink, IReadOnlyList<AnchorSlot> slots)
+    public int[] Groups(IReadOnlyList<Stroke> ink, IReadOnlyList<AnchorSlot> slots, IReadOnlyList<bool>? joinNext = null)
     {
         var links = new bool[Math.Max(0, slots.Count - 1)]; // links[i]: block i and i + 1 are joined
+        if (joinNext is not null)
+            for (int i = 0; i < links.Length && i < joinNext.Count; i++)
+                if (joinNext[i] && slots[i].Linkable && slots[i + 1].Linkable) links[i] = true;
         var hasInk = new bool[slots.Count];
         var index = new Dictionary<string, int>();
         for (int i = 0; i < slots.Count; i++) index[slots[i].Id] = i;
@@ -187,6 +191,50 @@ public sealed class TextInkAnchors
         while (first > 0 && groups[first] >= 0 && groups[first - 1] == groups[first]) first--;
         while (last < groups.Length - 1 && groups[last] >= 0 && groups[last + 1] == groups[last]) last++;
         return (first, last);
+    }
+
+    /// <summary>
+    /// The runs of blocks that form writing areas (a group with ink or stretched by hand), first to last index.
+    /// </summary>
+    public static List<(int First, int Last)> Areas(int[] groups)
+    {
+        var areas = new List<(int, int)>();
+        for (int i = 0; i < groups.Length; i++)
+        {
+            if (groups[i] < 0) continue;
+            var j = i;
+            while (j + 1 < groups.Length && groups[j + 1] == groups[i]) j++;
+            areas.Add((i, j));
+            i = j;
+        }
+        return areas;
+    }
+
+    /// <summary>
+    /// Where an area's edge can go when it's dragged: block indices the top edge (<paramref name="top"/> true) can
+    /// sit above, or the bottom edge below. It grows over neighbouring blocks up to a drawing area, and shrinks
+    /// as long as it keeps at least one block and doesn't cut through writing that joins two blocks
+    /// (<paramref name="inkGroups"/>: groups from the ink alone).
+    /// </summary>
+    public static List<int> EdgeStops(IReadOnlyList<AnchorSlot> slots, int[] inkGroups, int first, int last, bool top)
+    {
+        bool InkLinked(int i) => inkGroups[i] >= 0 && inkGroups[i] == inkGroups[i + 1];
+        var stops = new List<int>();
+        if (top)
+        {
+            var lo = first;
+            while (lo > 0 && slots[lo - 1].Linkable) lo--;
+            for (int k = lo; k <= last; k++)
+                if (k <= first || !InkLinked(k - 1)) stops.Add(k);
+        }
+        else
+        {
+            var hi = last;
+            while (hi < slots.Count - 1 && slots[hi + 1].Linkable) hi++;
+            for (int k = first; k <= hi; k++)
+                if (k >= last || !InkLinked(k)) stops.Add(k);
+        }
+        return stops;
     }
 
     /// <summary>The first and last block a stroke reaches into by more than <see cref="MergeDepth"/>, or null.</summary>

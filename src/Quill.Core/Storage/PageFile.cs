@@ -35,6 +35,8 @@ public static class PageFile
 
     /// <summary>Per block: <c>"layout": [top, height]</c>, where the editor last laid it out (see <see cref="Block.Layout"/>).</summary>
     public const string LayoutProperty = "layout";
+    /// <summary>Per block: <c>"joinNext": true</c> when its writing area was stretched over the next block (see <see cref="Block.JoinNext"/>).</summary>
+    public const string JoinNextProperty = "joinNext";
 
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -85,6 +87,7 @@ public static class PageFile
                     w.WriteNumberValue(Math.Round(slot.Height, 1));
                     w.WriteEndArray();
                 }
+                if (b.JoinNext) w.WriteBoolean(JoinNextProperty, true);
                 if (b.ImagePath is not null)
                 {
                     w.WriteString("image", b.ImagePath);
@@ -134,6 +137,7 @@ public static class PageFile
                         Type = ParseType(el),
                         Text = Str(el, "text") ?? "",
                         Checked = el.TryGetProperty("checked", out var ch) && ch.ValueKind == JsonValueKind.True,
+                        JoinNext = el.TryGetProperty(JoinNextProperty, out var jn) && jn.ValueKind == JsonValueKind.True,
                         Language = Str(el, "language"),
                         Indent = el.TryGetProperty("indent", out var ind) && ind.TryGetInt32(out var iv) ? iv : 0,
                         ImagePath = Str(el, "image"),
