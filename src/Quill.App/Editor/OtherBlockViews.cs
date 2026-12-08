@@ -17,7 +17,8 @@ namespace Quill.App.Editor;
 public sealed class InkBlockView : Grid, IBlockView
 {
     private readonly IBlockHost _host;
-    private readonly CanvasControl _canvas;
+    private CanvasControl _canvas;
+    private bool _canvasReleased;
     private readonly Border _frame;
     private readonly Button _expandButton;
     private readonly StackPanel _footer;
@@ -103,8 +104,7 @@ public sealed class InkBlockView : Grid, IBlockView
             }
         }
 
-        _canvas = new CanvasControl { IsHitTestVisible = false };
-        _canvas.Draw += OnDraw;
+        _canvas = NewCanvas();
         Children.Add(_canvas);
 
         // A round + at the bottom edge, shown while the pointer or pen is over the area: tap it for more room.
@@ -183,8 +183,40 @@ public sealed class InkBlockView : Grid, IBlockView
             e.Handled = true;
         };
 
-        Unloaded += (_, _) => { StopLayoutAnimation(); DisarmDelete(); _canvas.RemoveFromVisualTree(); };
+        // Moving the area up or down the page (its grip, or Move up/down) takes it out of the page and puts it back,
+        // which raises Unloaded and then Loaded. Win2D's RemoveFromVisualTree also drops the canvas's Draw handlers,
+        // so a canvas released on that Unloaded never drew again: the writing vanished after a drag. Release it only
+        // when the area has really left (WinUI can raise Unloaded after the new Loaded), and give an area that comes
+        // back a fresh canvas.
+        Unloaded += (_, _) =>
+        {
+            if (IsLoaded) return; // already back in the page
+            StopLayoutAnimation();
+            DisarmDelete();
+            if (_canvasReleased) return;
+            _canvasReleased = true;
+            _canvas.RemoveFromVisualTree();
+        };
+        Loaded += (_, _) =>
+        {
+            if (!_canvasReleased) return;
+            _canvasReleased = false;
+            var dpi = _canvas.DpiScale;
+            var i = Math.Max(0, Children.IndexOf(_canvas)); // keep it above the frame and background, below the buttons
+            Children.Remove(_canvas);
+            _canvas = NewCanvas();
+            try { _canvas.DpiScale = dpi; }
+            catch (Exception ex) { App.Log("DpiScale failed: " + ex.Message); }
+            Children.Insert(i, _canvas);
+        };
         ApplyHeight();
+    }
+
+    private CanvasControl NewCanvas()
+    {
+        var c = new CanvasControl { IsHitTestVisible = false };
+        c.Draw += OnDraw;
+        return c;
     }
 
     /// <summary>Renders the ink at <paramref name="scale"/> times the normal resolution (used while zoomed in).</summary>
