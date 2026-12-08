@@ -274,4 +274,22 @@ public class TextInkAnchorTests
         Assert.True(back.Blocks[0].JoinNext);
         Assert.False(back.Blocks[1].JoinNext);
     }
+
+    [Fact]
+    public void AnAreaWithNoWritingLeftIsGone()
+    {
+        var anchors = new TextInkAnchors();
+        var layout = Layout(("a", 30), ("b", 30), ("c", 30));
+        anchors.Reset(layout);
+        var joins = new[] { true, true, false };
+        var groups = anchors.Groups(Array.Empty<Stroke>(), layout, joins);
+        Assert.Equal(new[] { -1, -1, -1 }, groups);
+        Assert.Empty(TextInkAnchors.Areas(groups));
+        Assert.Equal(new[] { 0, 1 }, TextInkAnchors.StaleJoins(groups, joins));
+
+        // With writing on b the stretched area is still there, and nothing is stale.
+        var withInk = anchors.Groups(new[] { Mark(140, 150) }, layout, joins);
+        Assert.Equal(new[] { (0, 2) }, TextInkAnchors.Areas(withInk));
+        Assert.Empty(TextInkAnchors.StaleJoins(withInk, joins));
+    }
 }

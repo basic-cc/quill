@@ -6,7 +6,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-08 · Writing over text stays with its text
 - Handwriting on top of text now moves with the text under it: type above it, drag the block, or press Enter in the middle, and the writing stays over the same words.
 - Each piece of writing over text has its own blue grip at the left of the page, always showing: drag it to move the writing together with its text. Writing across two blocks joins them into one area.
-- A faint outline shows a writing area while the pen or mouse is over it. Drag its top or bottom edge to take in more blocks or fewer; it snaps to the blocks' edges, and Ctrl+Z puts it back.
+- A faint outline shows a writing area while the pen or mouse is over it. Drag its top or bottom edge to take in more blocks or fewer; it snaps to the blocks' edges, and Ctrl+Z puts it back. Erase all the writing in an area and the area goes away.
 - Writing over text can use the whole width of the window.
 - Deleting a block takes its writing with it, and Ctrl+Z brings both back.
 - Notes keep their writing over text exactly as before, in every older note and in PDF exports.

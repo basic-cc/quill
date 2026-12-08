@@ -2913,10 +2913,16 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             var anns = _page.Annotations;
             ReconcileInk(force: true); // so the stroke is tied against the blocks as they are now
+            // Areas whose writing was all erased are gone: let go of their stretched edges before writing again,
+            // so an old area doesn't come back around the new writing.
+            var stale = CurrentSlots() is { } nowSlots
+                ? TextInkAnchors.StaleJoins(_inkAnchors.Groups(anns, nowSlots, JoinFlags()), JoinFlags()).Select(i => _views[i].Block).ToList()
+                : new List<Block>();
+            foreach (var b in stale) b.JoinNext = false;
             anns.Add(stroke);
             _inkAnchors.Relocate(new[] { stroke });
-            Undo.Push(() => { anns.Remove(stroke); _overlay.Invalidate(); MarkDirty(); },
-                      () => { anns.Add(stroke); _overlay.Invalidate(); MarkDirty(); });
+            Undo.Push(() => { anns.Remove(stroke); foreach (var b in stale) b.JoinNext = true; _overlay.Invalidate(); MarkDirty(); },
+                      () => { foreach (var b in stale) b.JoinNext = false; anns.Add(stroke); _overlay.Invalidate(); MarkDirty(); });
             MarkDirty();
             return;
         }
