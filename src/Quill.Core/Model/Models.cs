@@ -105,6 +105,13 @@ public sealed class Block
     public double ImageWidth { get; set; }
     public double ImageHeight { get; set; }
 
+    /// <summary>
+    /// Where the editor last laid this block out: its slot's top (column coordinates, margins included) and height,
+    /// in DIPs. Recorded for pages with "write over text" ink so exports can put that ink back over the right block
+    /// (see <see cref="Export.OverTextInk"/>). Null when unknown, e.g. a page not opened since this was added.
+    /// </summary>
+    public BlockSlot? Layout { get; set; }
+
     public bool IsText => Type < BlockType.Ink && Type != BlockType.Divider;
     public bool IsList => Type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
 
@@ -127,6 +134,12 @@ public enum StrokeTool
     Pencil = 1,
     Fountain = 2,
     Highlighter = 3,
+}
+
+/// <summary>A block's place in the editor's page column, in DIPs.</summary>
+public readonly record struct BlockSlot(double Top, double Height)
+{
+    public double Bottom => Top + Height;
 }
 
 public readonly record struct StrokePoint(float X, float Y, float Pressure = 0.5f);

@@ -83,6 +83,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Grid _emptyState;
     private readonly DispatcherQueueTimer _saveTimer;
     private readonly DispatcherQueueTimer _previewTimer;
+    private readonly DispatcherQueueTimer _inkLayoutTimer;
     private int _previewRunning;
     private readonly DispatcherQueueTimer _recognizeTimer;
     private readonly HashSet<Block> _recognizeQueue = new();
@@ -422,6 +423,13 @@ public sealed class PageEditor : Grid, IBlockHost
         _previewTimer.IsRepeating = false;
         _previewTimer.Tick += (_, _) => RefreshPreviewsInBackground();
 
+        // Pages with write-over-text ink record where their blocks sit once the page has been laid out, so pages
+        // written before exports knew about that ink get placed right in PDFs from then on (see SaveInkLayout).
+        _inkLayoutTimer = dq.CreateTimer();
+        _inkLayoutTimer.Interval = TimeSpan.FromSeconds(1.5);
+        _inkLayoutTimer.IsRepeating = false;
+        _inkLayoutTimer.Tick += (_, _) => SaveInkLayout();
+
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
@@ -672,6 +680,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     public void LoadPage(Page? page)
     {
+        _inkLayoutTimer.Stop();
         Save();
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
@@ -696,6 +705,7 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             Renumber();
             _scroll.ChangeView(null, 0, null, true);
+            if (page.Annotations.Count > 0) _inkLayoutTimer.Start();
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateInkResolution);
         }
         _loading = false;
@@ -770,6 +780,7 @@ public sealed class PageEditor : Grid, IBlockHost
         try
         {
             SyncBlockOrder();
+            RecordInkLayout();
             App.Library.Store.SavePage(_page, touch: true, preview: false);
             _dirty = false;
             _previewTimer.Stop();
@@ -780,6 +791,56 @@ public sealed class PageEditor : Grid, IBlockHost
             App.Log("Save failed: " + ex);
             Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>
+    /// Saves pending changes, plus where each block sits on a page with write-over-text ink if that has changed,
+    /// without touching the page's modified time. Exports call this first so the ink lands over the right text.
+    /// </summary>
+    public void SaveInkLayout()
+    {
+        _inkLayoutTimer.Stop();
+        if (_page is null) return;
+        if (_dirty) { Save(); return; }
+        if (!RecordInkLayout()) return;
+        try
+        {
+            SyncBlockOrder();
+            App.Library.Store.SavePage(_page, touch: false, preview: false);
+            _previewTimer.Stop();
+            _previewTimer.Start();
+        }
+        catch (Exception ex) { App.Log("Ink layout not saved: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Stores each block's slot in the column (<see cref="Block.Layout"/>) on pages with write-over-text ink, which is
+    /// kept in column coordinates; PDF export and the Explorer preview use it to put that ink over the same blocks.
+    /// Returns true if anything changed. Does nothing until every block has been laid out.
+    /// </summary>
+    private bool RecordInkLayout()
+    {
+        if (_page is null || _page.Annotations.Count == 0 || _views.Count == 0) return false;
+        var slots = new List<BlockSlot>(_views.Count);
+        foreach (var v in _views)
+        {
+            var el = v.Element;
+            if (!el.IsLoaded) return false;
+            Rect r;
+            try { r = BoundsInColumn(el); }
+            catch { return false; }
+            var m = el.Margin;
+            slots.Add(new BlockSlot(r.Top - m.Top, r.Height + m.Top + m.Bottom));
+        }
+        var changed = false;
+        for (int i = 0; i < _views.Count; i++)
+        {
+            var block = _views[i].Block;
+            if (block.Layout is { } old && Math.Abs(old.Top - slots[i].Top) < 0.5 && Math.Abs(old.Height - slots[i].Height) < 0.5) continue;
+            block.Layout = slots[i];
+            changed = true;
+        }
+        return changed;
     }
 
     /// <summary>Draws the preview pictures of pages saved since their last one, on a background thread.</summary>
