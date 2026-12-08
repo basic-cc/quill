@@ -219,6 +219,31 @@ public static class InkGeometry
         return top is null ? 0 : MathF.Max(0, top.Value - (float)margin);
     }
 
+    /// <summary>True when any point of the stroke lies inside <paramref name="r"/>: the stroke touches the area at least partly.</summary>
+    public static bool Overlaps(Stroke s, RectF r) => s.Points.Any(p => r.Contains(p.X, p.Y));
+
+    /// <summary>
+    /// Plans trimming a drawing area. <paramref name="own"/> is the area's ink and <paramref name="adopted"/> is ink that
+    /// sits partly inside the area (e.g. write-over-text ink crossing its edge), both in area coordinates. Both are kept
+    /// whole: the usual <paramref name="margin"/> is left above and below the ink, and when adopted ink reaches above the
+    /// area's top the offset goes negative (all ink moves down) just far enough for that ink to fit.
+    /// Returns how far to shift all ink up, and the new height (measured after that shift).
+    /// With <paramref name="canMoveInk"/> false (an area with a background) the offset is always 0.
+    /// </summary>
+    public static (float Offset, double Height) PlanTrim(IReadOnlyCollection<Stroke> own, IReadOnlyCollection<Stroke> adopted,
+        double margin, bool canMoveInk = true, double minimum = 80)
+    {
+        var all = own.Concat(adopted).ToList();
+        float offset = 0;
+        if (canMoveInk)
+        {
+            offset = TopTrimOffset(all, margin);
+            if (MinY(adopted) is { } adoptedTop && adoptedTop < offset) offset = adoptedTop;
+        }
+        var height = all.Any(s => s.Points.Count > 0) ? Math.Max(minimum, MaxY(all) - offset + margin) : minimum;
+        return (offset, height);
+    }
+
     /// <summary>Freehand writing (pressure strokes), as opposed to shapes, straight lines and highlights.</summary>
     public static bool IsHandwriting(Stroke s) => !s.Uniform && s.Tool != StrokeTool.Highlighter;
 
