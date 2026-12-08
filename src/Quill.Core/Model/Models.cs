@@ -112,6 +112,12 @@ public sealed class Block
     /// </summary>
     public EditorSlot? Layout { get; set; }
 
+    /// <summary>
+    /// The writing area over this block was stretched by hand to take in the next block too, so the two count as one
+    /// area (one outline, dragged together) even where no writing crosses between them. See <see cref="Ink.TextInkAnchors"/>.
+    /// </summary>
+    public bool JoinNext { get; set; }
+
     public bool IsText => Type < BlockType.Ink && Type != BlockType.Divider;
     public bool IsList => Type is BlockType.Bullet or BlockType.Numbered or BlockType.Checklist;
 

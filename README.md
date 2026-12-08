@@ -48,7 +48,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 | Action | Result |
 | --- | --- |
 | Pen down below or between blocks | New drawing area, already writing |
-| Pen down on text | Drawing area below that block. **… → Write over text** annotates on top instead |
+| Pen down on text | Drawing area below that block. **… → Write over text** annotates on top instead: the writing stays with that text when you edit or drag it |
 | Eraser end | Erases strokes |
 | Barrel button + circle | Lasso. Convert to text, copy, cut, delete, recolour, move |
 | Finger or mouse | Scroll and select. **… → Draw with mouse and touch** to change |
