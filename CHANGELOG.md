@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-08 · Font size stays put when you zoom
+- The font size box now shows the same number at every zoom level, in lists and everywhere else, and text you type no longer picks up an odd size like 14.5 from the editor's rounding.
+
 ## 2026-12-06 · v1.0.0 — the first release
 - A stylus-first notebook for Windows. Type by default; touch the pen to the page and it writes, below a block, between blocks or right on top of your text.
 - Drawing areas open where the pen lands and grow as you write. Ink near an area joins it, and areas you write across become one. Tap the + at an area's bottom edge for more room.
