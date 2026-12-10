@@ -1,0 +1,123 @@
+name: Stress test
+
+# On demand only: Actions > Stress test > Run workflow. Not part of the per-PR build.
+#
+# Builds Quill (x64, like an Intel Surface Pro), starts the real app on a GitHub-hosted Windows machine and drives it
+# with UI automation (tests/Quill.StressTests): new pages, typing with Markdown shortcuts and code blocks, a simulated
+# pen (drawing areas, writing over text, eraser end, barrel-button lasso), zoom, dragging blocks and writing areas,
+# undo, slash commands, PDF and Markdown export, closing and reopening, then minutes of random actions.
+# Every saved page is checked afterwards. The run fails on any crash, hang, crash log or failed check, and the
+# "stress-results" artifact holds the results table, screenshots of failures, Quill's crash logs and app log, any
+# crash dumps, the exported files and the test notes folder.
+#
+# Free on this public repository (GitHub-hosted runners cost nothing for public repos).
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes of random actions after the scripted scenarios
+        default: '15'
+        type: string
+      rounds:
+        description: Times to run the scripted scenarios
+        default: '2'
+        type: string
+      seed:
+        description: Seed for the random parts (blank for a new one; reuse one from a past run to repeat it)
+        default: ''
+        type: string
+      only:
+        description: Only these scenarios, comma-separated (blank for all; see tests/Quill.StressTests/README.md)
+        default: ''
+        type: string
+      mouse_ink:
+        description: Draw with the mouse instead of the simulated pen
+        default: false
+        type: boolean
+
+  # TEMPORARY: lets this branch try the workflow before it's on main (workflow_dispatch only works from main). Removed before merge.
+  push:
+    branches: [claude/project-thread-83zfbg]
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      RESULTS: ${{ github.workspace }}\stress-results
+      DUMPS: ${{ github.workspace }}\stress-results\dumps
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Screen and crash dump setup
+        shell: pwsh
+        run: |
+          # A bigger screen than the runner's default 1024x768, closer to a Surface (best effort).
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Couldn't change the resolution: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+          # Windows Error Reporting writes a dump when Quill.exe crashes.
+          New-Item -ItemType Directory $env:DUMPS -Force | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Quill.exe'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name DumpFolder -Value $env:DUMPS -Type ExpandString
+          Set-ItemProperty -Path $key -Name DumpType -Value 1 -Type DWord   # minidump
+          Set-ItemProperty -Path $key -Name DumpCount -Value 10 -Type DWord
+
+      - name: Build Explorer preview handler
+        shell: pwsh
+        run: ./scripts/build-shell.ps1 -Arch x64
+
+      - name: Build Quill (x64)
+        run: dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o artifacts/Quill-x64
+
+      - name: Build the stress tests
+        run: dotnet build tests/Quill.StressTests/Quill.StressTests.csproj -c Release -o artifacts/stress
+
+      - name: Run the stress tests
+        id: stress
+        shell: pwsh
+        env:
+          MINUTES: ${{ inputs.minutes || '3' }}
+          ROUNDS: ${{ inputs.rounds || '1' }}
+          SEED: ${{ inputs.seed }}
+          ONLY: ${{ inputs.only }}
+          MOUSE_INK: ${{ inputs.mouse_ink }}
+        run: |
+          $testArgs = @('--app', (Resolve-Path artifacts/Quill-x64/Quill.exe).Path, '--out', $env:RESULTS,
+                        '--minutes', $env:MINUTES, '--rounds', $env:ROUNDS)
+          if ($env:SEED) { $testArgs += @('--seed', $env:SEED) }
+          if ($env:ONLY) { $testArgs += @('--only', $env:ONLY) }
+          if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
+          ./artifacts/stress/Quill.StressTests.exe @testArgs
+          exit $LASTEXITCODE
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $md = Join-Path $env:RESULTS 'results.md'
+          if (Test-Path $md) { Get-Content $md -Raw >> $env:GITHUB_STEP_SUMMARY }
+          else { "## Quill stress test`n`nThe test runner stopped before writing results; see the log of the run step." >> $env:GITHUB_STEP_SUMMARY }
+          # Windows' own record of any Quill crash.
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddHours(-3)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error','.NET Runtime','Windows Error Reporting' -and $_.Message -match 'Quill' } |
+            Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message | Out-File (Join-Path $env:RESULTS 'windows-event-log.txt')
+          Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-results
+          path: stress-results
+          retention-days: 30
+          if-no-files-found: warn

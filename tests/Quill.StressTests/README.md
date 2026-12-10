@@ -1,0 +1,80 @@
+# Quill stress tests
+
+Starts the real `Quill.exe` and uses it the way a person would, with the keyboard, the mouse and a simulated pen,
+looking for crashes, hangs and lost work. Every step is checked against what Quill saved to disk.
+
+## Run it in the cloud (free)
+
+**Actions → Stress test → Run workflow.** It builds Quill for x64 (Intel / AMD, like most Surface Pro models) on a
+GitHub-hosted Windows machine and runs the tests there. The workflow only runs when started by hand; it isn't part of
+the build on every push or pull request.
+
+| Input | Default | |
+| --- | --- | --- |
+| Minutes of random actions | 15 | After the scripted scenarios. Up to about 120. |
+| Rounds | 2 | Times to run the scripted scenarios. |
+| Seed | new each run | The run's summary shows the seed. Enter it again to repeat the same random actions. |
+| Only | all | Comma-separated scenario names, e.g. `pen-writing,write-over-text`. |
+| Mouse ink | off | Draw with the mouse instead of the simulated pen. |
+
+The run's summary page shows a table of every step. The **stress-results** artifact has:
+
+- `results.md` / `results.json`: what passed and what didn't
+- `screenshots/`: the screen at each failure, at startup, every few minutes of random actions, and at the end
+- `quill-logs/`: Quill's crash logs (`crash-*.log`, the same reports as Settings → Crash logs) and `quill.log`
+- `dumps/`: Windows crash dumps of `Quill.exe`, if it closed
+- `actions.log`: every action in order, with times, to line up with a crash log
+- `exports/`: the PDFs and Markdown files the tests exported
+- `data/`: the test notes folder, to open in Quill (set `QUILL_DATA` to it)
+- `ui-tree.txt`: Quill's window as UI Automation sees it, for fixing the tests
+
+A run fails when Quill closes, stops responding for 30 seconds, writes a crash log, or a check fails.
+
+## What it does
+
+Scripted scenarios, each round:
+
+| Name | What |
+| --- | --- |
+| `create-page` | New page (New button, double-click or menu), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
+| `pen-writing` | Handwriting below the text, which opens a drawing area |
+| `write-over-text` | Write over text on: underline, strike through and circle text; then edit the text underneath |
+| `zoom` | Ctrl+=, Ctrl+wheel, Ctrl+−, Ctrl+0, writing and typing while zoomed |
+| `drag-blocks` | Drag blocks by their grip, and a writing area by its grip |
+| `eraser-and-lasso` | Pen eraser end, barrel-button lasso + Delete, Ctrl+Z |
+| `undo-redo` | Bursts of Ctrl+Z and Ctrl+Y |
+| `slash-menu` | `/` commands and a `$$` equation |
+| `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
+| `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
+| `export-markdown` | Export the page as Markdown through the folder picker |
+| `big-page` | 120+ lines of mixed blocks and handwriting, scrolling |
+| `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
+
+Then `chaos`: random typing, Markdown shortcuts, keys, pen, eraser, lasso (delete, copy, paste, move), tools, write over
+text, zoom, scrolling, undo, dragging, page switching, new pages, slash commands, copy and paste, window resizing.
+Each minute of it is reported as its own step.
+
+## The simulated pen
+
+A cloud machine has no pen. The tests use Windows' synthetic pointer injection, which reaches Quill through the
+same path as a real pen: hover, pressure, the eraser end and the barrel button. If that doesn't reach Quill, the run
+switches to drawing with the mouse (Quill's "Draw with mouse and touch") and says so in the summary. How the pen
+*feels* (latency, smoothing, palm rejection) still needs a real pen on a Surface.
+
+## Run it on your own PC
+
+Quill takes over the mouse and keyboard while it runs, so leave the PC alone.
+
+```
+dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -o artifacts/Quill-x64
+dotnet run -c Release --project tests/Quill.StressTests -- --app artifacts/Quill-x64/Quill.exe --minutes 5
+```
+
+`--help` lists the options. The tests use their own notes folder (`stress-results/data`), never your notes.
+
+## How Quill helps
+
+- `QUILL_DATA` points Quill at the test notes folder (and its crash logs at `QUILL_DATA\logs`).
+- `QUILL_UI_TEST=1` stops Quill opening exported PDFs in a viewer and showing the update banner.
+- Automation ids (`NewButton`, `SettingsButton`, `PageTitle`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
+  `WriteOverTextButton`) let the tests find things without relying on wording.

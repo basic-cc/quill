@@ -658,6 +658,7 @@ public sealed class InkToolbar : UserControl
             Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
         };
         ToolTipService.SetToolTip(b, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(b, "Tool" + tool); // for the UI stress tests
         b.Click += (_, _) =>
         {
             var wasActive = _state.Tool == tool;
@@ -685,6 +686,7 @@ public sealed class InkToolbar : UserControl
             Width = 40, Height = 40, Padding = new Thickness(0),
             Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10),
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_modeButton, "WriteOverTextButton"); // for the UI stress tests
         _modeButton.Click += (_, _) => _state.SetWriteOverText(!_state.WriteOverText);
         return _modeButton;
     }

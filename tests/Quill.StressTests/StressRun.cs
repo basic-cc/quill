@@ -1,0 +1,216 @@
+using System.Diagnostics;
+using Quill.Core.Diagnostics;
+
+namespace Quill.StressTests;
+
+/// <summary>
+/// The run: keeps one Quill running, runs each step, and after every step looks for what went wrong (Quill closed,
+/// stopped answering, or wrote a crash log). When Quill closes it saves the evidence and starts it again.
+/// </summary>
+public sealed class StressRun : IDisposable
+{
+    public Options Options { get; }
+    public Report Report { get; } = new();
+    public Random Rng { get; }
+    public Pen Pen { get; private set; }
+    public string LogsDir => Path.Combine(Options.Data!, CrashLog.FolderName);
+    public string ShotsDir => Path.Combine(Options.Out, "screenshots");
+    public string ExportDir => Path.Combine(Options.Out, "exports");
+
+    private QuillSession? _session;
+    private readonly HashSet<string> _seenCrashLogs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly StreamWriter _actions;
+    private int _shotCounter;
+
+    /// <summary>Titles of pages this run created (and what it typed), for the checks and for opening them again.</summary>
+    public List<string> CreatedPages { get; } = new();
+
+    public int Round { get; set; } = 1;
+
+    public StressRun(Options options)
+    {
+        Options = options;
+        Rng = new Random(options.Seed);
+        Directory.CreateDirectory(options.Out);
+        _actions = new StreamWriter(Path.Combine(options.Out, "actions.log")) { AutoFlush = true };
+        Pen = Pen.Create(options.MouseInk);
+    }
+
+    public string PenMode => Pen.Synthetic ? "simulated pen (synthetic pointer injection)" : $"mouse ({Pen.FallbackReason})";
+
+    public QuillSession Session => _session is { HasExited: false } s ? s : throw new StressFailure("Quill isn't running.");
+
+    /// <summary>A line in actions.log: what the run did, in order, to reproduce a crash.</summary>
+    public void Log(string action)
+    {
+        var line = $"{DateTime.Now:HH:mm:ss.fff} {action}";
+        _actions.WriteLine(line);
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    public void PrepareData()
+    {
+        if (!Options.KeepData && Directory.Exists(Options.Data)) Directory.Delete(Options.Data!, true);
+        Directory.CreateDirectory(Options.Data!);
+        ApplyInkSettings(writeOverText: false);
+    }
+
+    /// <summary>Quill must be closed. Mouse ink on when there's no simulated pen; write-over-text as given.</summary>
+    public void ApplyInkSettings(bool writeOverText) =>
+        LibraryCheck.SetSettings(Options.Data!, new Dictionary<string, string>
+        {
+            ["ink.mouseInk"] = Pen.Synthetic ? "0" : "1",
+            ["ink.writeOverText"] = writeOverText ? "1" : "0",
+        });
+
+    public void Launch()
+    {
+        _session?.Dispose();
+        _session = null;
+        Log("launch Quill");
+        Report.Launches++;
+        _session = QuillSession.Launch(Options.App, Options.Data!, TimeSpan.FromSeconds(90));
+        Thread.Sleep(1500);
+        NoteNewCrashLogs(); // the baseline: anything from earlier launches is already reported
+    }
+
+    /// <summary>Closes Quill like a person would (it saves on the way out). False if it had to be killed.</summary>
+    public bool Close()
+    {
+        if (_session is null) return true;
+        Log("close Quill");
+        var ok = _session.CloseGracefully(TimeSpan.FromSeconds(30));
+        if (!ok) _session.Kill();
+        WaitForExit();
+        _session.Dispose();
+        _session = null;
+        return ok;
+    }
+
+    private void WaitForExit()
+    {
+        foreach (var p in Process.GetProcessesByName("Quill"))
+        {
+            try { if (!p.WaitForExit(15_000)) p.Kill(); } catch { /* gone */ }
+        }
+    }
+
+    /// <summary>The simulated pen didn't reach Quill: draw with the mouse from now on.</summary>
+    public void SwitchToMouseInk(string reason)
+    {
+        Report.Note("Switched ink to the mouse: " + reason);
+        Pen.UseMouse(reason);
+        Close();
+        ApplyInkSettings(writeOverText: false);
+        Launch();
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    /// <summary>Runs one step and records how it went. Returns false when Quill closed or hung (it's relaunched).</summary>
+    public bool Step(string name, Action body)
+    {
+        if (Options.Only is { } only && !only.Contains(name) && name is not ("startup" or "final-check")) return true;
+        var sw = Stopwatch.StartNew();
+        var shots = new List<string>();
+        Outcome outcome = Outcome.Passed;
+        string? message = null;
+        Log($"--- step {name} (round {Round})");
+        try
+        {
+            if (_session is null || _session.HasExited) Launch();
+            Session.Focus();
+            body();
+            Session.EnsureAlive(name);
+        }
+        catch (Exception ex)
+        {
+            message = ex is StressFailure ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
+            outcome = _session is null || _session.HasExited ? Outcome.Crashed
+                : message.Contains("stopped responding") ? Outcome.Hung : Outcome.Failed;
+            Log($"!!! {name}: {message}");
+            if (ex is not StressFailure) Log(ex.ToString());
+            shots.Add(Screenshot($"{name}-r{Round}-failed"));
+        }
+
+        var crashLogs = NoteNewCrashLogs();
+        if (crashLogs.Count > 0 && outcome is Outcome.Passed or Outcome.Failed)
+        {
+            outcome = crashLogs.Any(IsFatal) ? Outcome.Crashed : Outcome.Error;
+            message = (message is null ? "" : message + " / ") + "Quill wrote a crash log: " + FirstError(crashLogs[0]);
+            if (shots.Count == 0) shots.Add(Screenshot($"{name}-r{Round}-error"));
+        }
+        Report.Add(new StepResult(name, Round, outcome, sw.Elapsed, message, shots, crashLogs));
+
+        if (outcome is Outcome.Crashed or Outcome.Hung)
+        {
+            SaveCrashEvidence(name);
+            if (_session is not null) { _session.Kill(); WaitForExit(); _session.Dispose(); _session = null; }
+            return false;
+        }
+        return true;
+    }
+
+    public string Screenshot(string label)
+    {
+        var path = Path.Combine(ShotsDir, $"{++_shotCounter:000}-{Sanitize(label)}.png");
+        if (_session is not null) _session.Screenshot(path);
+        else
+        {
+            try { Directory.CreateDirectory(ShotsDir); FlaUI.Core.Capturing.Capture.Screen().ToFile(path); } catch { /* no desktop */ }
+        }
+        return path;
+    }
+
+    private static string Sanitize(string s) => string.Concat(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
+
+    /// <summary>Crash logs that appeared since the last look.</summary>
+    public List<string> NoteNewCrashLogs()
+    {
+        var fresh = new List<string>();
+        if (!Directory.Exists(LogsDir)) return fresh;
+        foreach (var f in Directory.GetFiles(LogsDir, CrashLog.CrashPrefix + "*" + CrashLog.CrashExtension).Order())
+            if (_seenCrashLogs.Add(f)) fresh.Add(f);
+        return fresh;
+    }
+
+    /// <summary>True when a crash log appeared that hasn't been reported yet (without marking it reported).</summary>
+    public bool HasNewCrashLogs() =>
+        Directory.Exists(LogsDir) && Directory.GetFiles(LogsDir, CrashLog.CrashPrefix + "*" + CrashLog.CrashExtension).Any(f => !_seenCrashLogs.Contains(f));
+
+    private static bool IsFatal(string crashLog)
+    {
+        try { return File.ReadLines(crashLog).Take(8).Any(l => l.StartsWith("Result:") && l.Contains("Quill closed")); }
+        catch { return false; }
+    }
+
+    private static string FirstError(string crashLog)
+    {
+        try { return File.ReadLines(crashLog).FirstOrDefault(l => l.StartsWith("Error:"))?["Error:".Length..].Trim() ?? Path.GetFileName(crashLog); }
+        catch { return Path.GetFileName(crashLog); }
+    }
+
+    /// <summary>Copies the app log as it was at the crash (the logs folder is uploaded at the end too).</summary>
+    private void SaveCrashEvidence(string step)
+    {
+        try
+        {
+            var log = Path.Combine(LogsDir, CrashLog.LogFileName);
+            if (File.Exists(log))
+            {
+                var dir = Path.Combine(Options.Out, "crash-evidence");
+                Directory.CreateDirectory(dir);
+                File.Copy(log, Path.Combine(dir, $"quill-log-at-{Sanitize(step)}-r{Round}-{DateTime.Now:HHmmss}.log"), true);
+            }
+        }
+        catch { /* best effort */ }
+    }
+
+    public void Dispose()
+    {
+        try { Close(); } catch { /* best effort */ }
+        Pen.Dispose();
+        _actions.Dispose();
+    }
+}

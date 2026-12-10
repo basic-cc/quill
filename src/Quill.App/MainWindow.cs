@@ -154,6 +154,7 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         ToolTipService.SetToolTip(_newButton, "New page (double-click), notebook or folder");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_newButton, "NewButton");
         AddItem(_newMenu, "New page", "", async () => await NewPageAsync()).KeyboardAcceleratorTextOverride = "Double-click";
         AddItem(_newMenu, "New notebook", "", async () => await NewNotebookAsync());
         AddItem(_newMenu, "New folder", "", async () => await NewSectionAsync(null));
@@ -189,6 +190,7 @@ public sealed class MainWindow : Window
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(settingsButton, "SettingsButton");
         settingsButton.Click += (_, _) => ShowView(_view == View.Settings ? _backView : View.Settings);
 
         var commands = new Grid { Margin = new Thickness(12, 8, 12, 12), ColumnSpacing = 6 };
@@ -930,6 +932,7 @@ public sealed class MainWindow : Window
     private void SetUpUpdateCheck(Microsoft.UI.Dispatching.DispatcherQueue dq)
     {
         if (!UpdateChecker.CanCheck) return; // developer build (Visual Studio): nothing to update
+        if (Environment.GetEnvironmentVariable("QUILL_UI_TEST") == "1") return; // UI tests: no update banner over the page
         string? downloadUrl = null;
         var release = UpdateChecker.ReleaseVersion is not null;
         var updateNow = new Button
@@ -1062,7 +1065,9 @@ public sealed class MainWindow : Window
                 }
             });
             ShowMessage($"Saved {Path.GetFileName(file)}.");
-            Process.Start(new ProcessStartInfo { FileName = file, UseShellExecute = true });
+            // UI tests (QUILL_UI_TEST=1) check the file instead: a PDF viewer opening would take the focus.
+            if (Environment.GetEnvironmentVariable("QUILL_UI_TEST") != "1")
+                Process.Start(new ProcessStartInfo { FileName = file, UseShellExecute = true });
         }
         catch (Exception ex)
         {
