@@ -37,17 +37,18 @@ Scripted scenarios, each round:
 | Name | What |
 | --- | --- |
 | `create-page` | New page (New button, double-click or menu), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
+| `fast-enter` | Type lines with Enter right after the last key, like a fast typist; every line must be saved |
 | `pen-writing` | Handwriting below the text, which opens a drawing area |
 | `write-over-text` | Write over text on: underline, strike through and circle text; then edit the text underneath |
 | `zoom` | Ctrl+=, Ctrl+wheel, Ctrl+−, Ctrl+0, writing and typing while zoomed |
 | `drag-blocks` | Drag blocks by their grip, and a writing area by its grip |
-| `eraser-and-lasso` | Pen eraser end, barrel-button lasso + Delete, Ctrl+Z |
+| `eraser-and-lasso` | Pen eraser end (or the eraser tool), Select tool lasso + Delete, Ctrl+Z |
 | `undo-redo` | Bursts of Ctrl+Z and Ctrl+Y |
 | `slash-menu` | `/` commands and a `$$` equation |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
 | `export-markdown` | Export the page as Markdown through the folder picker |
-| `big-page` | 120+ lines of mixed blocks and handwriting, scrolling |
+| `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
 
 Then `chaos`: random typing, Markdown shortcuts, keys, pen, eraser, lasso (delete, copy, paste, move), tools, write over

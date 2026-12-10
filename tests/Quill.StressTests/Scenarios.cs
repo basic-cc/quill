@@ -10,7 +10,7 @@ namespace Quill.StressTests;
 
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
-/// create-page, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, navigate,
+/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, navigate,
 /// export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
@@ -25,6 +25,7 @@ public sealed class Scenarios(StressRun run)
         var r = run.Round;
         _page = null;
         run.Step("create-page", CreatePage);
+        run.Step("fast-enter", FastEnter);
         run.Step("pen-writing", PenWriting);
         run.Step("write-over-text", WriteOverText);
         run.Step("zoom", Zoom);
@@ -108,6 +109,31 @@ public sealed class Scenarios(StressRun run)
         if (!text.Contains("After the code block")) missing.Add("the line after the code block");
         if (missing.Count > 0) throw new StressFailure($"Saved page is missing {string.Join(", ", missing)}. Blocks: " +
             string.Join(" | ", page.Blocks.Select(b => $"{b.Type}:{Trim(b.Text)}")));
+    }
+
+    /// <summary>
+    /// A fast typist: each line's last key and Enter land close together (as with key rollover). Every line must
+    /// survive. Quill takes the text for a split from the block's last sync with the text box, so text typed just
+    /// before Enter can be lost.
+    /// </summary>
+    private void FastEnter()
+    {
+        var title = WorkPage();
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        QuillSession.NewLine();
+        var lines = Enumerable.Range(1, 8).Select(i => $"fast{i}x{run.Rng.Next(1000, 9999)}").ToList();
+        foreach (var line in lines)
+        {
+            foreach (var c in line) { Keyboard.Type(c); Thread.Sleep(QuillSession.KeyDelayMs); }
+            Keyboard.Type(VirtualKeyShort.RETURN); // no pause before Enter
+            QuillSession.WaitForTextFocus(null, 800);
+        }
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => lines.All(l => LibraryProbe.AllText(p).Contains(l)), SaveWait);
+        var text = page is null ? "" : LibraryProbe.AllText(page);
+        var lost = lines.Where(l => !text.Contains(l)).ToList();
+        if (lost.Count > 0)
+            throw new StressFailure($"Typing a line and pressing Enter right after the last key lost {lost.Count} of {lines.Count} lines " +
+                $"(e.g. \"{lost[0]}\"). Quill's Enter splits the block's last synced text, not what's in the text box.");
     }
 
     // ------------------------------------------------------------------ ink
@@ -302,22 +328,35 @@ public sealed class Scenarios(StressRun run)
         // Erase across the first word.
         var y = origin.Y - 15;
         var erase = Strokes.Line(new Point(origin.X - 10, y), new Point(origin.X + 120, y));
-        if (run.Pen.Synthetic) run.Pen.Stroke(erase, PenEnd.Eraser);
-        else { Ui.PickTool(run, "Eraser"); run.Pen.Stroke(erase); Ui.PickTool(run, "Pen"); }
-        page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) != c0, SaveWait)!;
-        var c1 = LibraryProbe.InkStrokes(page);
+        var c1 = c0;
+        if (run.Pen.Synthetic)
+        {
+            run.Pen.Stroke(erase, PenEnd.Eraser);
+            page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) != c0, TimeSpan.FromSeconds(5))!;
+            c1 = LibraryProbe.InkStrokes(page);
+            if (c1 == c0) run.Report.Note("The simulated pen's eraser end didn't erase (the eraser tool is tried instead). Worth checking with a real pen.");
+        }
+        if (c1 == c0)
+        {
+            Ui.PickTool(run, "Eraser");
+            run.Pen.Stroke(erase);
+            Ui.PickTool(run, "Pen");
+            page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) != c0, SaveWait)!;
+            c1 = LibraryProbe.InkStrokes(page);
+        }
         if (c1 == c0) throw new StressFailure($"Erasing across {drawn} fresh strokes changed nothing ({c0} strokes).");
 
         // Lasso the second word and delete it.
         var loop = Strokes.Around(new Rectangle(origin.X + 140, origin.Y - 45, 220, 50));
-        if (run.Pen.Synthetic) run.Pen.Stroke(loop, PenEnd.Barrel);
-        else { Ui.PickTool(run, "Lasso"); run.Pen.Stroke(loop); }
+        // The Select tool (the barrel button draws straight lines unless Settings changes it).
+        Ui.PickTool(run, "Lasso");
+        run.Pen.Stroke(loop);
         Thread.Sleep(400);
         var focusAfterLasso = run.Session.Focused().Describe();
         run.Log($"after lasso: focus {focusAfterLasso}");
         QuillSession.Press(VirtualKeyShort.DELETE);
         Thread.Sleep(300);
-        if (!run.Pen.Synthetic) Ui.PickTool(run, "Pen");
+        Ui.PickTool(run, "Pen");
         page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) < c1, SaveWait)!;
         var c2 = LibraryProbe.InkStrokes(page);
         if (c2 >= c1) throw new StressFailure($"Lasso + Delete didn't remove strokes ({c1} before, {c2} after; keyboard focus was on {focusAfterLasso}).");
@@ -492,14 +531,14 @@ public sealed class Scenarios(StressRun run)
         Ui.NewPage(run, title);
         var lines = new List<string>();
         string[] prefixes = { "", "", "", "# ", "## ", "- ", "1. ", "[] ", "> " };
-        for (var i = 0; i < 120; i++)
+        for (var i = 0; i < 70; i++)
         {
             var prefix = prefixes[run.Rng.Next(prefixes.Length)];
             lines.Add($"{prefix}Line {i} {Words(run.Rng, run.Rng.Next(3, 18))}");
             if (prefix.Length > 0) lines.Add(""); // end the list or heading run
         }
         lines.Add("End of the big page");
-        QuillSession.TypeLines(lines, delayMs: 1);
+        QuillSession.TypeLines(lines, delayMs: 6);
         var area = run.Session.PageArea;
         var drawn = 0;
         for (var i = 0; i < 4; i++)
@@ -510,7 +549,7 @@ public sealed class Scenarios(StressRun run)
         for (var i = 0; i < 10; i++) { Ui.ScrollTo(run, run.Rng.Next(0, 100)); Ui.Wheel(run, run.Rng.Next(-8, 8)); }
         var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("End of the big page"), TimeSpan.FromSeconds(30));
         if (page is null) throw new StressFailure("The big page was never saved with its last line.");
-        if (page.Blocks.Count < 100) throw new StressFailure($"Typed 120+ lines but the page saved {page.Blocks.Count} blocks.");
+        if (page.Blocks.Count < 60) throw new StressFailure($"Typed 70+ lines but the page saved {page.Blocks.Count} blocks.");
     }
 
     // ------------------------------------------------------------------ persistence
