@@ -143,6 +143,8 @@ public sealed class TextBlockView : Grid, IBlockView
             MinHeight = 0,
             IsSpellCheckEnabled = true,
         };
+        // Lets the UI stress tests (tests/Quill.StressTests) find the page's text blocks; screen readers don't show it.
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_box, "TextBlock");
         // Quill draws the caret itself, on a layer over the editor (see SmoothCaret).
         _caret = new SmoothCaret(_box, () => CurrentFontSize);
         var editorHost = new Grid { Children = { _box, _caret.Layer } };
