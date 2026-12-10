@@ -33,7 +33,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-08 · Writing over text in exports
 - PDF exports now include what you wrote over your text, on top of the same paragraphs, and so do the page pictures in File Explorer.
 - Older pages get the same treatment: open a page once and its PDF lines up exactly.
-- Markdown can't draw over text, so a Markdown export adds a short note on pages that have writing over text, pointing you to PDF.
+- Markdown can't draw over text. Exporting pages with writing over text to Markdown now warns you first: tick the box to export the text only, or export as PDF instead.
 
 ## 2026-12-06 · v1.0.0 — the first release
 - A stylus-first notebook for Windows. Type by default; touch the pen to the page and it writes, below a block, between blocks or right on top of your text.
