@@ -140,6 +140,47 @@ internal static partial class Native
 
     public const int SM_CXSCREEN = 0, SM_CYSCREEN = 1;
 
+    // ------------------------------------------------------------------ mouse moves through SendInput
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx, dy;
+        public uint mouseData, dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public struct INPUT
+    {
+        [FieldOffset(0)] public uint type; // 0 = mouse
+        [FieldOffset(8)] public MOUSEINPUT mi;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    /// <summary>
+    /// Moves the mouse with a real input event (SetCursorPos, which FlaUI's Mouse.Position uses, doesn't always reach
+    /// an app as a pointer move while a button is held).
+    /// </summary>
+    public static void MouseMove(System.Drawing.Point p)
+    {
+        const uint MOVE = 0x0001, ABSOLUTE = 0x8000, VIRTUALDESK = 0x4000;
+        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+        var input = new INPUT
+        {
+            type = 0,
+            mi = new MOUSEINPUT
+            {
+                dx = (int)Math.Round((p.X - vx) * 65535.0 / Math.Max(1, vw - 1)),
+                dy = (int)Math.Round((p.Y - vy) * 65535.0 / Math.Max(1, vh - 1)),
+                dwFlags = MOVE | ABSOLUTE | VIRTUALDESK,
+            },
+        };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+    }
+
     /// <summary>True when the window answers a no-op message within <paramref name="timeoutMs"/>.</summary>
     public static bool Responds(IntPtr hwnd, uint timeoutMs = 5000) =>
         SendMessageTimeout(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, timeoutMs, out _) != IntPtr.Zero;

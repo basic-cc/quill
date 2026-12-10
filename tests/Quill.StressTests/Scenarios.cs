@@ -224,7 +224,7 @@ public sealed class Scenarios(StressRun run)
         if (zoomed == "100%")
         {
             var a = run.Session.PageArea;
-            Mouse.Position = new Point(a.Left + a.Width / 2, a.Top + a.Height / 3);
+            Native.MouseMove(new Point(a.Left + a.Width / 2, a.Top + a.Height / 3));
             using (Keyboard.Pressing(VirtualKeyShort.CONTROL)) for (var i = 0; i < 4; i++) { Mouse.Scroll(1); Thread.Sleep(80); }
             Thread.Sleep(700);
             zoomed = Ui.ZoomLabel(run);
@@ -238,7 +238,7 @@ public sealed class Scenarios(StressRun run)
         QuillSession.TypeText(" zoomed typing");
         // Ctrl+wheel in and out, then zoom far out and back.
         var area = run.Session.PageArea;
-        Mouse.Position = new Point(area.Left + area.Width / 2, area.Top + area.Height / 3);
+        Native.MouseMove(new Point(area.Left + area.Width / 2, area.Top + area.Height / 3));
         using (Keyboard.Pressing(VirtualKeyShort.CONTROL))
         {
             for (var i = 0; i < 6; i++) { Mouse.Scroll(1); Thread.Sleep(60); }
@@ -284,18 +284,41 @@ public sealed class Scenarios(StressRun run)
             var start = new Point(grip.BoundingRectangle.Left + grip.BoundingRectangle.Width / 2, grip.BoundingRectangle.Top + grip.BoundingRectangle.Height / 2);
             var end = new Point(start.X, to.Bottom - 4);
             run.Log($"drag block grip {start} -> {end}");
-            Mouse.Position = start;
+            Native.MouseMove(start);
             Thread.Sleep(100);
             Mouse.Down(MouseButton.Left);
             for (var i = 1; i <= 25; i++)
             {
-                Mouse.Position = new Point(start.X, start.Y + (end.Y - start.Y) * i / 25);
+                Native.MouseMove(new Point(start.X, start.Y + (end.Y - start.Y) * i / 25));
                 Thread.Sleep(20);
             }
             Thread.Sleep(150);
             Mouse.Up(MouseButton.Left);
             Thread.Sleep(500);
             moves++;
+        }
+        var mouseMoved = LibraryProbe.WaitForPage(run.Options.Data!, title, p => order(p) != before, TimeSpan.FromSeconds(4)) is { } pm && order(pm) != before;
+        if (!mouseMoved && run.Pen.Synthetic)
+        {
+            // The pen reaches grips through the editor's own routing: try dragging with it too.
+            blocks = run.Session.VisibleTextBlocks();
+            var from = blocks[1].BoundingRectangle;
+            var to = blocks[Math.Min(blocks.Count - 1, 3)].BoundingRectangle;
+            run.Pen.Hover(new Point(from.Left + 20, from.Top + Math.Min(from.Height, 30) / 2));
+            var grip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Move block or open block options")))
+                .Where(g => !g.Offscreen())
+                .OrderBy(g => Math.Abs(g.BoundingRectangle.Top - from.Top))
+                .FirstOrDefault();
+            if (grip is not null)
+            {
+                var r = grip.BoundingRectangle;
+                var start = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+                run.Log($"pen drag block grip {start} -> {to.Bottom - 4}");
+                run.Pen.Stroke(Strokes.Line(start, new Point(start.X, to.Bottom - 4)));
+                var penMoved = LibraryProbe.WaitForPage(run.Options.Data!, title, p => order(p) != before, TimeSpan.FromSeconds(6)) is { } pp && order(pp) != before;
+                if (penMoved)
+                    throw new StressFailure("Dragging a block's grip with the mouse didn't move it; the same drag with the (simulated) pen did.");
+            }
         }
         // A grip that drags the writing over text with its blocks, if this page has one.
         var areaGrip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button)).FirstOrDefault(g => g.SafeName().StartsWith("Drag to move this writing"));
@@ -304,9 +327,9 @@ public sealed class Scenarios(StressRun run)
             var r = areaGrip.BoundingRectangle;
             var start = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
             run.Log($"drag writing area {start}");
-            Mouse.Position = start;
+            Native.MouseMove(start);
             Mouse.Down(MouseButton.Left);
-            for (var i = 1; i <= 20; i++) { Mouse.Position = new Point(start.X, start.Y + i * 6); Thread.Sleep(20); }
+            for (var i = 1; i <= 20; i++) { Native.MouseMove(new Point(start.X, start.Y + i * 6)); Thread.Sleep(20); }
             Mouse.Up(MouseButton.Left);
             Thread.Sleep(400);
         }
