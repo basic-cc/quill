@@ -45,7 +45,11 @@ public sealed class StressRun : IDisposable
     {
         var line = $"{DateTime.Now:HH:mm:ss.fff} {action}";
         _actions.WriteLine(line);
+        _recent.Enqueue(line);
+        while (_recent.Count > 15) _recent.Dequeue();
     }
+
+    private readonly Queue<string> _recent = new();
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -122,7 +126,7 @@ public sealed class StressRun : IDisposable
             if (_session is null || _session.HasExited) Launch();
             Session.Focus();
             body();
-            Session.EnsureAlive(name);
+            _session?.EnsureAlive(name);
         }
         catch (Exception ex)
         {
@@ -131,6 +135,9 @@ public sealed class StressRun : IDisposable
                 : message.Contains("stopped responding") ? Outcome.Hung : Outcome.Failed;
             Log($"!!! {name}: {message}");
             if (ex is not StressFailure) Log(ex.ToString());
+            // The run's log shows what led up to it (the artifact has the full actions.log and screenshots).
+            Console.WriteLine($"  focus: {(_session is { HasExited: false } ? _session.Focused().Describe() : "(Quill closed)")}");
+            foreach (var l in _recent) Console.WriteLine("  | " + l);
             shots.Add(Screenshot($"{name}-r{Round}-failed"));
         }
 

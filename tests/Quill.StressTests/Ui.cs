@@ -43,7 +43,8 @@ public static class Ui
         var typed = GetText(titleBox);
         if (typed != title) throw new StressFailure($"The new page's title reads \"{typed}\", expected \"{title}\".");
         QuillSession.Press(VirtualKeyShort.RETURN); // on to the first block
-        Thread.Sleep(250);
+        if (!QuillSession.WaitForTextFocus(null, 3000))
+            throw new StressFailure($"Enter in the title didn't move the caret to the page (focus: {s.Focused().Describe()}).");
         run.CreatedPages.Add(title);
     }
 
@@ -53,7 +54,7 @@ public static class Ui
         var s = run.Session;
         run.Log($"open page: {title}");
         var current = s.Find(cf => cf.ByAutomationId("PageTitle"));
-        if (current is not null && GetText(current) == title && current.IsOffscreen == false) return;
+        if (current is not null && GetText(current) == title && !current.Offscreen()) return;
         var entry = SidebarEntry(s, title) ?? throw new StressFailure($"\"{title}\" isn't in the sidebar.");
         entry.Click();
         Thread.Sleep(500);
@@ -64,7 +65,7 @@ public static class Ui
 
     public static AutomationElement? SidebarEntry(QuillSession s, string title) =>
         s.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(title)))
-            .Where(e => !e.IsOffscreen && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320)
+            .Where(e => !e.Offscreen() && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320)
             .OrderBy(e => e.BoundingRectangle.Top)
             .FirstOrDefault();
 
@@ -89,7 +90,7 @@ public static class Ui
         {
             if (e.Patterns.Value.TryGetPattern(out var value)) return value.Value.ValueOrDefault ?? "";
             if (e.Patterns.Text.TryGetPattern(out var text)) return text.DocumentRange.GetText(-1).TrimEnd('\r', '\n');
-            return e.Name ?? "";
+            return e.SafeName();
         }
         catch { return ""; }
     }
@@ -123,7 +124,7 @@ public static class Ui
     public static string ZoomLabel(StressRun run)
     {
         var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));
-        return pill is null || pill.IsOffscreen ? "100%" : pill.Name;
+        return pill is null || pill.Offscreen() ? "100%" : pill.SafeName();
     }
 
     // ------------------------------------------------------------------ ink
@@ -187,42 +188,70 @@ public static class Ui
 
     // ------------------------------------------------------------------ dialogs
 
-    /// <summary>Fills in a Save As dialog with <paramref name="path"/> and saves.</summary>
+    /// <summary>Fills in a Save As dialog with <paramref name="path"/> and saves, typing like a person.</summary>
     public static void SaveAs(StressRun run, string path)
     {
         var dialog = WaitForDialog(run, "Save As", "Save") ?? throw new StressFailure("The Save As dialog didn't open.");
+        run.Log($"dialog: {dialog.Describe()}");
         var name = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1001"))
-                   ?? dialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit).And(cf.ByName("File name:")))
+                   ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(e => e.SafeName().StartsWith("File name"))
                    ?? throw new StressFailure("No file name box in the Save As dialog.");
-        name.Focus();
-        if (name.Patterns.Value.TryGetPattern(out var v)) v.SetValue(path);
-        else { QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A); QuillSession.TypeText(path); }
-        Thread.Sleep(200);
-        var save = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1").And(cf.ByControlType(ControlType.Button)));
-        if (save is not null) Invoke(save); else QuillSession.Press(VirtualKeyShort.RETURN);
+        TypeInto(name, path);
+        QuillSession.Press(VirtualKeyShort.RETURN);
         run.Log($"save as: {path}");
+        WaitUntilClosed(run, dialog, "Save As");
     }
 
     /// <summary>Picks <paramref name="folder"/> in a Select Folder dialog.</summary>
     public static void PickFolder(StressRun run, string folder)
     {
         var dialog = WaitForDialog(run, "Select Folder", "Select a folder", "Choose", "Open", "Browse") ?? throw new StressFailure("The folder picker didn't open.");
-        for (var attempt = 0; attempt < 3; attempt++)
+        run.Log($"dialog: {dialog.Describe()}");
+        var box = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1152"))
+                  ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(e => e.SafeName().StartsWith("Folder", StringComparison.OrdinalIgnoreCase))
+                  ?? throw new StressFailure("No folder box in the folder picker. Edits: " +
+                     string.Join(", ", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).Select(e => e.Describe())));
+        TypeInto(box, folder);
+        // Enter goes into the folder; "Select Folder" then picks it.
+        QuillSession.Press(VirtualKeyShort.RETURN);
+        Thread.Sleep(1200);
+        for (var attempt = 0; attempt < 3 && !Closed(run, dialog); attempt++)
         {
-            var box = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1152"))
-                      ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit))
-                          .FirstOrDefault(e => (e.Name ?? "").StartsWith("Folder", StringComparison.OrdinalIgnoreCase))
-                      ?? throw new StressFailure("No folder box in the folder picker.");
-            box.Focus();
-            if (box.Patterns.Value.TryGetPattern(out var v)) v.SetValue(folder);
-            else { QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A); QuillSession.TypeText(folder); }
-            Thread.Sleep(200);
-            var select = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1").And(cf.ByControlType(ControlType.Button)));
-            if (select is not null) Invoke(select); else QuillSession.Press(VirtualKeyShort.RETURN);
+            var select = dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+                .FirstOrDefault(b => b.SafeId() == "1" || b.SafeName().StartsWith("Select Folder"));
+            if (select is null) break;
+            Invoke(select);
             Thread.Sleep(1200);
-            if (run.Session.FindDialog(dialog.Name) is null) break;
         }
         run.Log($"pick folder: {folder}");
+        WaitUntilClosed(run, dialog, "folder picker");
+    }
+
+    private static void TypeInto(AutomationElement box, string text)
+    {
+        box.Focus();
+        Thread.Sleep(150);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        Keyboard.Type(text);
+        Thread.Sleep(300);
+    }
+
+    private static bool Closed(StressRun run, AutomationElement dialog)
+    {
+        try { return dialog.Properties.ProcessId.ValueOrDefault == 0 || run.Session.FindDialog(dialog.SafeName()) is null; }
+        catch { return true; }
+    }
+
+    private static void WaitUntilClosed(StressRun run, AutomationElement dialog, string what)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            if (Closed(run, dialog)) return;
+            Thread.Sleep(300);
+        }
+        var edits = string.Join(", ", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).Select(e => e.Describe() + "=" + GetText(e)));
+        throw new StressFailure($"The {what} dialog is still open after entering the path. Its boxes: {edits}");
     }
 
     private static FlaUI.Core.AutomationElements.Window? WaitForDialog(StressRun run, params string[] titles)
@@ -246,7 +275,7 @@ public static class Ui
         {
             var dialog = s.FindDialog("Open", "Save As", "Select Folder", "Save", "Insert");
             if (dialog is null) break;
-            run.Log($"closing stray dialog: {dialog.Name}");
+            run.Log($"closing stray dialog: {dialog.SafeName()}");
             var cancel = dialog.FindFirstDescendant(cf => cf.ByAutomationId("2").And(cf.ByControlType(ControlType.Button)));
             if (cancel is not null) Invoke(cancel);
             else { dialog.Focus(); QuillSession.Press(VirtualKeyShort.ESCAPE); }
@@ -256,7 +285,7 @@ public static class Ui
         foreach (var name in new[] { "Cancel", "Close" })
         {
             var b = s.FindAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(name)));
-            if (b is not null && !b.IsOffscreen) { run.Log($"pressing stray {name}"); Invoke(b); }
+            if (b is not null && !b.Offscreen()) { run.Log($"pressing stray {name}"); Invoke(b); }
         }
         if (s.FindAnywhere(cf => cf.ByControlType(ControlType.Menu)) is not null) QuillSession.Press(VirtualKeyShort.ESCAPE);
     }

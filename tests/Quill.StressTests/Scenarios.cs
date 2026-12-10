@@ -76,10 +76,11 @@ public sealed class Scenarios(StressRun run)
             "",
             "## Code",
         });
-        QuillSession.Press(VirtualKeyShort.RETURN);
-        Thread.Sleep(100);
+        QuillSession.NewLine();
+        var beforeCode = run.Session.Focused();
         QuillSession.TypeText("```");
-        Thread.Sleep(300);
+        Thread.Sleep(200);
+        QuillSession.WaitForTextFocus(beforeCode, 1000); // the block becomes a code block
         // Inside the code block, Enter is a new line of code.
         QuillSession.TypeLines(new[]
         {
@@ -87,8 +88,10 @@ public sealed class Scenarios(StressRun run)
             "{",
             "    Console.WriteLine(i * i);",
             "}",
-        });
+        }, sameBlock: true);
+        var inCode = run.Session.Focused();
         QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.RETURN); // out of the code block
+        QuillSession.WaitForTextFocus(inCode);
         QuillSession.TypeText("After the code block.");
 
         var page = LibraryProbe.WaitForPage(run.Options.Data!, _page, p =>
@@ -167,7 +170,7 @@ public sealed class Scenarios(StressRun run)
         QuillSession.TypeText(" typed after writing over");
         Thread.Sleep(300);
         QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
-        QuillSession.Press(VirtualKeyShort.RETURN);
+        QuillSession.NewLine();
         QuillSession.TypeText("New line above the writing");
         page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("New line above the writing"), SaveWait);
         if (page is null || LibraryProbe.Annotations(page) < after)
@@ -181,8 +184,27 @@ public sealed class Scenarios(StressRun run)
         for (var i = 0; i < 3; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.OEM_PLUS);
         Thread.Sleep(700);
         var zoomed = Ui.ZoomLabel(run);
-        if (zoomed == "100%") throw new StressFailure("Ctrl+= three times didn't zoom in.");
-        run.Log($"zoom: {zoomed}");
+        // Ctrl+= is what the README and the shortcuts list promise, also while typing. Note it and carry on with
+        // Ctrl+numpad plus and Ctrl+wheel, so the rest of the zoom checks still run.
+        var keysWhileTyping = zoomed != "100%";
+        run.Log($"zoom after Ctrl+= x3 in text: {zoomed} (focus: {run.Session.Focused().Describe()})");
+        if (!keysWhileTyping)
+        {
+            for (var i = 0; i < 3; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.ADD);
+            Thread.Sleep(700);
+            zoomed = Ui.ZoomLabel(run);
+            run.Log($"zoom after Ctrl+numpad plus x3: {zoomed}");
+        }
+        if (zoomed == "100%")
+        {
+            var a = run.Session.PageArea;
+            Mouse.Position = new Point(a.Left + a.Width / 2, a.Top + a.Height / 3);
+            using (Keyboard.Pressing(VirtualKeyShort.CONTROL)) for (var i = 0; i < 4; i++) { Mouse.Scroll(1); Thread.Sleep(80); }
+            Thread.Sleep(700);
+            zoomed = Ui.ZoomLabel(run);
+            run.Log($"zoom after Ctrl+wheel x4: {zoomed}");
+        }
+        if (zoomed == "100%") throw new StressFailure("Neither Ctrl+=, Ctrl+numpad plus nor Ctrl+wheel zoomed in (or the zoom label isn't readable).");
         // Write and type while zoomed in.
         var before = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
         var drawn = Ui.Handwrite(run, Ui.SpaceBelowText(run), 1, scale: 1.6);
@@ -208,6 +230,7 @@ public sealed class Scenarios(StressRun run)
         if (page is null || LibraryProbe.InkStrokes(page) < before + drawn / 2)
             throw new StressFailure($"Strokes written while zoomed weren't saved ({drawn} drawn, {(page is null ? 0 : LibraryProbe.InkStrokes(page)) - before} saved).");
         if (!LibraryProbe.AllText(page).Contains("zoomed typing")) throw new StressFailure("Text typed while zoomed wasn't saved.");
+        if (!keysWhileTyping) throw new StressFailure("Ctrl+= with the caret in text didn't zoom (the rest of the zoom checks passed).");
     }
 
     private void DragBlocks()
@@ -228,7 +251,7 @@ public sealed class Scenarios(StressRun run)
             Mouse.MoveTo(new Point(from.Left + 20, from.Top + from.Height / 2));
             Thread.Sleep(400);
             var grip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Move block or open block options")))
-                .Where(g => !g.IsOffscreen)
+                .Where(g => !g.Offscreen())
                 .OrderBy(g => Math.Abs(g.BoundingRectangle.Top + g.BoundingRectangle.Height / 2 - (from.Top + Math.Min(from.Height, 40) / 2)))
                 .FirstOrDefault();
             if (grip is null) throw new StressFailure("No block grip appeared on hover.");
@@ -249,8 +272,8 @@ public sealed class Scenarios(StressRun run)
             moves++;
         }
         // A grip that drags the writing over text with its blocks, if this page has one.
-        var areaGrip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button)).FirstOrDefault(g => (g.Name ?? "").StartsWith("Drag to move this writing"));
-        if (areaGrip is not null && !areaGrip.IsOffscreen)
+        var areaGrip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button)).FirstOrDefault(g => g.SafeName().StartsWith("Drag to move this writing"));
+        if (areaGrip is not null && !areaGrip.Offscreen())
         {
             var r = areaGrip.BoundingRectangle;
             var start = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
@@ -290,12 +313,14 @@ public sealed class Scenarios(StressRun run)
         if (run.Pen.Synthetic) run.Pen.Stroke(loop, PenEnd.Barrel);
         else { Ui.PickTool(run, "Lasso"); run.Pen.Stroke(loop); }
         Thread.Sleep(400);
+        var focusAfterLasso = run.Session.Focused().Describe();
+        run.Log($"after lasso: focus {focusAfterLasso}");
         QuillSession.Press(VirtualKeyShort.DELETE);
         Thread.Sleep(300);
         if (!run.Pen.Synthetic) Ui.PickTool(run, "Pen");
         page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) < c1, SaveWait)!;
         var c2 = LibraryProbe.InkStrokes(page);
-        if (c2 >= c1) throw new StressFailure($"Lasso + Delete didn't remove strokes ({c1} before, {c2} after).");
+        if (c2 >= c1) throw new StressFailure($"Lasso + Delete didn't remove strokes ({c1} before, {c2} after; keyboard focus was on {focusAfterLasso}).");
         // And undo brings them back.
         QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
         page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) > c2, SaveWait)!;
@@ -308,7 +333,7 @@ public sealed class Scenarios(StressRun run)
     {
         var title = WorkPage();
         Ui.FocusEnd(Ui.LastTextBlock(run));
-        QuillSession.Press(VirtualKeyShort.RETURN);
+        QuillSession.NewLine();
         QuillSession.TypeText("undo me please");
         Thread.Sleep(300);
         for (var i = 0; i < 25; i++) { QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z); Thread.Sleep(20); }
@@ -327,7 +352,7 @@ public sealed class Scenarios(StressRun run)
         foreach (var command in new[] { "heading", "bullet", "check", "quote", "code", "divider", "date" })
         {
             Ui.FocusEnd(Ui.LastTextBlock(run));
-            QuillSession.Press(VirtualKeyShort.RETURN);
+            QuillSession.NewLine();
             QuillSession.TypeText("/" + command);
             Thread.Sleep(450);
             QuillSession.Press(VirtualKeyShort.RETURN);
@@ -337,7 +362,7 @@ public sealed class Scenarios(StressRun run)
             run.Session.EnsureAlive("/" + command);
         }
         Ui.FocusEnd(Ui.LastTextBlock(run));
-        QuillSession.Press(VirtualKeyShort.RETURN);
+        QuillSession.NewLine();
         QuillSession.TypeText("/");
         Thread.Sleep(300);
         QuillSession.Press(VirtualKeyShort.DOWN, 3);
@@ -385,7 +410,7 @@ public sealed class Scenarios(StressRun run)
         entry.RightClick();
         run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(5), $"the menu of \"{entryTitle}\"");
         Thread.Sleep(200);
-        return run.Session.FindAll(cf => cf.ByControlType(ControlType.MenuItem)).FirstOrDefault(m => (m.Name ?? "").StartsWith(item))
+        return run.Session.FindAll(cf => cf.ByControlType(ControlType.MenuItem)).FirstOrDefault(m => m.SafeName().StartsWith(item))
                ?? run.Session.FindAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(item + "…")))
                ?? throw new StressFailure($"No \"{item}\" in the menu of \"{entryTitle}\".");
     }

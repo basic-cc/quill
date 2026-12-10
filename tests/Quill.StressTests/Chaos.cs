@@ -102,14 +102,14 @@ public sealed class Chaos(StressRun run)
     private void TypeWords()
     {
         FocusSomeBlock();
-        if (run.Rng.Next(3) == 0) QuillSession.Press(VirtualKeyShort.RETURN);
+        if (run.Rng.Next(3) == 0) QuillSession.NewLine();
         QuillSession.TypeText(" " + Scenarios.Words(run.Rng, run.Rng.Next(2, 25)), delayMs: 1);
     }
 
     private void MarkdownLine()
     {
         FocusSomeBlock();
-        QuillSession.Press(VirtualKeyShort.RETURN);
+        QuillSession.NewLine();
         string[] starts = { "# ", "## ", "### ", "- ", "* ", "1. ", "[] ", "> ", "```", "---", "$$" };
         var start = starts[run.Rng.Next(starts.Length)];
         QuillSession.TypeText(start);
@@ -239,8 +239,8 @@ public sealed class Chaos(StressRun run)
         Mouse.MoveTo(new Point(from.Left + 20, from.Top + Math.Min(from.Height, 30) / 2));
         Thread.Sleep(250);
         var grip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button))
-            .Where(g => (g.Name ?? "").StartsWith("Move block") || (g.Name ?? "").StartsWith("Drag to move this writing"))
-            .Where(g => !g.IsOffscreen)
+            .Where(g => g.SafeName().StartsWith("Move block") || g.SafeName().StartsWith("Drag to move this writing"))
+            .Where(g => !g.Offscreen())
             .OrderBy(g => Math.Abs(g.BoundingRectangle.Top - from.Top))
             .FirstOrDefault();
         if (grip is null) return;
@@ -274,7 +274,7 @@ public sealed class Chaos(StressRun run)
     private void Slash()
     {
         FocusSomeBlock();
-        QuillSession.Press(VirtualKeyShort.RETURN);
+        QuillSession.NewLine();
         string[] commands = { "heading", "bullet", "number", "check", "quote", "code", "divider", "date", "math", "" };
         QuillSession.TypeText("/" + commands[run.Rng.Next(commands.Length)]);
         Thread.Sleep(300);
