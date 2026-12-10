@@ -281,12 +281,10 @@ public static class Ui
             else { dialog.Focus(); QuillSession.Press(VirtualKeyShort.ESCAPE); }
             Thread.Sleep(400);
         }
-        // Quill's own dialogs (rename, Markdown options, restore...) have a Cancel or Close button.
-        foreach (var name in new[] { "Cancel", "Close" })
-        {
-            var b = s.FindAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(name)));
-            if (b is not null && !b.Offscreen()) { run.Log($"pressing stray {name}"); Invoke(b); }
-        }
+        // Quill's own dialogs (rename, Markdown options, restore...) have a Cancel button. Never "Close": that's
+        // also the window's own close button.
+        var cancel = s.FindAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Cancel")));
+        if (cancel is not null && !cancel.Offscreen()) { run.Log("pressing stray Cancel"); Invoke(cancel); }
         if (s.FindAnywhere(cf => cf.ByControlType(ControlType.Menu)) is not null) QuillSession.Press(VirtualKeyShort.ESCAPE);
     }
 }

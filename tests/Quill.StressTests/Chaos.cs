@@ -168,7 +168,8 @@ public sealed class Chaos(StressRun run)
     {
         var p = RandomPagePoint();
         var loop = Ui.Clamp(Strokes.Around(new Rectangle(p.X, p.Y, run.Rng.Next(40, 300), run.Rng.Next(30, 200))), run.Session.PageArea);
-        if (run.Pen.Synthetic) run.Pen.Stroke(loop, PenEnd.Barrel);
+        // The Select tool, or the barrel button (a straight line by default, which is worth exercising too).
+        if (run.Pen.Synthetic && run.Rng.Next(3) == 0) run.Pen.Stroke(loop, PenEnd.Barrel);
         else { Ui.PickTool(run, "Lasso"); run.Pen.Stroke(loop); }
         Thread.Sleep(200);
         switch (run.Rng.Next(5))
@@ -183,7 +184,7 @@ public sealed class Chaos(StressRun run)
                 break;
             default: QuillSession.Press(VirtualKeyShort.ESCAPE); break;
         }
-        if (!run.Pen.Synthetic) Ui.PickTool(run, "Pen");
+        Ui.PickTool(run, "Pen");
     }
 
     private void SwitchTool()

@@ -107,6 +107,8 @@ public sealed class QuillSession : IDisposable
     /// <summary>Enter, then wait for the caret to land in the new block.</summary>
     public static void NewLine()
     {
+        // A beat after the last key, like a person: see the fast-enter scenario for what happens without it.
+        Thread.Sleep(150);
         var before = Current?.Focused();
         Press(VirtualKeyShort.RETURN);
         if (!WaitForTextFocus(before, 1200)) Thread.Sleep(100);
@@ -233,7 +235,7 @@ public sealed class QuillSession : IDisposable
     }
 
     /// <summary>Types one line like a fast typist (Quill reacts to some characters, so it can't all arrive at once).</summary>
-    public static void TypeText(string text, int delayMs = 4)
+    public static void TypeText(string text, int delayMs = KeyDelayMs)
     {
         // A Markdown shortcut at the start of a line ("# ", "- ", ...) changes the block: let that happen before typing on.
         var prefix = MarkdownPrefixes.FirstOrDefault(p => text.StartsWith(p, StringComparison.Ordinal));
@@ -245,19 +247,22 @@ public sealed class QuillSession : IDisposable
             Thread.Sleep(100);
             text = text[prefix.Length..];
         }
-        foreach (var chunk in Chunks(text, 12)) { Keyboard.Type(chunk); Thread.Sleep(delayMs * chunk.Length + 10); }
+        foreach (var chunk in Chunks(text, 1)) { Keyboard.Type(chunk); Thread.Sleep(delayMs); }
     }
+
+    /// <summary>Time between keys: a quick typist (about 120 words a minute).</summary>
+    public const int KeyDelayMs = 15;
 
     private static readonly string[] MarkdownPrefixes = { "### ", "## ", "# ", "- [ ] ", "[ ] ", "[] ", "- ", "* ", "1. ", "> " };
 
     /// <summary>Types lines, pressing Enter after each one except the last. <paramref name="sameBlock"/>: Enter stays in the block (code).</summary>
-    public static void TypeLines(IReadOnlyList<string> lines, int delayMs = 4, bool sameBlock = false)
+    public static void TypeLines(IReadOnlyList<string> lines, int delayMs = KeyDelayMs, bool sameBlock = false)
     {
         for (var i = 0; i < lines.Count; i++)
         {
             TypeText(lines[i], delayMs);
             if (i == lines.Count - 1) break;
-            if (sameBlock) { Press(VirtualKeyShort.RETURN); Thread.Sleep(80); }
+            if (sameBlock) { Thread.Sleep(150); Press(VirtualKeyShort.RETURN); Thread.Sleep(80); }
             else NewLine();
         }
     }
