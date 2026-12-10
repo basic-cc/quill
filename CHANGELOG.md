@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-10 · Fast typing fixes
+- Pressing Enter right after the last letter of a line no longer loses the line. The same goes for Backspace and Delete at the edge of a block.
+- Ctrl+= and Ctrl+− zoom in and out while you're typing, not only after you click away from the text.
+
 ## 2026-12-08 · Writing over text stays with its text
 - Handwriting on top of text now moves with the text under it: type above it, drag the block, or press Enter in the middle, and the writing stays over the same words.
 - Each piece of writing over text has its own blue grip at the left of the page, always showing: drag it to move the writing together with its text. Writing across two blocks joins them into one area.
