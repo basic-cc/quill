@@ -36,9 +36,6 @@ on:
         default: false
         type: boolean
 
-  # TEMPORARY: lets this branch try the workflow before it's on main (workflow_dispatch only works from main). Removed before merge.
-  push:
-    branches: [claude/project-thread-83zfbg]
 
 permissions:
   contents: read
@@ -86,8 +83,8 @@ jobs:
         id: stress
         shell: pwsh
         env:
-          MINUTES: ${{ inputs.minutes || '3' }}
-          ROUNDS: ${{ inputs.rounds || '1' }}
+          MINUTES: ${{ inputs.minutes }}
+          ROUNDS: ${{ inputs.rounds }}
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}

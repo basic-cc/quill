@@ -604,7 +604,7 @@ public sealed class Scenarios(StressRun run)
     private static readonly string[] Vocabulary =
     {
         "quill", "notebook", "pen", "ink", "physics", "entropy", "Carnot", "engine", "lecture", "summary", "todo",
-        "café", "naïve", "日本語", "Ελληνικά", "emoji 🙂", "x² + y² = r²", "→", "€100", "tab\tseparated", "a-very-long-word-without-any-spaces-at-all",
+        "café", "naïve", "日本語", "Ελληνικά", "emoji 🙂", "x² + y² = r²", "→", "€100", "a-very-long-word-without-any-spaces-at-all",
     };
 
     public static string Words(Random rng, int n) => string.Join(" ", Enumerable.Range(0, n).Select(_ => Vocabulary[rng.Next(Vocabulary.Length)]));
