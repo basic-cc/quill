@@ -217,6 +217,8 @@ public sealed class PageEditor : Grid, IBlockHost
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = PageLayout.ContentWidth - 48,
         };
+        // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
+        AutomationProperties.SetAutomationId(_title, "PageTitle");
         _title.TextChanged += (_, _) =>
         {
             if (_loading || _page is null) return;
@@ -320,6 +322,7 @@ public sealed class PageEditor : Grid, IBlockHost
             MinZoomFactor = MinZoom,
             MaxZoomFactor = MaxZoom,
         };
+        AutomationProperties.SetAutomationId(_scroll, "PageScroll");
         _scroll.ViewChanged += (_, e) =>
         {
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
@@ -430,6 +433,7 @@ public sealed class PageEditor : Grid, IBlockHost
             Content = "100%",
         };
         ToolTipService.SetToolTip(_zoomPill, "Reset zoom (Ctrl+0)");
+        AutomationProperties.SetAutomationId(_zoomPill, "ZoomPill");
         _zoomPill.Click += (_, _) => ZoomTo(1);
         viewport.Children.Add(_zoomPill);
 
