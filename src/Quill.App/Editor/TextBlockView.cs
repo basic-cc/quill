@@ -1113,6 +1113,16 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
+        // arrive before the block has the last few characters (a fast "word" + Enter). Catch up first, or the split
+        // would write the older text back and lose them.
+        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && !_updating && ReadDocumentText() != _lastText)
+        {
+            OnTextChanged(_box, new RoutedEventArgs());
+            // A shortcut it ran ("---") can replace this block with a new one, which now has the caret.
+            if (Parent is null) { e.Handled = true; return; }
+        }
+
         var shift = IsDown(VirtualKey.Shift);
         var ctrl = IsDown(VirtualKey.Control);
         var alt = IsDown(VirtualKey.Menu);

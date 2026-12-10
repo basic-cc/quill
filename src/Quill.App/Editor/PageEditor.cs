@@ -204,6 +204,19 @@ public sealed class PageEditor : Grid, IBlockHost
         // The formatting bar hides while the pen is in use; typing brings it back.
         // Tool shortcut keys (Q, T, ...) aren't typing, so they leave it hidden.
         AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => { if (ToolShortcuts.IsTyping(XamlRoot)) _formatBar.SetHiddenForPen(false); }), true);
+        // Ctrl+= and Ctrl+- while typing: the text box would take them (Ctrl+= is subscript in a RichEditBox) before the
+        // zoom accelerators see them, so zoom here, on the way down to the text box. Ctrl+Shift+= stays superscript.
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (_page is null || (int)e.Key is not (187 or 189)) return;
+            var ks = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread;
+            if (!ks(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+                || ks(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+                || ks(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+            if (FocusManager.GetFocusedElement(XamlRoot) is not (RichEditBox or TextBox)) return; // the accelerators handle the rest
+            ZoomBy((int)e.Key == 187 ? 1.25 : 1 / 1.25);
+            e.Handled = true;
+        }), true);
 
         // The title is read-only until its pencil button is pressed. Selecting it used to look like selecting body text,
         // but the formatting bar never applies to the title, which confused people.
