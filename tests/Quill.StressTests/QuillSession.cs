@@ -61,6 +61,7 @@ public sealed class QuillSession : IDisposable
             session.Maximize();
             // The sidebar's New button means the window is built.
             session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(30), "the New button");
+            Current = session;
             return session;
         }
         catch
@@ -69,6 +70,46 @@ public sealed class QuillSession : IDisposable
             session.Dispose();
             throw;
         }
+    }
+
+    /// <summary>The running session, for the typing helpers (which wait for Quill to move the caret to a new block).</summary>
+    public static QuillSession? Current { get; private set; }
+
+    public AutomationElement? Focused()
+    {
+        try { return _automation.FocusedElement(); } catch { return null; }
+    }
+
+    /// <summary>
+    /// Waits until the keyboard focus is in one of the page's text blocks, and not in <paramref name="previous"/>.
+    /// Quill makes a new text box for a new block or a block whose type changed, and keys typed before it has the
+    /// focus are lost, as they would be for a person typing that fast. Returns false on timeout.
+    /// </summary>
+    public static bool WaitForTextFocus(AutomationElement? previous, int timeoutMs = 1500)
+    {
+        var s = Current;
+        if (s is null) { Thread.Sleep(250); return true; }
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            var f = s.Focused();
+            if (f is not null && f.SafeId() == "TextBlock" && (previous is null || !Same(f, previous))) { Thread.Sleep(60); return true; }
+            Thread.Sleep(40);
+        }
+        return false;
+    }
+
+    private static bool Same(AutomationElement a, AutomationElement b)
+    {
+        try { return a.Equals(b); } catch { return false; }
+    }
+
+    /// <summary>Enter, then wait for the caret to land in the new block.</summary>
+    public static void NewLine()
+    {
+        var before = Current?.Focused();
+        Press(VirtualKeyShort.RETURN);
+        if (!WaitForTextFocus(before, 1200)) Thread.Sleep(100);
     }
 
     public bool HasExited => _app.HasExited;
@@ -149,9 +190,9 @@ public sealed class QuillSession : IDisposable
     {
         // Common file dialogs are owned by Quill's window; look under it first, then on the desktop.
         foreach (var w in _window.ModalWindows)
-            if (titles.Any(t => (w.Name ?? "").StartsWith(t, StringComparison.OrdinalIgnoreCase))) return w;
+            if (titles.Any(t => w.SafeName().StartsWith(t, StringComparison.OrdinalIgnoreCase))) return w;
         foreach (var child in _automation.GetDesktop().FindAllChildren(Cf.ByControlType(ControlType.Window)))
-            if (titles.Any(t => (child.Name ?? "").StartsWith(t, StringComparison.OrdinalIgnoreCase))) return child.AsWindow();
+            if (titles.Any(t => child.SafeName().StartsWith(t, StringComparison.OrdinalIgnoreCase))) return child.AsWindow();
         var nested = _window.FindFirstDescendant(Cf.ByControlType(ControlType.Window).And(Cf.ByClassName("#32770")));
         return nested?.AsWindow();
     }
@@ -199,7 +240,9 @@ public sealed class QuillSession : IDisposable
         if (prefix is not null && text.Length > prefix.Length)
         {
             Keyboard.Type(prefix);
-            Thread.Sleep(250);
+            Thread.Sleep(200);
+            WaitForTextFocus(null);
+            Thread.Sleep(100);
             text = text[prefix.Length..];
         }
         foreach (var chunk in Chunks(text, 12)) { Keyboard.Type(chunk); Thread.Sleep(delayMs * chunk.Length + 10); }
@@ -207,13 +250,15 @@ public sealed class QuillSession : IDisposable
 
     private static readonly string[] MarkdownPrefixes = { "### ", "## ", "# ", "- [ ] ", "[ ] ", "[] ", "- ", "* ", "1. ", "> " };
 
-    /// <summary>Types lines, pressing Enter after each one except the last.</summary>
-    public static void TypeLines(IReadOnlyList<string> lines, int delayMs = 4)
+    /// <summary>Types lines, pressing Enter after each one except the last. <paramref name="sameBlock"/>: Enter stays in the block (code).</summary>
+    public static void TypeLines(IReadOnlyList<string> lines, int delayMs = 4, bool sameBlock = false)
     {
         for (var i = 0; i < lines.Count; i++)
         {
             TypeText(lines[i], delayMs);
-            if (i < lines.Count - 1) { Press(VirtualKeyShort.RETURN); Thread.Sleep(60); }
+            if (i == lines.Count - 1) break;
+            if (sameBlock) { Press(VirtualKeyShort.RETURN); Thread.Sleep(80); }
+            else NewLine();
         }
     }
 
@@ -263,5 +308,32 @@ public sealed class QuillSession : IDisposable
     {
         _automation.Dispose();
         _app.Dispose();
+    }
+}
+
+/// <summary>Element properties that don't throw when an element doesn't support them (or just went away).</summary>
+public static class ElementExtensions
+{
+    public static string SafeName(this AutomationElement e)
+    {
+        try { return e.Properties.Name.ValueOrDefault ?? ""; } catch { return ""; }
+    }
+
+    public static string SafeId(this AutomationElement e)
+    {
+        try { return e.Properties.AutomationId.ValueOrDefault ?? ""; } catch { return ""; }
+    }
+
+    public static bool Offscreen(this AutomationElement e)
+    {
+        try { return e.Properties.IsOffscreen.ValueOrDefault; } catch { return false; }
+    }
+
+    public static string Describe(this AutomationElement? e)
+    {
+        if (e is null) return "(nothing)";
+        string type;
+        try { type = e.Properties.ControlType.ValueOrDefault.ToString(); } catch { type = "?"; }
+        return $"{type} #{e.SafeId()} \"{e.SafeName()}\"";
     }
 }
