@@ -213,7 +213,7 @@ public sealed class Chaos(StressRun run)
             case 2: QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0); break;
             default:
                 var area = run.Session.PageArea;
-                Mouse.Position = new Point(area.Left + run.Rng.Next(area.Width), area.Top + run.Rng.Next(area.Height));
+                Native.MouseMove(new Point(area.Left + run.Rng.Next(area.Width), area.Top + run.Rng.Next(area.Height)));
                 using (Keyboard.Pressing(VirtualKeyShort.CONTROL))
                     for (var i = run.Rng.Next(1, 8); i > 0; i--) { Mouse.Scroll(run.Rng.Next(2) == 0 ? 1 : -1); Thread.Sleep(30); }
                 break;
@@ -248,9 +248,9 @@ public sealed class Chaos(StressRun run)
         var r = grip.BoundingRectangle;
         var start = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
         var dy = run.Rng.Next(-300, 300);
-        Mouse.Position = start;
+        Native.MouseMove(start);
         Mouse.Down(MouseButton.Left);
-        for (var i = 1; i <= 15; i++) { Mouse.Position = new Point(start.X, start.Y + dy * i / 15); Thread.Sleep(15); }
+        for (var i = 1; i <= 15; i++) { Native.MouseMove(new Point(start.X, start.Y + dy * i / 15)); Thread.Sleep(15); }
         Mouse.Up(MouseButton.Left);
         Thread.Sleep(200);
         // A plain click on a grip opens the block's menu; close it.

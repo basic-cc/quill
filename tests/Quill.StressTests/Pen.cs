@@ -164,13 +164,13 @@ public sealed class Pen : IDisposable
 
     private static void MouseStroke(IReadOnlyList<Point> points)
     {
-        Mouse.Position = points[0];
+        Native.MouseMove(points[0]);
         Thread.Sleep(40);
         Mouse.Down(MouseButton.Left);
         Thread.Sleep(15);
         for (var i = 1; i < points.Count; i++)
         {
-            Mouse.Position = points[i];
+            Native.MouseMove(points[i]);
             Thread.Sleep(6);
         }
         Thread.Sleep(15);
