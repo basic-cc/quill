@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-12 · List text keeps its size after zooming
+- Text that says 15 in the size box now also looks 15 after you zoom. Quill puts each line back at its saved size if the editor redraws it bigger or smaller.
+
 ## 2026-12-08 · Writing over text stays with its text
 - Handwriting on top of text now moves with the text under it: type above it, drag the block, or press Enter in the middle, and the writing stays over the same words.
 - Each piece of writing over text has its own blue grip at the left of the page, always showing: drag it to move the writing together with its text. Writing across two blocks joins them into one area.

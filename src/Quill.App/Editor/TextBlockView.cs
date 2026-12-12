@@ -286,6 +286,14 @@ public sealed class TextBlockView : Grid, IBlockView
         try
         {
             var (size, weight, italic) = BaseStyle;
+            try
+            {
+                // The editor's default size is what it falls back on for new text; keep it the style's size.
+                var def = Doc.GetDefaultCharacterFormat();
+                def.Size = (float)size;
+                Doc.SetDefaultCharacterFormat(def);
+            }
+            catch (Exception ex) { App.Log("Setting the default text size failed: " + ex.Message); }
             var all = Doc.GetRange(0, 0);
             all.Expand(TextRangeUnit.Story);
             var f = all.CharacterFormat;
@@ -320,6 +328,33 @@ public sealed class TextBlockView : Grid, IBlockView
             if (styleChanged) _hasTypedSize = false;
         }
         catch (Exception ex) { App.Log("Applying text formatting failed: " + ex); }
+        finally { _updating = wasUpdating; }
+    }
+
+    /// <summary>
+    /// Puts the block's sizes back on any text the editor shows at another size. The editor can change how big text
+    /// looks by itself (after zooming, or text it formatted with its own default), while the block and the size box
+    /// still say the right size. Only ranges that are clearly off are touched, so it doesn't fill the undo history.
+    /// </summary>
+    public void FixDisplayedSizes()
+    {
+        if (_updating || !Block.IsRich || Block.Text.Length == 0) return;
+        var wasUpdating = _updating;
+        _updating = true;
+        try
+        {
+            var baseSize = BaseStyle.Size;
+            foreach (var (start, end, style) in RichText.Segments(Block.Text, Block.Spans))
+            {
+                var want = (float)(style.Size ?? baseSize);
+                var range = Doc.GetRange(start, end);
+                var shown = range.CharacterFormat.Size;
+                // Undefined: the range has several sizes, so at least part of it is wrong.
+                if (shown > 0 && shown != TextConstants.UndefinedFloatValue && Math.Abs(shown - want) < 0.75f) continue;
+                range.CharacterFormat.Size = want;
+            }
+        }
+        catch (Exception ex) { App.Log("Fixing displayed text sizes failed: " + ex.Message); }
         finally { _updating = wasUpdating; }
     }
 
@@ -506,6 +541,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private void Changed()
     {
+        FixDisplayedSizes();
         _host.BlockChanged(Block);
         _host.FormatChanged(this);
         _caret.Update(); // a size or spacing change moves the text under the caret
