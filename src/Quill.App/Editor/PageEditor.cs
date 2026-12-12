@@ -568,7 +568,16 @@ public sealed class PageEditor : Grid, IBlockHost
         _zoomPill.Visibility = Math.Abs(z - 1) > 0.005 ? Visibility.Visible : Visibility.Collapsed;
         UpdateInkResolution();
         SyncTouchTargets(); // the grab size is in screen pixels
+        // The text editor can redraw some text at another size after a zoom; put the saved sizes back.
+        // (ViewChanged also settles after plain scrolling: only do this when the zoom changed.)
+        if (Math.Abs(z - _sizesFixedAtZoom) > 0.001f)
+        {
+            _sizesFixedAtZoom = z;
+            foreach (var v in _views.OfType<TextBlockView>()) v.FixDisplayedSizes();
+        }
     }
+
+    private float _sizesFixedAtZoom = 1f;
 
     /// <summary>
     /// Win2D canvases don't re-rasterise when a ScrollViewer zooms, so ink would look blurry. Render the drawing
