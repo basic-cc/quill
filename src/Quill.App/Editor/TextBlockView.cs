@@ -85,6 +85,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     // Rich text state
     private string _lastText = "";
+    private bool _pasting;
     private List<TextSpan> _links = new();
     private (BlockType Type, ElementTheme Theme)? _formatKey;
 
@@ -831,8 +832,14 @@ public sealed class TextBlockView : Grid, IBlockView
             return;
         }
 
-        // Markdown-style shortcuts typed at the very start of a paragraph.
-        if (Block.Type is BlockType.Paragraph or BlockType.Bullet or BlockType.Numbered && SelectionStart <= 5)
+        // Markdown-style shortcuts typed at the very start of a paragraph. The editor raises TextChanged a moment
+        // after typing, and a fast typist (or a busy PC) can get past "- " before it does, so look at what this change
+        // typed, not at where the caret is now: a shortcut counts when the typing completed its prefix.
+        var typed = InsertedRange(before, text);
+        var pasted = _pasting;
+        _pasting = false;
+        if (Block.Type is BlockType.Paragraph or BlockType.Bullet or BlockType.Numbered && typed is { } ins && !pasted
+            && text.AsSpan(ins.Start, ins.Length).IndexOf('\n') < 0)
         {
             (string Prefix, BlockType Type)[] rules =
             {
@@ -843,11 +850,14 @@ public sealed class TextBlockView : Grid, IBlockView
             foreach (var (prefix, type) in rules)
             {
                 if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (ins.Start >= prefix.Length || ins.Start + ins.Length < prefix.Length) break; // not typed just now
                 if (Block.Type == type) break;
                 if (Block.Type != BlockType.Paragraph && !(type == BlockType.Checklist && Block.Type == BlockType.Bullet)) break;
+                // Keep the caret after what was typed past the prefix.
+                var caret = Math.Max(0, SelectionStart - prefix.Length);
                 SetText(text[prefix.Length..], RichText.Slice(Block.Spans, prefix.Length, text.Length));
                 _host.ChangeType(this, type);
-                FocusText(false);
+                FocusText(caret: caret);
                 return;
             }
             if (Block.Type == BlockType.Paragraph && text == "```")
@@ -887,6 +897,7 @@ public sealed class TextBlockView : Grid, IBlockView
             if (string.IsNullOrEmpty(text)) return;
             if (!Block.IsRich || Block.Type == BlockType.Code) text = text.Replace("\t", "    ");
             var selection = Doc.Selection;
+            _pasting = true; // pasted text doesn't run Markdown shortcuts
             selection.SetText(TextSetOptions.None, text.Replace("\r\n", "\v").Replace('\r', '\v').Replace('\n', '\v'));
             selection.Collapse(false);
         }
