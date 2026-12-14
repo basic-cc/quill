@@ -6,6 +6,10 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-12 · List text keeps its size after zooming
 - Text that says 15 in the size box now also looks 15 after you zoom. Quill puts each line back at its saved size if the editor redraws it bigger or smaller.
 
+## 2026-12-10 · Fast typing fixes
+- Pressing Enter right after the last letter of a line no longer loses the line. The same goes for Backspace and Delete at the edge of a block.
+- Ctrl+= and Ctrl+− zoom in and out while you're typing, not only after you click away from the text.
+
 ## 2026-12-08 · Writing over text stays with its text
 - Handwriting on top of text now moves with the text under it: type above it, drag the block, or press Enter in the middle, and the writing stays over the same words.
 - Each piece of writing over text has its own blue grip at the left of the page, always showing: drag it to move the writing together with its text. Writing across two blocks joins them into one area.
