@@ -139,6 +139,7 @@ public sealed class StressRun : IDisposable
             Console.WriteLine($"  focus: {(_session is { HasExited: false } ? _session.Focused().Describe() : "(Quill closed)")}");
             foreach (var l in _recent) Console.WriteLine("  | " + l);
             shots.Add(Screenshot($"{name}-r{Round}-failed"));
+            if (_treesPrinted++ < 2 && _session is { HasExited: false }) PrintWindowOutline();
         }
 
         var crashLogs = NoteNewCrashLogs();
@@ -157,6 +158,38 @@ public sealed class StressRun : IDisposable
             return false;
         }
         return true;
+    }
+
+    private int _treesPrinted;
+
+    /// <summary>
+    /// The top of Quill's window as UI Automation sees it, in the run's log: what was showing when a step failed,
+    /// readable without downloading the screenshots. Text blocks are left out.
+    /// </summary>
+    private void PrintWindowOutline()
+    {
+        var lines = 0;
+        void Walk(FlaUI.Core.AutomationElements.AutomationElement e, int depth)
+        {
+            if (depth > 7 || lines > 160) return;
+            string id = "", name = "", type = "";
+            try { id = e.Properties.AutomationId.ValueOrDefault ?? ""; name = e.Properties.Name.ValueOrDefault ?? ""; type = e.Properties.ControlType.ValueOrDefault.ToString(); }
+            catch { return; }
+            if (id == "TextBlock") return;
+            Console.WriteLine($"  ~ {new string(' ', depth * 2)}{type}{(id.Length > 0 ? " #" + id : "")}{(name.Length > 0 ? " \"" + (name.Length > 60 ? name[..60] + "…" : name) + "\"" : "")}");
+            lines++;
+            FlaUI.Core.AutomationElements.AutomationElement[] children;
+            try { children = e.FindAllChildren(); } catch { return; }
+            foreach (var c in children) Walk(c, depth + 1);
+        }
+        try
+        {
+            Console.WriteLine("  window outline:");
+            Walk(Session.Window, 0);
+            // Pop-ups and dialogs can be their own top-level windows.
+            foreach (var w in Session.TopLevelWindows().Skip(1).Take(3)) Walk(w, 1);
+        }
+        catch (Exception ex) { Console.WriteLine($"  (couldn't read the window: {ex.Message})"); }
     }
 
     public string Screenshot(string label)

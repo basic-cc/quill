@@ -28,6 +28,9 @@ public sealed class QuillSession : IDisposable
     public string DataDir { get; }
     public int ProcessId => _app.ProcessId;
     public Window Window => _window;
+
+    /// <summary>Quill's top-level windows: the main window, then any pop-ups and dialogs.</summary>
+    public Window[] TopLevelWindows() => _app.GetAllTopLevelWindows(_automation);
     public ConditionFactory Cf => _automation.ConditionFactory;
     public IntPtr Hwnd => _window.Properties.NativeWindowHandle.ValueOrDefault;
 
