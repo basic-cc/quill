@@ -1,0 +1,613 @@
+using System.Diagnostics;
+using System.Drawing;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
+using Quill.Core.Model;
+
+namespace Quill.StressTests;
+
+/// <summary>
+/// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
+/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, navigate,
+/// export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// </summary>
+public sealed class Scenarios(StressRun run)
+{
+    private static readonly TimeSpan SaveWait = TimeSpan.FromSeconds(15);
+    private string? _page;          // the page this round works on
+    private string _marker = "";    // a word typed on it, to find again after a restart
+    private bool _writeOverText;
+
+    public void RunRound()
+    {
+        var r = run.Round;
+        _page = null;
+        run.Step("create-page", CreatePage);
+        run.Step("fast-enter", FastEnter);
+        run.Step("pen-writing", PenWriting);
+        run.Step("write-over-text", WriteOverText);
+        run.Step("zoom", Zoom);
+        run.Step("drag-blocks", DragBlocks);
+        run.Step("eraser-and-lasso", EraserAndLasso);
+        run.Step("undo-redo", UndoRedo);
+        run.Step("slash-menu", SlashMenu);
+        run.Step("navigate", Navigate);
+        run.Step("export-pdf", ExportPdf);
+        run.Step("export-markdown", ExportMarkdown);
+        run.Step("big-page", BigPage);
+        run.Step("restart", Restart);
+    }
+
+    /// <summary>The round's page, made now if an earlier step that would have made it was skipped or failed.</summary>
+    private string WorkPage()
+    {
+        if (_page is not null && LibraryProbe.FindPage(run.Options.Data!, _page) is not null)
+        {
+            Ui.OpenPage(run, _page);
+            return _page;
+        }
+        _page = $"Stress {run.Round}-{run.Rng.Next(1000, 9999)}";
+        _marker = $"marker{run.Rng.Next(100000, 999999)}";
+        Ui.NewPage(run, _page);
+        QuillSession.TypeText($"First line {_marker}");
+        return _page;
+    }
+
+    // ------------------------------------------------------------------ typing
+
+    private void CreatePage()
+    {
+        _page = $"Stress {run.Round}-{run.Rng.Next(1000, 9999)}";
+        _marker = $"marker{run.Rng.Next(100000, 999999)}";
+        Ui.NewPage(run, _page);
+        run.Log("typing the page");
+        QuillSession.TypeLines(new[]
+        {
+            $"First line {_marker}",
+            "# Heading for the stress test",
+            "A paragraph with some words, numbers 12345 and symbols !@#$%^&*() plus accents: café, naïve, Zürich.",
+            "- first bullet",
+            "second bullet",
+            "",
+            "[] a checklist item",
+            "",
+            "> a quote to finish the list",
+            "",
+            "## Code",
+        });
+        QuillSession.NewLine();
+        var beforeCode = run.Session.Focused();
+        QuillSession.TypeText("```");
+        Thread.Sleep(200);
+        QuillSession.WaitForTextFocus(beforeCode, 1000); // the block becomes a code block
+        // Inside the code block, Enter is a new line of code.
+        QuillSession.TypeLines(new[]
+        {
+            "for (int i = 0; i < 10; i++)",
+            "{",
+            "    Console.WriteLine(i * i);",
+            "}",
+        }, sameBlock: true);
+        var inCode = run.Session.Focused();
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.RETURN); // out of the code block
+        QuillSession.WaitForTextFocus(inCode);
+        QuillSession.TypeText("After the code block.");
+
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, _page, p =>
+            LibraryProbe.AllText(p).Contains(_marker) && LibraryProbe.AllText(p).Contains("After the code block") &&
+            p.Blocks.Any(b => b.Type == BlockType.Code && (b.Text ?? "").Contains("Console.WriteLine")), SaveWait);
+        if (page is null) throw new StressFailure($"The page \"{_page}\" was never saved.");
+        var text = LibraryProbe.AllText(page);
+        var missing = new List<string>();
+        if (!text.Contains(_marker)) missing.Add("the first line");
+        if (!page.Blocks.Any(b => b.Type == BlockType.Heading1)) missing.Add("the # heading");
+        if (!page.Blocks.Any(b => b.Type == BlockType.Bullet)) missing.Add("the bullet list");
+        if (!page.Blocks.Any(b => b.Type == BlockType.Checklist)) missing.Add("the checklist");
+        if (!page.Blocks.Any(b => b.Type == BlockType.Code && (b.Text ?? "").Contains("Console.WriteLine"))) missing.Add("the code block");
+        if (!text.Contains("After the code block")) missing.Add("the line after the code block");
+        if (missing.Count > 0) throw new StressFailure($"Saved page is missing {string.Join(", ", missing)}. Blocks: " +
+            string.Join(" | ", page.Blocks.Select(b => $"{b.Type}:{Trim(b.Text)}")));
+    }
+
+    /// <summary>
+    /// A fast typist: each line's last key and Enter land close together (as with key rollover). Every line must
+    /// survive. Quill takes the text for a split from the block's last sync with the text box, so text typed just
+    /// before Enter can be lost.
+    /// </summary>
+    private void FastEnter()
+    {
+        var title = WorkPage();
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        QuillSession.NewLine();
+        var lines = Enumerable.Range(1, 8).Select(i => $"fast{i}x{run.Rng.Next(1000, 9999)}").ToList();
+        foreach (var line in lines)
+        {
+            foreach (var c in line) { Keyboard.Type(c); Thread.Sleep(QuillSession.KeyDelayMs); }
+            Keyboard.Type(VirtualKeyShort.RETURN); // no pause before Enter
+            QuillSession.WaitForTextFocus(null, 800);
+        }
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => lines.All(l => LibraryProbe.AllText(p).Contains(l)), SaveWait);
+        var text = page is null ? "" : LibraryProbe.AllText(page);
+        var lost = lines.Where(l => !text.Contains(l)).ToList();
+        if (lost.Count > 0)
+            throw new StressFailure($"Typing a line and pressing Enter right after the last key lost {lost.Count} of {lines.Count} lines " +
+                $"(e.g. \"{lost[0]}\"). Quill's Enter splits the block's last synced text, not what's in the text box.");
+    }
+
+    // ------------------------------------------------------------------ ink
+
+    private void PenWriting()
+    {
+        var title = WorkPage();
+        var before = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var drawn = Ui.Handwrite(run, Ui.SpaceBelowText(run), 3);
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) >= before + drawn / 2, SaveWait);
+        var after = page is null ? 0 : LibraryProbe.InkStrokes(page);
+        if (after >= before + drawn / 2) return;
+
+        if (run.Pen.Synthetic)
+        {
+            // The simulated pen didn't reach Quill: carry on with mouse ink so the rest of the run still writes.
+            run.SwitchToMouseInk($"{drawn} simulated pen strokes left {after - before} strokes on the page");
+            Ui.OpenPage(run, title);
+            drawn = Ui.Handwrite(run, Ui.SpaceBelowText(run), 3);
+            page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) >= after + drawn / 2, SaveWait);
+            var mouseAfter = page is null ? 0 : LibraryProbe.InkStrokes(page);
+            if (mouseAfter >= after + drawn / 2) return;
+            throw new StressFailure($"Neither the simulated pen nor mouse ink saved strokes ({drawn} drawn, {mouseAfter - after} saved).");
+        }
+        throw new StressFailure($"Drew {drawn} strokes below the text but the page saved {after - before}.");
+    }
+
+    private void WriteOverText()
+    {
+        var title = WorkPage();
+        Ui.ScrollTo(run, 0);
+        var blocks = run.Session.VisibleTextBlocks();
+        if (blocks.Count == 0) throw new StressFailure("No text on screen to write over.");
+        var before = LibraryProbe.Annotations(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var drawn = 0;
+        try
+        {
+            Ui.SetWriteOverText(run, true, ref _writeOverText);
+            foreach (var block in blocks.Take(3))
+            {
+                var r = block.BoundingRectangle;
+                // Underline it, strike part of it through, and circle a word.
+                run.Pen.Stroke(Strokes.Line(new Point(r.Left + 10, r.Bottom - 2), new Point(r.Left + Math.Min(300, r.Width - 20), r.Bottom - 2)));
+                run.Pen.Stroke(Strokes.Line(new Point(r.Left + 20, r.Top + r.Height / 2), new Point(r.Left + 160, r.Top + r.Height / 2 + 3)));
+                run.Pen.Stroke(Strokes.Around(new Rectangle(r.Left + 30, r.Top + 4, 80, Math.Max(10, r.Height - 8))));
+                drawn += 3;
+            }
+            drawn += Ui.Handwrite(run, new Point(blocks[0].BoundingRectangle.Left + 380, blocks[0].BoundingRectangle.Bottom - 6), 1);
+        }
+        finally
+        {
+            Ui.SetWriteOverText(run, false, ref _writeOverText);
+        }
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.Annotations(p) >= before + drawn / 2, SaveWait);
+        var after = page is null ? 0 : LibraryProbe.Annotations(page);
+        if (after < before + drawn / 2)
+            throw new StressFailure($"Wrote {drawn} strokes over the text but the page saved {after - before} write-over strokes.");
+        // Typing into annotated text must keep the ink and the text.
+        Ui.FocusEnd(run.Session.VisibleTextBlocks()[0]);
+        QuillSession.TypeText(" typed after writing over");
+        Thread.Sleep(300);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
+        QuillSession.NewLine();
+        QuillSession.TypeText("New line above the writing");
+        page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("New line above the writing"), SaveWait);
+        if (page is null || LibraryProbe.Annotations(page) < after)
+            throw new StressFailure($"Editing text under the writing lost strokes ({after} before, {(page is null ? 0 : LibraryProbe.Annotations(page))} after).");
+    }
+
+    private void Zoom()
+    {
+        var title = WorkPage();
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        for (var i = 0; i < 3; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.OEM_PLUS);
+        Thread.Sleep(700);
+        var zoomed = Ui.ZoomLabel(run);
+        // Ctrl+= is what the README and the shortcuts list promise, also while typing. Note it and carry on with
+        // Ctrl+numpad plus and Ctrl+wheel, so the rest of the zoom checks still run.
+        var keysWhileTyping = zoomed != "100%";
+        run.Log($"zoom after Ctrl+= x3 in text: {zoomed} (focus: {run.Session.Focused().Describe()})");
+        if (!keysWhileTyping)
+        {
+            for (var i = 0; i < 3; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.ADD);
+            Thread.Sleep(700);
+            zoomed = Ui.ZoomLabel(run);
+            run.Log($"zoom after Ctrl+numpad plus x3: {zoomed}");
+        }
+        if (zoomed == "100%")
+        {
+            var a = run.Session.PageArea;
+            Native.MouseMove(new Point(a.Left + a.Width / 2, a.Top + a.Height / 3));
+            using (Keyboard.Pressing(VirtualKeyShort.CONTROL)) for (var i = 0; i < 4; i++) { Mouse.Scroll(1); Thread.Sleep(80); }
+            Thread.Sleep(700);
+            zoomed = Ui.ZoomLabel(run);
+            run.Log($"zoom after Ctrl+wheel x4: {zoomed}");
+        }
+        if (zoomed == "100%") throw new StressFailure("Neither Ctrl+=, Ctrl+numpad plus nor Ctrl+wheel zoomed in (or the zoom label isn't readable).");
+        // Write and type while zoomed in.
+        var before = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var drawn = Ui.Handwrite(run, Ui.SpaceBelowText(run), 1, scale: 1.6);
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        QuillSession.TypeText(" zoomed typing");
+        // Ctrl+wheel in and out, then zoom far out and back.
+        var area = run.Session.PageArea;
+        Native.MouseMove(new Point(area.Left + area.Width / 2, area.Top + area.Height / 3));
+        using (Keyboard.Pressing(VirtualKeyShort.CONTROL))
+        {
+            for (var i = 0; i < 6; i++) { Mouse.Scroll(1); Thread.Sleep(60); }
+            for (var i = 0; i < 14; i++) { Mouse.Scroll(-1); Thread.Sleep(60); }
+        }
+        Thread.Sleep(500);
+        for (var i = 0; i < 6; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.OEM_MINUS);
+        Thread.Sleep(400);
+        drawn += Ui.Handwrite(run, Ui.SpaceBelowText(run), 1, scale: 0.7);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0);
+        Thread.Sleep(700);
+        var reset = Ui.ZoomLabel(run);
+        if (reset != "100%") throw new StressFailure($"Ctrl+0 left the zoom at {reset}.");
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) >= before + drawn / 2, SaveWait);
+        if (page is null || LibraryProbe.InkStrokes(page) < before + drawn / 2)
+            throw new StressFailure($"Strokes written while zoomed weren't saved ({drawn} drawn, {(page is null ? 0 : LibraryProbe.InkStrokes(page)) - before} saved).");
+        if (!LibraryProbe.AllText(page).Contains("zoomed typing")) throw new StressFailure("Text typed while zoomed wasn't saved.");
+        if (!keysWhileTyping) throw new StressFailure("Ctrl+= with the caret in text didn't zoom (the rest of the zoom checks passed).");
+    }
+
+    private void DragBlocks()
+    {
+        var title = WorkPage();
+        Ui.ScrollTo(run, 0);
+        var order = (Page p) => string.Join("|", p.Blocks.Where(b => b.Type != BlockType.Ink).Select(b => b.Id));
+        var before = order(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var blocks = run.Session.VisibleTextBlocks();
+        if (blocks.Count < 4) throw new StressFailure($"Only {blocks.Count} text blocks on screen; need 4 to drag one.");
+        var moves = 0;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            blocks = run.Session.VisibleTextBlocks();
+            var from = blocks[1 + attempt].BoundingRectangle;
+            var to = blocks[Math.Min(blocks.Count - 1, 3 + attempt)].BoundingRectangle;
+            // Hover so the grip shows, then find the grip beside this block.
+            Mouse.MoveTo(new Point(from.Left + 20, from.Top + from.Height / 2));
+            Thread.Sleep(400);
+            var grip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Move block or open block options")))
+                .Where(g => !g.Offscreen())
+                .OrderBy(g => Math.Abs(g.BoundingRectangle.Top + g.BoundingRectangle.Height / 2 - (from.Top + Math.Min(from.Height, 40) / 2)))
+                .FirstOrDefault();
+            if (grip is null) throw new StressFailure("No block grip appeared on hover.");
+            var start = new Point(grip.BoundingRectangle.Left + grip.BoundingRectangle.Width / 2, grip.BoundingRectangle.Top + grip.BoundingRectangle.Height / 2);
+            var end = new Point(start.X, to.Bottom - 4);
+            run.Log($"drag block grip {start} -> {end}");
+            Native.MouseMove(start);
+            Thread.Sleep(100);
+            Mouse.Down(MouseButton.Left);
+            for (var i = 1; i <= 25; i++)
+            {
+                Native.MouseMove(new Point(start.X, start.Y + (end.Y - start.Y) * i / 25));
+                Thread.Sleep(20);
+            }
+            Thread.Sleep(150);
+            Mouse.Up(MouseButton.Left);
+            Thread.Sleep(500);
+            moves++;
+        }
+        var mouseMoved = LibraryProbe.WaitForPage(run.Options.Data!, title, p => order(p) != before, TimeSpan.FromSeconds(4)) is { } pm && order(pm) != before;
+        if (!mouseMoved && run.Pen.Synthetic)
+        {
+            // The pen reaches grips through the editor's own routing: try dragging with it too.
+            blocks = run.Session.VisibleTextBlocks();
+            var from = blocks[1].BoundingRectangle;
+            var to = blocks[Math.Min(blocks.Count - 1, 3)].BoundingRectangle;
+            run.Pen.Hover(new Point(from.Left + 20, from.Top + Math.Min(from.Height, 30) / 2));
+            var grip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Move block or open block options")))
+                .Where(g => !g.Offscreen())
+                .OrderBy(g => Math.Abs(g.BoundingRectangle.Top - from.Top))
+                .FirstOrDefault();
+            if (grip is not null)
+            {
+                var r = grip.BoundingRectangle;
+                var start = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+                run.Log($"pen drag block grip {start} -> {to.Bottom - 4}");
+                run.Pen.Stroke(Strokes.Line(start, new Point(start.X, to.Bottom - 4)));
+                var penMoved = LibraryProbe.WaitForPage(run.Options.Data!, title, p => order(p) != before, TimeSpan.FromSeconds(6)) is { } pp && order(pp) != before;
+                if (penMoved)
+                    throw new StressFailure("Dragging a block's grip with the mouse didn't move it; the same drag with the (simulated) pen did.");
+            }
+        }
+        // A grip that drags the writing over text with its blocks, if this page has one.
+        var areaGrip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button)).FirstOrDefault(g => g.SafeName().StartsWith("Drag to move this writing"));
+        if (areaGrip is not null && !areaGrip.Offscreen())
+        {
+            var r = areaGrip.BoundingRectangle;
+            var start = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+            run.Log($"drag writing area {start}");
+            Native.MouseMove(start);
+            Mouse.Down(MouseButton.Left);
+            for (var i = 1; i <= 20; i++) { Native.MouseMove(new Point(start.X, start.Y + i * 6)); Thread.Sleep(20); }
+            Mouse.Up(MouseButton.Left);
+            Thread.Sleep(400);
+        }
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => order(p) != before, SaveWait);
+        if (page is null || order(page) == before) throw new StressFailure($"Dragged a block by its grip {moves} time(s) but the block order didn't change.");
+        if (!LibraryProbe.AllText(page).Contains(_marker)) throw new StressFailure("Dragging blocks lost text.");
+    }
+
+    private void EraserAndLasso()
+    {
+        var title = WorkPage();
+        var origin = Ui.SpaceBelowText(run);
+        var drawn = Ui.Handwrite(run, origin, 2);
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, _ => true, SaveWait)!;
+        var c0 = LibraryProbe.InkStrokes(page);
+        Thread.Sleep(1200);
+        c0 = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
+
+        // Erase across the first word.
+        var y = origin.Y - 15;
+        var erase = Strokes.Line(new Point(origin.X - 10, y), new Point(origin.X + 120, y));
+        var c1 = c0;
+        if (run.Pen.Synthetic)
+        {
+            run.Pen.Stroke(erase, PenEnd.Eraser);
+            page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) != c0, TimeSpan.FromSeconds(5))!;
+            c1 = LibraryProbe.InkStrokes(page);
+            if (c1 == c0) run.Report.Note("The simulated pen's eraser end didn't erase (the eraser tool is tried instead). Worth checking with a real pen.");
+        }
+        if (c1 == c0)
+        {
+            Ui.PickTool(run, "Eraser");
+            run.Pen.Stroke(erase);
+            Ui.PickTool(run, "Pen");
+            page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) != c0, SaveWait)!;
+            c1 = LibraryProbe.InkStrokes(page);
+        }
+        if (c1 == c0) throw new StressFailure($"Erasing across {drawn} fresh strokes changed nothing ({c0} strokes).");
+
+        // Lasso the second word and delete it.
+        var loop = Strokes.Around(new Rectangle(origin.X + 140, origin.Y - 45, 220, 50));
+        // The Select tool (the barrel button draws straight lines unless Settings changes it).
+        Ui.PickTool(run, "Lasso");
+        run.Pen.Stroke(loop);
+        Thread.Sleep(400);
+        var focusAfterLasso = run.Session.Focused().Describe();
+        run.Log($"after lasso: focus {focusAfterLasso}");
+        QuillSession.Press(VirtualKeyShort.DELETE);
+        Thread.Sleep(300);
+        Ui.PickTool(run, "Pen");
+        page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) < c1, SaveWait)!;
+        var c2 = LibraryProbe.InkStrokes(page);
+        if (c2 >= c1) throw new StressFailure($"Lasso + Delete didn't remove strokes ({c1} before, {c2} after; keyboard focus was on {focusAfterLasso}).");
+        // And undo brings them back.
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) > c2, SaveWait)!;
+        if (LibraryProbe.InkStrokes(page) <= c2) throw new StressFailure("Ctrl+Z after deleting a lasso selection didn't bring the strokes back.");
+    }
+
+    // ------------------------------------------------------------------ editing
+
+    private void UndoRedo()
+    {
+        var title = WorkPage();
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        QuillSession.NewLine();
+        QuillSession.TypeText("undo me please");
+        Thread.Sleep(300);
+        for (var i = 0; i < 25; i++) { QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z); Thread.Sleep(20); }
+        for (var i = 0; i < 25; i++) { QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Y); Thread.Sleep(20); }
+        // Mash both at full speed.
+        for (var i = 0; i < 60; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, run.Rng.Next(2) == 0 ? VirtualKeyShort.KEY_Z : VirtualKeyShort.KEY_Y);
+        for (var i = 0; i < 40; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Y);
+        Thread.Sleep(800);
+        if (LibraryProbe.FindPage(run.Options.Data!, title) is null) throw new StressFailure("The page disappeared after undo and redo.");
+    }
+
+    private void SlashMenu()
+    {
+        WorkPage();
+        // Each safe slash command once (images and PDFs would open a file picker).
+        foreach (var command in new[] { "heading", "bullet", "check", "quote", "code", "divider", "date" })
+        {
+            Ui.FocusEnd(Ui.LastTextBlock(run));
+            QuillSession.NewLine();
+            QuillSession.TypeText("/" + command);
+            Thread.Sleep(450);
+            QuillSession.Press(VirtualKeyShort.RETURN);
+            Thread.Sleep(400);
+            Ui.DismissStrays(run);
+            QuillSession.TypeText($"after /{command}");
+            run.Session.EnsureAlive("/" + command);
+        }
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        QuillSession.NewLine();
+        QuillSession.TypeText("/");
+        Thread.Sleep(300);
+        QuillSession.Press(VirtualKeyShort.DOWN, 3);
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        QuillSession.TypeText("$$");
+        Thread.Sleep(300);
+        QuillSession.TypeText(@"E = mc^2 + \frac{a}{b} + \sqrt{x}");
+        Thread.Sleep(600);
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+    }
+
+    private void Navigate()
+    {
+        var titles = run.CreatedPages.Distinct().Where(t => Ui.SidebarEntry(run.Session, t) is not null).ToList();
+        if (Ui.SidebarEntry(run.Session, Ui.WelcomeTitle) is not null) titles.Add(Ui.WelcomeTitle);
+        if (titles.Count == 0) throw new StressFailure("No pages in the sidebar.");
+        for (var i = 0; i < 8; i++)
+        {
+            Ui.OpenPage(run, titles[run.Rng.Next(titles.Count)]);
+            Ui.Wheel(run, -5);
+            Ui.Wheel(run, 3);
+        }
+        // Settings, the notebook explorer and back.
+        var settings = run.Session.WaitFor(cf => cf.ByAutomationId("SettingsButton"), TimeSpan.FromSeconds(5), "the Settings button");
+        Ui.Invoke(settings);
+        Thread.Sleep(800);
+        Ui.Invoke(settings);
+        Thread.Sleep(500);
+        if (run.Session.Find(cf => cf.ByName("Pop out the notebook explorer")) is { } pop)
+        {
+            Ui.Invoke(pop);
+            Thread.Sleep(800);
+            if (run.Session.Find(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Back to the page").Or(cf.ByName("Back to Home")))) is { } back) Ui.Invoke(back);
+            Thread.Sleep(500);
+        }
+        if (_page is not null) Ui.OpenPage(run, _page);
+    }
+
+    // ------------------------------------------------------------------ export
+
+    /// <summary>Right-clicks a sidebar entry and finds <paramref name="item"/> in its menu.</summary>
+    private AutomationElement SidebarMenuItem(string entryTitle, string item)
+    {
+        var entry = Ui.SidebarEntry(run.Session, entryTitle) ?? throw new StressFailure($"\"{entryTitle}\" isn't in the sidebar.");
+        entry.RightClick();
+        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(5), $"the menu of \"{entryTitle}\"");
+        Thread.Sleep(200);
+        return run.Session.FindAll(cf => cf.ByControlType(ControlType.MenuItem)).FirstOrDefault(m => m.SafeName().StartsWith(item))
+               ?? run.Session.FindAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(item + "…")))
+               ?? throw new StressFailure($"No \"{item}\" in the menu of \"{entryTitle}\".");
+    }
+
+    private void ExportPdf()
+    {
+        var title = WorkPage();
+        Thread.Sleep(1000);
+        Directory.CreateDirectory(run.ExportDir);
+        var file = Path.Combine(run.ExportDir, $"page-r{run.Round}-{run.Rng.Next(100000)}.pdf");
+        Ui.Invoke(SidebarMenuItem(title, "Export page as PDF"));
+        Ui.SaveAs(run, file);
+        WaitForFile(file, "%PDF");
+        // The whole notebook too: more pages, more ink.
+        if (Ui.SidebarEntry(run.Session, "My Notebook") is not null)
+        {
+            var nbFile = Path.Combine(run.ExportDir, $"notebook-r{run.Round}-{run.Rng.Next(100000)}.pdf");
+            Ui.Invoke(SidebarMenuItem("My Notebook", "Export notebook as PDF"));
+            Ui.SaveAs(run, nbFile);
+            WaitForFile(nbFile, "%PDF");
+        }
+    }
+
+    private void ExportMarkdown()
+    {
+        var title = WorkPage();
+        Thread.Sleep(1000);
+        var dir = Path.Combine(run.ExportDir, $"markdown-r{run.Round}-{run.Rng.Next(100000)}");
+        Directory.CreateDirectory(dir);
+        Ui.Invoke(SidebarMenuItem(title, "Export page as Markdown"));
+        var export = run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Export")), TimeSpan.FromSeconds(10), "the Export button of the Markdown options");
+        Ui.Invoke(export);
+        Ui.PickFolder(run, dir);
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            var md = Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories).FirstOrDefault()
+                     ?? Directory.EnumerateFiles(dir, "*.zip", SearchOption.AllDirectories).FirstOrDefault();
+            if (md is not null)
+            {
+                if (md.EndsWith(".md") && !File.ReadAllText(md).Contains(_marker.Length > 0 ? _marker : "Stress"))
+                    throw new StressFailure($"The exported Markdown ({Path.GetFileName(md)}) doesn't contain the page's text.");
+                return;
+            }
+            run.Session.EnsureAlive("Markdown export");
+            Thread.Sleep(500);
+        }
+        throw new StressFailure("Markdown export didn't write a file within 30 s.");
+    }
+
+    private void WaitForFile(string file, string header)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(45))
+        {
+            run.Session.EnsureAlive("export");
+            if (File.Exists(file) && new FileInfo(file).Length > 500)
+            {
+                Thread.Sleep(500);
+                try
+                {
+                    var start = new byte[header.Length];
+                    using (var f = File.OpenRead(file)) f.ReadExactly(start);
+                    if (System.Text.Encoding.ASCII.GetString(start) != header) throw new StressFailure($"{Path.GetFileName(file)} isn't a valid file.");
+                    return;
+                }
+                catch (IOException) { /* still being written */ }
+            }
+            Thread.Sleep(500);
+        }
+        throw new StressFailure($"Export didn't write {Path.GetFileName(file)} within 45 s.");
+    }
+
+    // ------------------------------------------------------------------ volume
+
+    private void BigPage()
+    {
+        var title = $"Big page {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Ui.NewPage(run, title);
+        var lines = new List<string>();
+        string[] prefixes = { "", "", "", "# ", "## ", "- ", "1. ", "[] ", "> " };
+        for (var i = 0; i < 70; i++)
+        {
+            var prefix = prefixes[run.Rng.Next(prefixes.Length)];
+            lines.Add($"{prefix}Line {i} {Words(run.Rng, run.Rng.Next(3, 18))}");
+            if (prefix.Length > 0) lines.Add(""); // end the list or heading run
+        }
+        lines.Add("End of the big page");
+        QuillSession.TypeLines(lines, delayMs: 6);
+        var area = run.Session.PageArea;
+        var drawn = 0;
+        for (var i = 0; i < 4; i++)
+        {
+            Ui.ScrollTo(run, run.Rng.Next(0, 100));
+            drawn += Ui.Handwrite(run, new Point(area.Left + 120 + run.Rng.Next(200), area.Top + 150 + run.Rng.Next(Math.Max(1, area.Height - 350))), 2);
+        }
+        for (var i = 0; i < 10; i++) { Ui.ScrollTo(run, run.Rng.Next(0, 100)); Ui.Wheel(run, run.Rng.Next(-8, 8)); }
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("End of the big page"), TimeSpan.FromSeconds(30));
+        if (page is null) throw new StressFailure("The big page was never saved with its last line.");
+        if (page.Blocks.Count < 60) throw new StressFailure($"Typed 70+ lines but the page saved {page.Blocks.Count} blocks.");
+    }
+
+    // ------------------------------------------------------------------ persistence
+
+    private void Restart()
+    {
+        var title = WorkPage();
+        Thread.Sleep(1500);
+        var expected = LibraryProbe.Pages(run.Options.Data!).ToDictionary(p => p.Page.Id, p => p.Page);
+        var strokesBefore = expected.Values.Sum(p => LibraryProbe.InkStrokes(p) + LibraryProbe.Annotations(p));
+        if (!run.Close()) throw new StressFailure("Quill didn't close within 30 s of being asked to (it was killed).");
+        var after = LibraryProbe.Pages(run.Options.Data!).ToDictionary(p => p.Page.Id, p => p.Page);
+        var lost = expected.Keys.Where(id => !after.ContainsKey(id)).Select(id => expected[id].DisplayTitle).ToList();
+        if (lost.Count > 0) throw new StressFailure($"Pages missing after closing Quill: {string.Join(", ", lost)}");
+        var strokesAfter = after.Values.Sum(p => LibraryProbe.InkStrokes(p) + LibraryProbe.Annotations(p));
+        if (strokesAfter < strokesBefore) throw new StressFailure($"Closing Quill lost strokes ({strokesBefore} before, {strokesAfter} after).");
+        run.Report.Note($"Round {run.Round} check: " + LibraryCheck.Run(run.Options.Data!, Path.Combine(run.ExportDir, $"core-r{run.Round}")));
+        run.ApplyInkSettings(writeOverText: false);
+        _writeOverText = false;
+        run.Launch();
+        Ui.OpenPage(run, title);
+        var shown = string.Join("\n", run.Session.AllTextBlocks().Select(Ui.GetText));
+        if (_marker.Length > 0 && !shown.Contains(_marker))
+            throw new StressFailure($"After restarting, \"{title}\" doesn't show the text typed before (\"{_marker}\").");
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static readonly string[] Vocabulary =
+    {
+        "quill", "notebook", "pen", "ink", "physics", "entropy", "Carnot", "engine", "lecture", "summary", "todo",
+        "café", "naïve", "日本語", "Ελληνικά", "emoji 🙂", "x² + y² = r²", "→", "€100", "a-very-long-word-without-any-spaces-at-all",
+    };
+
+    public static string Words(Random rng, int n) => string.Join(" ", Enumerable.Range(0, n).Select(_ => Vocabulary[rng.Next(Vocabulary.Length)]));
+
+    private static string Trim(string? s) => s is null ? "" : s.Length > 30 ? s[..30] + "…" : s;
+}

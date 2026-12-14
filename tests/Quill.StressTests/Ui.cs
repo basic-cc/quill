@@ -1,0 +1,376 @@
+using System.Drawing;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
+
+namespace Quill.StressTests;
+
+/// <summary>Things a person does in Quill, built from clicks, keys and pen strokes.</summary>
+public static class Ui
+{
+    public const string WelcomeTitle = "Welcome to Quill";
+    private static readonly TimeSpan Short = TimeSpan.FromSeconds(10);
+
+    // ------------------------------------------------------------------ pages
+
+    /// <summary>Makes a page with the New button (double-click, or the menu) and names it.</summary>
+    public static void NewPage(StressRun run, string title)
+    {
+        var s = run.Session;
+        var button = s.WaitFor(cf => cf.ByAutomationId("NewButton"), Short, "the New button");
+        if (run.Rng.Next(2) == 0)
+        {
+            run.Log($"new page via double-click: {title}");
+            var invoke = button.Patterns.Invoke.Pattern;
+            invoke.Invoke();
+            Thread.Sleep(60);
+            invoke.Invoke();
+        }
+        else
+        {
+            run.Log($"new page via menu: {title}");
+            button.Patterns.Invoke.Pattern.Invoke();
+            var item = s.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName("New page")), Short, "the New page menu item");
+            Invoke(item);
+        }
+        var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
+        Thread.Sleep(400);
+        // A new page puts the caret in its title.
+        if (!titleBox.Properties.HasKeyboardFocus.ValueOrDefault) titleBox.Focus();
+        QuillSession.TypeText(title);
+        Thread.Sleep(150);
+        var typed = GetText(titleBox);
+        if (typed != title) throw new StressFailure($"The new page's title reads \"{typed}\", expected \"{title}\".");
+        QuillSession.Press(VirtualKeyShort.RETURN); // on to the first block
+        if (!QuillSession.WaitForTextFocus(null, 3000))
+            throw new StressFailure($"Enter in the title didn't move the caret to the page (focus: {s.Focused().Describe()}).");
+        run.CreatedPages.Add(title);
+    }
+
+    /// <summary>Opens a page from the sidebar (the page list) by its title.</summary>
+    public static void OpenPage(StressRun run, string title)
+    {
+        var s = run.Session;
+        run.Log($"open page: {title}");
+        var current = s.Find(cf => cf.ByAutomationId("PageTitle"));
+        if (current is not null && GetText(current) == title && !current.Offscreen()) return;
+        var entry = SidebarEntry(s, title) ?? throw new StressFailure($"\"{title}\" isn't in the sidebar.");
+        entry.Click();
+        Thread.Sleep(500);
+        var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
+        var shown = GetText(titleBox);
+        if (shown != title) throw new StressFailure($"Opened \"{title}\" but the page shows \"{shown}\".");
+    }
+
+    public static AutomationElement? SidebarEntry(QuillSession s, string title) =>
+        s.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(title)))
+            .Where(e => !e.Offscreen() && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320)
+            .OrderBy(e => e.BoundingRectangle.Top)
+            .FirstOrDefault();
+
+    /// <summary>Puts the caret at the end of a text block.</summary>
+    public static void FocusEnd(AutomationElement block)
+    {
+        block.Focus();
+        Thread.Sleep(120);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.END);
+    }
+
+    public static AutomationElement LastTextBlock(StressRun run)
+    {
+        var blocks = run.Session.AllTextBlocks();
+        if (blocks.Count == 0) throw new StressFailure("The page has no text blocks.");
+        return blocks[^1];
+    }
+
+    public static string GetText(AutomationElement e)
+    {
+        try
+        {
+            if (e.Patterns.Value.TryGetPattern(out var value)) return value.Value.ValueOrDefault ?? "";
+            if (e.Patterns.Text.TryGetPattern(out var text)) return text.DocumentRange.GetText(-1).TrimEnd('\r', '\n');
+            return e.SafeName();
+        }
+        catch { return ""; }
+    }
+
+    public static void Invoke(AutomationElement e)
+    {
+        if (e.Patterns.Invoke.TryGetPattern(out var invoke)) invoke.Invoke();
+        else if (e.Patterns.Toggle.TryGetPattern(out var toggle)) toggle.Toggle();
+        else e.Click();
+        Thread.Sleep(200);
+    }
+
+    // ------------------------------------------------------------------ scrolling and zoom
+
+    public static void ScrollTo(StressRun run, double percent)
+    {
+        var scroll = run.Session.Find(cf => cf.ByAutomationId("PageScroll"));
+        if (scroll?.Patterns.Scroll.TryGetPattern(out var p) == true && p.VerticallyScrollable.ValueOrDefault)
+            p.SetScrollPercent(-1, Math.Clamp(percent, 0, 100));
+        Thread.Sleep(300);
+    }
+
+    public static void Wheel(StressRun run, int notches)
+    {
+        var area = run.Session.PageArea;
+        Mouse.Position = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+        Mouse.Scroll(notches);
+        Thread.Sleep(200);
+    }
+
+    public static string ZoomLabel(StressRun run)
+    {
+        var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));
+        return pill is null || pill.Offscreen() ? "100%" : pill.SafeName();
+    }
+
+    // ------------------------------------------------------------------ ink
+
+    /// <summary>Somewhere to write that's below the page's text: blank space, a drawing area, or the space after the last block.</summary>
+    public static Point SpaceBelowText(StressRun run)
+    {
+        ScrollTo(run, 100);
+        var area = run.Session.PageArea;
+        var blocks = run.Session.VisibleTextBlocks();
+        var x = blocks.Count > 0 ? blocks[^1].BoundingRectangle.Left + 40 : area.Left + area.Width / 4;
+        var y = blocks.Count > 0 ? blocks[^1].BoundingRectangle.Bottom + 70 : area.Top + area.Height / 2;
+        y = Math.Min(y, area.Bottom - 170);
+        return new Point(x, y);
+    }
+
+    /// <summary>Writes a few "words" of handwriting starting at <paramref name="origin"/>. Returns the number of strokes.</summary>
+    public static int Handwrite(StressRun run, Point origin, int words, PenEnd end = PenEnd.Tip, double scale = 1)
+    {
+        var count = 0;
+        var area = run.Session.PageArea;
+        var x = origin.X;
+        var y = origin.Y;
+        for (var w = 0; w < words; w++)
+        {
+            foreach (var stroke in Strokes.Word(new Point(x, y), run.Rng, scale))
+            {
+                run.Pen.Stroke(Clamp(stroke, area), end);
+                count++;
+            }
+            x += (int)(140 * scale);
+            if (x > area.Right - 200) { x = origin.X; y += (int)(60 * scale); }
+        }
+        run.Log($"handwriting: {count} strokes at {origin} ({end})");
+        return count;
+    }
+
+    public static List<Point> Clamp(IEnumerable<Point> pts, Rectangle area) =>
+        pts.Select(p => new Point(Math.Clamp(p.X, area.Left + 30, area.Right - 30), Math.Clamp(p.Y, area.Top + 30, area.Bottom - 30))).ToList();
+
+    public static void SetWriteOverText(StressRun run, bool on, ref bool state)
+    {
+        if (state == on) return;
+        var button = run.Session.WaitFor(cf => cf.ByAutomationId("WriteOverTextButton"), Short, "the write-over-text button");
+        Invoke(button);
+        state = on;
+        run.Log($"write over text: {(on ? "on" : "off")}");
+    }
+
+    /// <summary>Picks an ink tool on the toolbar ("Pen", "Eraser", "Lasso", "Highlighter", "Line", "Shape").</summary>
+    public static void PickTool(StressRun run, string tool)
+    {
+        var button = run.Session.Find(cf => cf.ByAutomationId("Tool" + tool));
+        if (button is null) throw new StressFailure($"The {tool} tool isn't on the toolbar.");
+        Invoke(button);
+        // Tapping the tool that's already on opens its options: close them.
+        Thread.Sleep(150);
+        if (run.Session.FindAnywhere(cf => cf.ByControlType(ControlType.Slider)) is not null) QuillSession.Press(VirtualKeyShort.ESCAPE);
+        run.Log($"tool: {tool}");
+    }
+
+    // ------------------------------------------------------------------ dialogs
+
+    /// <summary>Fills in a Save As dialog with <paramref name="path"/> and saves, typing like a person.</summary>
+    public static void SaveAs(StressRun run, string path)
+    {
+        var dialog = WaitForDialog(run, "Save As", "Save") ?? throw new StressFailure("The Save As dialog didn't open.");
+        run.Log($"dialog: {dialog.Describe()}");
+        var name = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1001"))
+                   ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(e => e.SafeName().StartsWith("File name"))
+                   ?? throw new StressFailure("No file name box in the Save As dialog.");
+        TypeInto(name, path);
+        QuillSession.Press(VirtualKeyShort.RETURN);
+        run.Log($"save as: {path}");
+        WaitUntilClosed(run, dialog, "Save As");
+    }
+
+    /// <summary>Picks <paramref name="folder"/> in a Select Folder dialog.</summary>
+    public static void PickFolder(StressRun run, string folder)
+    {
+        var dialog = WaitForDialog(run, "Select Folder", "Select a folder", "Choose", "Open", "Browse") ?? throw new StressFailure("The folder picker didn't open.");
+        run.Log($"dialog: {dialog.Describe()}");
+        var box = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1152"))
+                  ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(e => e.SafeName().StartsWith("Folder", StringComparison.OrdinalIgnoreCase))
+                  ?? throw new StressFailure("No folder box in the folder picker. Edits: " +
+                     string.Join(", ", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).Select(e => e.Describe())));
+        TypeInto(box, folder);
+        // Enter goes into the folder; "Select Folder" then picks it.
+        QuillSession.Press(VirtualKeyShort.RETURN);
+        Thread.Sleep(1200);
+        for (var attempt = 0; attempt < 3 && !Closed(run, dialog); attempt++)
+        {
+            var select = dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+                .FirstOrDefault(b => b.SafeId() == "1" || b.SafeName().StartsWith("Select Folder"));
+            if (select is null) break;
+            Invoke(select);
+            Thread.Sleep(1200);
+        }
+        run.Log($"pick folder: {folder}");
+        WaitUntilClosed(run, dialog, "folder picker");
+    }
+
+    private static void TypeInto(AutomationElement box, string text)
+    {
+        box.Focus();
+        Thread.Sleep(150);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        Keyboard.Type(text);
+        Thread.Sleep(300);
+    }
+
+    private static bool Closed(StressRun run, AutomationElement dialog)
+    {
+        try { return dialog.Properties.ProcessId.ValueOrDefault == 0 || run.Session.FindDialog(dialog.SafeName()) is null; }
+        catch { return true; }
+    }
+
+    private static void WaitUntilClosed(StressRun run, AutomationElement dialog, string what)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            if (Closed(run, dialog)) return;
+            Thread.Sleep(300);
+        }
+        var edits = string.Join(", ", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).Select(e => e.Describe() + "=" + GetText(e)));
+        throw new StressFailure($"The {what} dialog is still open after entering the path. Its boxes: {edits}");
+    }
+
+    private static FlaUI.Core.AutomationElements.Window? WaitForDialog(StressRun run, params string[] titles)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            run.Session.EnsureAlive("waiting for a file dialog");
+            var d = run.Session.FindDialog(titles);
+            if (d is not null) { Thread.Sleep(600); return d; }
+            Thread.Sleep(300);
+        }
+        return null;
+    }
+
+    /// <summary>Closes any dialog, menu or picker left open (random actions can open a file picker or a menu).</summary>
+    public static void DismissStrays(StressRun run)
+    {
+        var s = run.Session;
+        for (var i = 0; i < 3; i++)
+        {
+            var dialog = s.FindDialog("Open", "Save As", "Select Folder", "Save", "Insert");
+            if (dialog is null) break;
+            run.Log($"closing stray dialog: {dialog.SafeName()}");
+            var cancel = dialog.FindFirstDescendant(cf => cf.ByAutomationId("2").And(cf.ByControlType(ControlType.Button)));
+            if (cancel is not null) Invoke(cancel);
+            else { dialog.Focus(); QuillSession.Press(VirtualKeyShort.ESCAPE); }
+            Thread.Sleep(400);
+        }
+        // Quill's own dialogs (rename, Markdown options, restore...) have a Cancel button. Never "Close": that's
+        // also the window's own close button.
+        var cancelButton = s.FindAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Cancel")));
+        if (cancelButton is not null && !cancelButton.Offscreen()) { run.Log("pressing stray Cancel"); Invoke(cancelButton); }
+        if (s.FindAnywhere(cf => cf.ByControlType(ControlType.Menu)) is not null) QuillSession.Press(VirtualKeyShort.ESCAPE);
+    }
+}
+
+/// <summary>Fake handwriting: loops, sticks, waves and zigzags that look and move like letters.</summary>
+public static class Strokes
+{
+    public static IEnumerable<List<Point>> Word(Point origin, Random rng, double scale = 1)
+    {
+        var x = (double)origin.X;
+        var letters = rng.Next(3, 7);
+        // Joined-up letters are one stroke; printed ones a stroke each.
+        var joined = rng.Next(3) == 0;
+        var current = new List<Point>();
+        for (var i = 0; i < letters; i++)
+        {
+            var width = (14 + rng.Next(14)) * scale;
+            var height = (18 + rng.Next(16)) * scale;
+            var pts = rng.Next(4) switch
+            {
+                0 => Loop(x, origin.Y, width, height),
+                1 => Stick(x, origin.Y, width, height * 1.4),
+                2 => Wave(x, origin.Y, width, height),
+                _ => Zig(x, origin.Y, width, height),
+            };
+            if (joined) current.AddRange(pts);
+            else yield return pts;
+            x += width + (joined ? 2 : 6 * scale);
+        }
+        if (joined && current.Count > 0) yield return current;
+    }
+
+    private static List<Point> Loop(double x, double y, double w, double h)
+    {
+        var pts = new List<Point>();
+        for (var t = 0.0; t <= Math.PI * 2.1; t += 0.18)
+            pts.Add(P(x + w / 2 + Math.Cos(t + Math.PI / 2) * w / 2, y - h / 2 + Math.Sin(t + Math.PI / 2) * h / 2));
+        return pts;
+    }
+
+    private static List<Point> Stick(double x, double y, double w, double h)
+    {
+        var pts = new List<Point>();
+        for (var t = 0.0; t <= 1; t += 0.06) pts.Add(P(x + w * 0.3 + t * 3, y - h + t * h));
+        for (var t = 0.0; t <= 1; t += 0.15) pts.Add(P(x + w * 0.3 + 3 + t * w * 0.6, y - Math.Sin(t * Math.PI) * 4));
+        return pts;
+    }
+
+    private static List<Point> Wave(double x, double y, double w, double h)
+    {
+        var pts = new List<Point>();
+        for (var t = 0.0; t <= 1; t += 0.05) pts.Add(P(x + t * w, y - h / 2 - Math.Sin(t * Math.PI * 2) * h / 2));
+        return pts;
+    }
+
+    private static List<Point> Zig(double x, double y, double w, double h)
+    {
+        var pts = new List<Point>();
+        double[] xs = { 0, 0.25, 0.5, 0.75, 1 };
+        for (var i = 0; i < xs.Length - 1; i++)
+            for (var t = 0.0; t < 1; t += 0.2)
+            {
+                var ya = i % 2 == 0 ? y : y - h;
+                var yb = i % 2 == 0 ? y - h : y;
+                pts.Add(P(x + (xs[i] + (xs[i + 1] - xs[i]) * t) * w, ya + (yb - ya) * t));
+            }
+        return pts;
+    }
+
+    /// <summary>A line from a to b, sampled every few pixels.</summary>
+    public static List<Point> Line(Point a, Point b)
+    {
+        var pts = new List<Point>();
+        var steps = Math.Max(4, (int)(Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2)) / 4));
+        for (var i = 0; i <= steps; i++) pts.Add(P(a.X + (b.X - a.X) * (double)i / steps, a.Y + (b.Y - a.Y) * (double)i / steps));
+        return pts;
+    }
+
+    /// <summary>A closed loop around a rectangle (for lasso selection).</summary>
+    public static List<Point> Around(Rectangle r)
+    {
+        var pts = new List<Point>();
+        double cx = r.Left + r.Width / 2.0, cy = r.Top + r.Height / 2.0, rx = r.Width / 2.0 + 30, ry = r.Height / 2.0 + 30;
+        for (var t = 0.0; t <= Math.PI * 2.05; t += 0.08) pts.Add(P(cx + Math.Cos(t) * rx, cy + Math.Sin(t) * ry));
+        return pts;
+    }
+
+    private static Point P(double x, double y) => new((int)Math.Round(x), (int)Math.Round(y));
+}
