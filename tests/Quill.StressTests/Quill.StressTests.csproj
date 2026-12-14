@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    UI stress tests: launch the real Quill.exe and drive it like a person would (keyboard, mouse and a simulated pen),
+    looking for crashes, hangs and lost work. Windows only. Run by .github/workflows/stress.yml (on demand);
+    README.md in this folder shows how to run it on your own PC.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>Quill.StressTests</RootNamespace>
+    <!-- FlaUI's Windows-only APIs; this project only ever runs on Windows. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- To check the notes Quill saved (open every page, export everything) after each run. -->
+    <ProjectReference Include="..\..\src\Quill.Core\Quill.Core.csproj" />
+  </ItemGroup>
+</Project>
