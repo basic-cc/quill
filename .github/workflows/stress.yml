@@ -113,6 +113,21 @@ jobs:
           # without downloading the artifact.
           Get-ChildItem (Join-Path $env:RESULTS 'quill-logs') -Filter 'crash-*.log' -ErrorAction SilentlyContinue |
             Select-Object -First 5 | ForEach-Object { Write-Host "===== $($_.Name)"; Get-Content $_.FullName -TotalCount 80 }
+          # The first few failure screenshots, small, as base64 in the log (for reading the run without the artifact).
+          Add-Type -AssemblyName System.Drawing
+          $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+          $q = New-Object System.Drawing.Imaging.EncoderParameters 1
+          $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 55L
+          Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Filter '*fail*.png' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
+            $img = [System.Drawing.Image]::FromFile($_.FullName)
+            $w = [Math]::Min(960, $img.Width); $h = [int]($img.Height * $w / $img.Width)
+            $small = New-Object System.Drawing.Bitmap $img, $w, $h
+            $ms = New-Object System.IO.MemoryStream
+            $small.Save($ms, $jpeg, $q); $img.Dispose(); $small.Dispose()
+            Write-Host "===== screenshot $($_.Name) (base64 jpeg)"
+            $b64 = [Convert]::ToBase64String($ms.ToArray())
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host ('B64 ' + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
+          }
           $log = Join-Path $env:RESULTS 'quill-logs\quill.log'
           if (Test-Path $log) { Write-Host '===== quill.log (DIAG lines)'; Select-String -Path $log -Pattern 'DIAG' | Select-Object -First 200 | ForEach-Object { $_.Line } }
 
