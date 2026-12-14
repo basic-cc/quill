@@ -860,10 +860,13 @@ public sealed class TextBlockView : Grid, IBlockView
                 FocusText(caret: caret);
                 return;
             }
-            if (Block.Type == BlockType.Paragraph && text == "```")
+            // "```" makes a code block; anything typed after it before the editor caught up goes into the code.
+            if (Block.Type == BlockType.Paragraph && text.StartsWith("```", StringComparison.Ordinal) && ins.Start < 3 && ins.Start + ins.Length >= 3)
             {
-                SetText("");
+                var caret = Math.Max(0, SelectionStart - 3);
+                SetText(text[3..]);
                 _host.ChangeType(this, BlockType.Code);
+                if (Block.Text.Length > 0) FocusText(caret: caret);
                 return;
             }
             if (Block.Type == BlockType.Paragraph && text == "---")
