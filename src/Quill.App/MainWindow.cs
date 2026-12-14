@@ -1078,8 +1078,29 @@ public sealed class MainWindow : Window
     {
         _editor.SaveInkLayout();
         var store = App.Library.Store;
-        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1");
+        var exporter = new MarkdownExporter(App.Library);
+        List<string> inked;
+        try
+        {
+            inked = await Task.Run(() => exporter.PagesWithInkOverText(item.Kind switch
+            {
+                NavKind.Notebook => exporter.PageIds(store.GetNotebook(item.Id)!),
+                NavKind.Section => exporter.PageIds(store.GetSection(item.Id)!),
+                _ => new List<string> { item.Id },
+            }));
+        }
+        catch (Exception ex)
+        {
+            App.Log("Couldn't check pages for writing over text: " + ex.Message);
+            inked = new List<string>();
+        }
+        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1", inked);
         if (choice is not { } opts) return;
+        if (opts.Pdf)
+        {
+            await ExportPdfAsync(item);
+            return;
+        }
         store.SetSetting(MdSingleFileSetting, opts.SingleFile ? "1" : "0");
         store.SetSetting(MdZipSetting, opts.Zip ? "1" : "0");
 
@@ -1087,7 +1108,7 @@ public sealed class MainWindow : Window
         if (folder is null) return;
         try
         {
-            var exporter = new MarkdownExporter(App.Library, new MarkdownExportOptions
+            exporter = new MarkdownExporter(App.Library, new MarkdownExportOptions
             {
                 Images = opts.SingleFile ? MarkdownImageMode.Embedded : MarkdownImageMode.Folder,
                 RenderInkPng = InkImage.RenderPngForExport,
@@ -1111,7 +1132,12 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>Asks how drawings and pictures should travel with the Markdown. Null if cancelled.</summary>
-    private async Task<(bool SingleFile, bool Zip)?> AskMarkdownOptionsAsync(bool singleFile, bool zip)
+    /// <summary>
+    /// Asks how to export Markdown. When <paramref name="inkedPages"/> (pages with writing over text) isn't empty, the
+    /// dialog first warns that Markdown leaves that writing out: Export stays off until the person ticks the box to
+    /// export the text only, and a second button exports as PDF instead (Pdf = true).
+    /// </summary>
+    private async Task<(bool SingleFile, bool Zip, bool Pdf)?> AskMarkdownOptionsAsync(bool singleFile, bool zip, IReadOnlyList<string> inkedPages)
     {
         static TextBlock Note(string text) => new()
         {
@@ -1124,6 +1150,29 @@ public sealed class MainWindow : Window
         singleBox.Unchecked += (_, _) => zipBox.IsEnabled = true;
 
         var panel = new StackPanel { Spacing = 6, MaxWidth = 440 };
+        CheckBox? agreeBox = null;
+        if (inkedPages.Count > 0)
+        {
+            var which = inkedPages.Count == 1
+                ? $"\u201C{inkedPages[0]}\u201D has"
+                : inkedPages.Count <= 3
+                    ? string.Join(", ", inkedPages.Take(inkedPages.Count - 1).Select(t => $"\u201C{t}\u201D")) + $" and \u201C{inkedPages[^1]}\u201D have"
+                    : $"{inkedPages.Count} pages have";
+            var warning = new StackPanel { Spacing = 6 };
+            warning.Children.Add(new TextBlock
+            {
+                Text = $"{which} handwriting written over text. Markdown can't show it, so it will be left out: only the text " +
+                       "and drawing areas are exported. Your notes keep the handwriting. Export as PDF to include it.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            agreeBox = new CheckBox { Content = "Export the text only, without the handwriting over it" };
+            warning.Children.Add(agreeBox);
+            panel.Children.Add(new InfoBar
+            {
+                Title = "Handwriting over text won't be exported", Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false,
+                Content = warning, Margin = new Thickness(0, 0, 0, 8),
+            });
+        }
         panel.Children.Add(new TextBlock
         {
             Text = "Drawings are saved as PNG pictures in an images folder next to each .md file, so they show up in any Markdown app. Keep the folder with the file when you move it.",
@@ -1139,8 +1188,18 @@ public sealed class MainWindow : Window
             Title = "Export as Markdown", Content = panel, PrimaryButtonText = "Export", CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await _dialogs.ShowAsync(dlg) != ContentDialogResult.Primary) return null;
-        return (singleBox.IsChecked == true, zipBox.IsChecked == true);
+        if (agreeBox is not null)
+        {
+            dlg.SecondaryButtonText = "Export as PDF instead";
+            dlg.IsPrimaryButtonEnabled = false;
+            dlg.DefaultButton = ContentDialogButton.None;
+            agreeBox.Checked += (_, _) => { dlg.IsPrimaryButtonEnabled = true; dlg.DefaultButton = ContentDialogButton.Primary; };
+            agreeBox.Unchecked += (_, _) => { dlg.IsPrimaryButtonEnabled = false; dlg.DefaultButton = ContentDialogButton.None; };
+        }
+        var result = await _dialogs.ShowAsync(dlg);
+        if (result == ContentDialogResult.Secondary) return (false, false, true);
+        if (result != ContentDialogResult.Primary) return null;
+        return (singleBox.IsChecked == true, zipBox.IsChecked == true, false);
     }
 
     // =====================================================================================  backups

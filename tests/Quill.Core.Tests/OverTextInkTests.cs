@@ -140,14 +140,24 @@ public class OverTextInkTests
     }
 
     [Fact]
-    public void MarkdownExportNotesThatInkOverTextIsLeftOut()
+    public void MarkdownExportFindsPagesWithInkOverTextAndLeavesTheFileAlone()
     {
         using var t = new TempLibrary();
+        var nb = t.Library.Store.CreateNotebook("School");
+        var sec = t.Library.Store.CreateSection(nb.Id, "Physics");
+        var plain = t.Library.Store.CreatePage(sec.Id, "Plain");
+        var inked = t.Library.Store.CreatePage(sec.Id, "Inked");
+        inked.Blocks.Add(new Block { Type = BlockType.Paragraph, Text = "Velocity" });
+        inked.Annotations.Add(Line(120));
+        t.Library.Store.SavePage(inked);
+
         var md = new MarkdownExporter(t.Library);
-        var page = Paragraphs(2);
-        Assert.DoesNotContain(MarkdownExporter.InkOverTextNote, md.ToMarkdown(page));
-        page.Annotations.Add(Line(120));
-        Assert.Contains(MarkdownExporter.InkOverTextNote, md.ToMarkdown(page));
+        Assert.Equal(new[] { "Inked" }, md.PagesWithInkOverText(md.PageIds(nb)));
+        Assert.Empty(md.PagesWithInkOverText(new[] { plain.Id }));
+        // The text still exports, with nothing added about the ink.
+        var text = md.ToMarkdown(t.Library.Store.LoadPage(inked.Id)!);
+        Assert.Contains("Velocity", text);
+        Assert.DoesNotContain("handwriting", text, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>True if the content sets a pure red stroke colour ("1 0 0 RG").</summary>
