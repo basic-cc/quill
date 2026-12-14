@@ -222,6 +222,7 @@ public sealed class TextBlockView : Grid, IBlockView
     /// <summary>Puts the block's text and formatting into the editor (resets the editor's undo history).</summary>
     private void Render(int? selectionStart = null, int? selectionEnd = null)
     {
+        if (Block.IsList || Block.Type == BlockType.Checklist) App.Log($"DIAG render {Block.Type} block={Block.Text.Length} doc={ReadDocumentText().Length}"); // DIAG
         _updating = true;
         try
         {
@@ -845,6 +846,7 @@ public sealed class TextBlockView : Grid, IBlockView
                 if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 if (Block.Type == type) break;
                 if (Block.Type != BlockType.Paragraph && !(type == BlockType.Checklist && Block.Type == BlockType.Bullet)) break;
+                App.Log($"DIAG shortcut '{prefix}' text={text.Length} caret={SelectionStart} doc={ReadDocumentText().Length}"); // DIAG
                 SetText(text[prefix.Length..], RichText.Slice(Block.Spans, prefix.Length, text.Length));
                 _host.ChangeType(this, type);
                 FocusText(false);
@@ -1230,6 +1232,7 @@ public sealed class TextBlockView : Grid, IBlockView
                 break;
 
             case VirtualKey.Enter:
+                if (Block.IsList) App.Log($"DIAG enter in {Block.Type} block={text.Length} doc={ReadDocumentText().Length} last={_lastText.Length}"); // DIAG
                 if (Block.IsList && text.Length == 0)
                 {
                     // Enter on an empty list item ends the list.

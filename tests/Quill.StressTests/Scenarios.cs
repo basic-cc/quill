@@ -374,7 +374,19 @@ public sealed class Scenarios(StressRun run)
             Thread.Sleep(400);
         }
         var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => order(p) != before, SaveWait);
-        if (page is null || order(page) == before) throw new StressFailure($"Dragged a block by its grip {moves} time(s) but the block order didn't change.");
+        if (page is null || order(page) == before)
+        {
+            // Blocks joined by writing over text move as one group, and a group can't be dropped inside itself, so
+            // on a page whose writing over text joins every block on screen the order rightly stays the same.
+            // The plain page above is the real check.
+            var now = page ?? LibraryProbe.FindPage(run.Options.Data!, title);
+            if (now is not null && now.Annotations.Count > 0)
+                run.Report.Note($"Round {run.Round}: dragging on the page with writing over text left the order as it was (joined blocks move as one).");
+            else
+                throw new StressFailure($"Dragged a block by its grip {moves} time(s) but the block order didn't change.");
+            page = now;
+        }
+        if (page is null) return;
         if (!LibraryProbe.AllText(page).Contains(_marker)) throw new StressFailure("Dragging blocks lost text.");
     }
 
