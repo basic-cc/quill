@@ -2738,9 +2738,16 @@ public sealed class PageEditor : Grid, IBlockHost
         Point o;
         try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
         catch { _overlay.Invalidate(); return; }
+        if (from >= _live.Count || _liveStroke is null) return;
         // The widest a pressure stroke gets is twice its nominal width (half of that each side), plus antialiasing.
-        var pad = _liveStroke!.Width + 3;
-        _overlay.Invalidate(new Rect(minX - pad + o.X, minY - pad + o.Y, maxX - minX + 2 * pad, maxY - minY + 2 * pad));
+        var pad = _liveStroke.Width + 3;
+        // The overlay only takes a region inside itself: a stroke running off the page's edge would be refused
+        // ("The parameter is incorrect"), so clip to the overlay first.
+        double left = Math.Max(0, minX - pad + o.X), top = Math.Max(0, minY - pad + o.Y);
+        double right = Math.Min(_overlay.ActualWidth, maxX + pad + o.X), bottom = Math.Min(_overlay.ActualHeight, maxY + pad + o.Y);
+        if (!(right > left && bottom > top) || !double.IsFinite(right - left) || !double.IsFinite(bottom - top)) return;
+        try { _overlay.Invalidate(new Rect(left, top, right - left, bottom - top)); }
+        catch (ArgumentException) { _overlay.Invalidate(); }
     }
 
     /// <summary>Scales the selection from the handle opposite the one being dragged (corners scale both ways; Shift keeps proportions).</summary>
