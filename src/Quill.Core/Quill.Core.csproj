@@ -6,7 +6,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <!-- Keep PDFsharp on 6.2.x: it is MIT licensed. 6.5+ is AGPL/commercial and needs a license key. -->
-    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <PackageReference Include="PDFsharp" Version="6.5.0" />
     <!-- LaTeX typesetting for math blocks (MIT). SkiaSharp is pinned to the 3.x line CSharpMath is built against. -->
     <PackageReference Include="CSharpMath.SkiaSharp" Version="1.0.0-pre.2" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
