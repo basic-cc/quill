@@ -4,7 +4,7 @@ What's new in Quill, newest first. This file is built into the app and shown in 
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
-- Typing `# `, `- `, `[] `, `> ` or ``` ``` ``` and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
+- Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
 - The cursor stays after what you typed when a line turns into a list, instead of jumping to the start.
 - Writing with the pen right up to the edge of the page no longer logs an error.
 
