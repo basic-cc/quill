@@ -128,8 +128,6 @@ jobs:
             $b64 = [Convert]::ToBase64String($ms.ToArray())
             for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host ('B64 ' + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
           }
-          $log = Join-Path $env:RESULTS 'quill-logs\quill.log'
-          if (Test-Path $log) { Write-Host '===== quill.log (DIAG lines)'; Select-String -Path $log -Pattern 'DIAG' | Select-Object -First 200 | ForEach-Object { $_.Line } }
 
       - name: Upload results
         if: always()

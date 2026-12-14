@@ -108,8 +108,7 @@ public sealed class BlockHandle : Button
         _pointerId = e.Pointer.PointerId;
         _pressedAt = e.GetCurrentPoint(null).Position;
         _dragging = false;
-        var captured = CapturePointer(e.Pointer);
-        App.Log($"DIAG grip pressed {e.Pointer.PointerDeviceType} captured={captured}"); // DIAG
+        CapturePointer(e.Pointer);
     }
 
     private void OnMoved(object sender, PointerRoutedEventArgs e)
@@ -120,7 +119,6 @@ public sealed class BlockHandle : Button
         {
             if (Math.Abs(p.X - _pressedAt.X) < DragThreshold && Math.Abs(p.Y - _pressedAt.Y) < DragThreshold) return;
             _dragging = true;
-            App.Log("DIAG grip drag starts"); // DIAG
             Update();
             _host.BeginBlockDrag(_view);
         }
@@ -130,7 +128,6 @@ public sealed class BlockHandle : Button
 
     private void OnReleased(object sender, PointerRoutedEventArgs e)
     {
-        App.Log($"DIAG grip released dragging={_dragging} mine={_pointerId == e.Pointer.PointerId}"); // DIAG
         if (_pointerId != e.Pointer.PointerId) return;
         // A plain click leaves the menu to the Click handler.
         if (Finish()) e.Handled = true;
@@ -140,7 +137,6 @@ public sealed class BlockHandle : Button
     // Losing capture mid-drag (the button releases it on pointer up, or the window loses focus) drops the block where it is.
     private void Cancel(PointerRoutedEventArgs e)
     {
-        App.Log($"DIAG grip cancel/capture lost dragging={_dragging} mine={_pointerId == e.Pointer.PointerId}"); // DIAG
         if (_pointerId == e.Pointer.PointerId) Finish();
     }
 
