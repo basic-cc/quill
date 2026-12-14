@@ -4,7 +4,7 @@
 
 **Actually good stylus and text hybrid notetaking.**
 
-Type. Pick up the pen. Write. No mode switch, no canvas to open, no separate ink layer. Windows, local-only.
+Type and handwrite conveniently. All local, finally on Windows.
 
 ## Download
 
@@ -13,7 +13,7 @@ Type. Pick up the pen. Write. No mode switch, no canvas to open, no separate ink
 | **[Quill-Setup-x64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe)** | Intel / AMD. Most Surface Pro models. **Use this if unsure.** |
 | [Quill-Setup-ARM64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe) | Snapdragon. Surface Pro 11 and later, Surface Laptop 7. |
 
-Run it. No admin prompt, no runtime to install, no account. Start menu entry and a clean uninstall included. Windows 10 1809 or later.
+Windows 10 1809 or later.
 
 Not sure which? **Settings → System → About → System type.** "x64-based processor" means x64. "ARM-based processor" means ARM64.
 
@@ -32,16 +32,16 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 
 - **Text and ink on the same page.** You type by default. When the pen touches the page, it writes. Below a block, between blocks, or over text.
 - **Ink that grows.** Drawing areas open where the pen lands and extend as you write.
-- **Real pen support.** Pressure, eraser end, hold the barrel button for straight lines. Fingers scroll, they don't scribble.
+- **Full pen support.** Pressure, eraser end, hold the barrel button for straight lines. Fingers scroll, they don't scribble.
 - **Handwriting is searchable.** Ink is recognised in the background. Lasso it to convert to text.
 - **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
 - **Formatting bar.** A slim bar above the page for paragraph styles (Normal text, Title, Subtitle, Headings), font size, bold, italic, underline, text colour, highlight, links, images, alignment, line spacing, lists, indent and clear formatting.
 - **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
-- **Markdown in, Markdown out.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
+- **Full Markdown support** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
 - **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quillnote` file. Browse, copy or sync them in File Explorer, with a picture of the page as the file's thumbnail and in the preview pane.
 - **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
-- **Works with Google Drive, OneDrive and Dropbox.** Move your notes folder into one from Settings to sync between PCs. Edits made on two PCs at once are both kept.
+- **No-account sync via Google Drive, OneDrive and Dropbox.** Move your notes folder into one from Settings to sync between PCs. Edits made on two PCs at once are both kept.
 
 ## Pen
 
