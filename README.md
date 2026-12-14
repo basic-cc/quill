@@ -50,7 +50,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 | Pen down below or between blocks | New drawing area, already writing |
 | Pen down on text | Drawing area below that block. **… → Write over text** annotates on top instead: the writing stays with that text when you edit or drag it |
 | Eraser end | Erases strokes |
-| Barrel button + circle | Lasso. Convert to text, copy, cut, delete, recolour, move |
+| Barrel button held while writing | Straight line. Settings → **Holding the pen button while writing** → Lasso select makes it a lasso instead: convert to text, copy, cut, delete, recolour, move |
 | Finger or mouse | Scroll and select. **… → Draw with mouse and touch** to change |
 
 Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, line, shapes, lasso, colours, move, paste.
