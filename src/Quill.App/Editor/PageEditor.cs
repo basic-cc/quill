@@ -1643,6 +1643,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var i = IndexOf(view);
         var (first, last) = _dragGroups is { } g ? TextInkAnchors.Extend(g, i, i) : (i, i);
         _dragGroup = _views.GetRange(first, last - first + 1);
+        App.Log($"DIAG BeginBlockDrag i={i} group={first}..{last}"); // DIAG
         foreach (var v in _dragGroup) v.Element.Opacity = 0.45;
         if (_dragGroup.Count > 1)
         {
@@ -1711,6 +1712,7 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_inkBorder is not null) _inkBorderTimer.Start();
         var from = IndexOf(group[0]);
         var k = _dropIndex;
+        App.Log($"DIAG EndBlockDrag from={from} drop={k} group={group.Count}"); // DIAG
         _dropIndex = -1;
         if (from < 0 || k < 0) return;
         var to = k > from ? k - group.Count : k;

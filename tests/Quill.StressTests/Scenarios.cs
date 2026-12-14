@@ -261,6 +261,46 @@ public sealed class Scenarios(StressRun run)
 
     private void DragBlocks()
     {
+        // First on a page with plain text only, so no writing over text joins the blocks (joined blocks move as one,
+        // which can rightly leave the order as it was).
+        var plain = $"Drag {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Ui.NewPage(run, plain);
+        QuillSession.TypeLines(new[] { "Drag line A", "Drag line B", "Drag line C", "Drag line D", "Drag line E" });
+        var plainBefore = LibraryProbe.WaitForPage(run.Options.Data!, plain, p => p.Blocks.Count(b => b.Type != BlockType.Ink) >= 5, SaveWait);
+        if (plainBefore is null) throw new StressFailure("The five lines typed for the drag test weren't saved.");
+        var plainOrder = (Page p) => string.Join("|", p.Blocks.Where(b => b.Type != BlockType.Ink).Select(b => b.Id));
+        Ui.ScrollTo(run, 0);
+        {
+            var vb = run.Session.VisibleTextBlocks();
+            if (vb.Count < 4) throw new StressFailure($"Only {vb.Count} text blocks on screen on the plain page.");
+            var from = vb[1].BoundingRectangle;
+            var to = vb[3].BoundingRectangle;
+            Mouse.MoveTo(new Point(from.Left + 20, from.Top + from.Height / 2));
+            Thread.Sleep(400);
+            var grip = run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Move block or open block options")))
+                .Where(g => !g.Offscreen())
+                .OrderBy(g => Math.Abs(g.BoundingRectangle.Top + g.BoundingRectangle.Height / 2 - (from.Top + Math.Min(from.Height, 40) / 2)))
+                .FirstOrDefault() ?? throw new StressFailure("No block grip appeared on hover (plain page).");
+            var start = new Point(grip.BoundingRectangle.Left + grip.BoundingRectangle.Width / 2, grip.BoundingRectangle.Top + grip.BoundingRectangle.Height / 2);
+            var end = new Point(start.X, to.Bottom - 4);
+            run.Log($"plain page: drag block grip {start} -> {end}");
+            Native.MouseMove(start);
+            Thread.Sleep(100);
+            Mouse.Down(MouseButton.Left);
+            for (var i = 1; i <= 25; i++)
+            {
+                Native.MouseMove(new Point(start.X, start.Y + (end.Y - start.Y) * i / 25));
+                Thread.Sleep(20);
+            }
+            Thread.Sleep(150);
+            Mouse.Up(MouseButton.Left);
+            Thread.Sleep(500);
+            var after = LibraryProbe.WaitForPage(run.Options.Data!, plain, p => plainOrder(p) != plainOrder(plainBefore), SaveWait);
+            if (after is null || plainOrder(after) == plainOrder(plainBefore))
+                throw new StressFailure("Dragging a block's grip with the mouse on a plain-text page didn't change the block order.");
+            run.Log("plain page: block order changed");
+        }
+
         var title = WorkPage();
         Ui.ScrollTo(run, 0);
         var order = (Page p) => string.Join("|", p.Blocks.Where(b => b.Type != BlockType.Ink).Select(b => b.Id));

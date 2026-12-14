@@ -113,6 +113,8 @@ jobs:
           # without downloading the artifact.
           Get-ChildItem (Join-Path $env:RESULTS 'quill-logs') -Filter 'crash-*.log' -ErrorAction SilentlyContinue |
             Select-Object -First 5 | ForEach-Object { Write-Host "===== $($_.Name)"; Get-Content $_.FullName -TotalCount 80 }
+          $log = Join-Path $env:RESULTS 'quill-logs\quill.log'
+          if (Test-Path $log) { Write-Host '===== quill.log (DIAG lines)'; Select-String -Path $log -Pattern 'DIAG' | Select-Object -First 200 | ForEach-Object { $_.Line } }
 
       - name: Upload results
         if: always()
