@@ -109,6 +109,10 @@ jobs:
             Where-Object { $_.ProviderName -in 'Application Error','.NET Runtime','Windows Error Reporting' -and $_.Message -match 'Quill' } |
             Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message | Out-File (Join-Path $env:RESULTS 'windows-event-log.txt')
           Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
+          # Quill's crash logs hold error details only (no note text), so print them here too: the log is readable
+          # without downloading the artifact.
+          Get-ChildItem (Join-Path $env:RESULTS 'quill-logs') -Filter 'crash-*.log' -ErrorAction SilentlyContinue |
+            Select-Object -First 5 | ForEach-Object { Write-Host "===== $($_.Name)"; Get-Content $_.FullName -TotalCount 80 }
 
       - name: Upload results
         if: always()
