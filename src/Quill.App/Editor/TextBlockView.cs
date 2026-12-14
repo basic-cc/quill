@@ -85,6 +85,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     // Rich text state
     private string _lastText = "";
+    private bool _pasting;
     private List<TextSpan> _links = new();
     private (BlockType Type, ElementTheme Theme)? _formatKey;
 
@@ -143,6 +144,8 @@ public sealed class TextBlockView : Grid, IBlockView
             MinHeight = 0,
             IsSpellCheckEnabled = true,
         };
+        // Lets the UI stress tests (tests/Quill.StressTests) find the page's text blocks; screen readers don't show it.
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_box, "TextBlock");
         // Quill draws the caret itself, on a layer over the editor (see SmoothCaret).
         _caret = new SmoothCaret(_box, () => CurrentFontSize);
         var editorHost = new Grid { Children = { _box, _caret.Layer } };
@@ -829,8 +832,14 @@ public sealed class TextBlockView : Grid, IBlockView
             return;
         }
 
-        // Markdown-style shortcuts typed at the very start of a paragraph.
-        if (Block.Type is BlockType.Paragraph or BlockType.Bullet or BlockType.Numbered && SelectionStart <= 5)
+        // Markdown-style shortcuts typed at the very start of a paragraph. The editor raises TextChanged a moment
+        // after typing, and a fast typist (or a busy PC) can get past "- " before it does, so look at what this change
+        // typed, not at where the caret is now: a shortcut counts when the typing completed its prefix.
+        var typed = InsertedRange(before, text);
+        var pasted = _pasting;
+        _pasting = false;
+        if (Block.Type is BlockType.Paragraph or BlockType.Bullet or BlockType.Numbered && typed is { } ins && !pasted
+            && text.AsSpan(ins.Start, ins.Length).IndexOf('\n') < 0)
         {
             (string Prefix, BlockType Type)[] rules =
             {
@@ -841,17 +850,23 @@ public sealed class TextBlockView : Grid, IBlockView
             foreach (var (prefix, type) in rules)
             {
                 if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (ins.Start >= prefix.Length || ins.Start + ins.Length < prefix.Length) break; // not typed just now
                 if (Block.Type == type) break;
                 if (Block.Type != BlockType.Paragraph && !(type == BlockType.Checklist && Block.Type == BlockType.Bullet)) break;
+                // Keep the caret after what was typed past the prefix.
+                var caret = Math.Max(0, SelectionStart - prefix.Length);
                 SetText(text[prefix.Length..], RichText.Slice(Block.Spans, prefix.Length, text.Length));
                 _host.ChangeType(this, type);
-                FocusText(false);
+                FocusText(caret: caret);
                 return;
             }
-            if (Block.Type == BlockType.Paragraph && text == "```")
+            // "```" makes a code block; anything typed after it before the editor caught up goes into the code.
+            if (Block.Type == BlockType.Paragraph && text.StartsWith("```", StringComparison.Ordinal) && ins.Start < 3 && ins.Start + ins.Length >= 3)
             {
-                SetText("");
+                var caret = Math.Max(0, SelectionStart - 3);
+                SetText(text[3..]);
                 _host.ChangeType(this, BlockType.Code);
+                if (Block.Text.Length > 0) FocusText(caret: caret);
                 return;
             }
             if (Block.Type == BlockType.Paragraph && text == "---")
@@ -885,6 +900,7 @@ public sealed class TextBlockView : Grid, IBlockView
             if (string.IsNullOrEmpty(text)) return;
             if (!Block.IsRich || Block.Type == BlockType.Code) text = text.Replace("\t", "    ");
             var selection = Doc.Selection;
+            _pasting = true; // pasted text doesn't run Markdown shortcuts
             selection.SetText(TextSetOptions.None, text.Replace("\r\n", "\v").Replace('\r', '\v').Replace('\n', '\v'));
             selection.Collapse(false);
         }
@@ -1149,6 +1165,16 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
+        // arrive before the block has the last few characters (a fast "word" + Enter). Catch up first, or the split
+        // would write the older text back and lose them.
+        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && !_updating && ReadDocumentText() != _lastText)
+        {
+            OnTextChanged(_box, new RoutedEventArgs());
+            // A shortcut it ran ("---") can replace this block with a new one, which now has the caret.
+            if (Parent is null) { e.Handled = true; return; }
+        }
+
         var shift = IsDown(VirtualKey.Shift);
         var ctrl = IsDown(VirtualKey.Control);
         var alt = IsDown(VirtualKey.Menu);

@@ -204,6 +204,19 @@ public sealed class PageEditor : Grid, IBlockHost
         // The formatting bar hides while the pen is in use; typing brings it back.
         // Tool shortcut keys (Q, T, ...) aren't typing, so they leave it hidden.
         AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => { if (ToolShortcuts.IsTyping(XamlRoot)) _formatBar.SetHiddenForPen(false); }), true);
+        // Ctrl+= and Ctrl+- while typing: the text box would take them (Ctrl+= is subscript in a RichEditBox) before the
+        // zoom accelerators see them, so zoom here, on the way down to the text box. Ctrl+Shift+= stays superscript.
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (_page is null || (int)e.Key is not (187 or 189)) return;
+            var ks = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread;
+            if (!ks(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+                || ks(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+                || ks(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+            if (FocusManager.GetFocusedElement(XamlRoot) is not (RichEditBox or TextBox)) return; // the accelerators handle the rest
+            ZoomBy((int)e.Key == 187 ? 1.25 : 1 / 1.25);
+            e.Handled = true;
+        }), true);
 
         // The title is read-only until its pencil button is pressed. Selecting it used to look like selecting body text,
         // but the formatting bar never applies to the title, which confused people.
@@ -217,6 +230,8 @@ public sealed class PageEditor : Grid, IBlockHost
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = PageLayout.ContentWidth - 48,
         };
+        // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
+        AutomationProperties.SetAutomationId(_title, "PageTitle");
         _title.TextChanged += (_, _) =>
         {
             if (_loading || _page is null) return;
@@ -320,6 +335,7 @@ public sealed class PageEditor : Grid, IBlockHost
             MinZoomFactor = MinZoom,
             MaxZoomFactor = MaxZoom,
         };
+        AutomationProperties.SetAutomationId(_scroll, "PageScroll");
         _scroll.ViewChanged += (_, e) =>
         {
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
@@ -430,6 +446,7 @@ public sealed class PageEditor : Grid, IBlockHost
             Content = "100%",
         };
         ToolTipService.SetToolTip(_zoomPill, "Reset zoom (Ctrl+0)");
+        AutomationProperties.SetAutomationId(_zoomPill, "ZoomPill");
         _zoomPill.Click += (_, _) => ZoomTo(1);
         viewport.Children.Add(_zoomPill);
 
@@ -2719,9 +2736,16 @@ public sealed class PageEditor : Grid, IBlockHost
         Point o;
         try { o = _column.TransformToVisual(_overlay).TransformPoint(new Point(0, 0)); }
         catch { _overlay.Invalidate(); return; }
+        if (from >= _live.Count || _liveStroke is null) return;
         // The widest a pressure stroke gets is twice its nominal width (half of that each side), plus antialiasing.
-        var pad = _liveStroke!.Width + 3;
-        _overlay.Invalidate(new Rect(minX - pad + o.X, minY - pad + o.Y, maxX - minX + 2 * pad, maxY - minY + 2 * pad));
+        var pad = _liveStroke.Width + 3;
+        // The overlay only takes a region inside itself: a stroke running off the page's edge would be refused
+        // ("The parameter is incorrect"), so clip to the overlay first.
+        double left = Math.Max(0, minX - pad + o.X), top = Math.Max(0, minY - pad + o.Y);
+        double right = Math.Min(_overlay.ActualWidth, maxX + pad + o.X), bottom = Math.Min(_overlay.ActualHeight, maxY + pad + o.Y);
+        if (!(right > left && bottom > top) || !double.IsFinite(right - left) || !double.IsFinite(bottom - top)) return;
+        try { _overlay.Invalidate(new Rect(left, top, right - left, bottom - top)); }
+        catch (ArgumentException) { _overlay.Invalidate(); }
     }
 
     /// <summary>Scales the selection from the handle opposite the one being dragged (corners scale both ways; Shift keeps proportions).</summary>
