@@ -108,6 +108,8 @@ jobs:
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddHours(-3)} -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -in 'Application Error','.NET Runtime','Windows Error Reporting' -and $_.Message -match 'Quill' } |
             Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message | Out-File (Join-Path $env:RESULTS 'windows-event-log.txt')
+          $events = Join-Path $env:RESULTS 'windows-event-log.txt'
+          if ((Test-Path $events) -and (Get-Item $events).Length -gt 0) { Write-Host '===== Windows event log (Quill)'; Get-Content $events -TotalCount 150 }
           Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
           # Quill's crash logs hold error details only (no note text), so print them here too: the log is readable
           # without downloading the artifact.
