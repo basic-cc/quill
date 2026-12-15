@@ -37,6 +37,11 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
+    /// <summary>Page layout: the sheet of paper behind the column, with page-break lines drawn on it (see <see cref="ApplyPageLayout"/>).</summary>
+    private readonly Border _sheet;
+    private readonly Canvas _sheetBreaks = new() { IsHitTestVisible = false };
+    private bool _paged;
+    private Brush? _pagelessBackground;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
     private readonly Button _titleEditButton;
@@ -320,9 +325,17 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // Centred (but at least viewport-wide) so that when zoomed out below 100% the page shrinks into the middle
         // instead of hugging the left edge.
+        _sheet = new Border
+        {
+            Width = PageLayout.SheetWidth, MinHeight = PageLayout.SheetHeight, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(0, SheetGap, 0, SheetGap), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
+            Background = Palette.Get("PageSheet"), BorderBrush = Palette.Get("PageSheetStroke"),
+            Child = _sheetBreaks, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+        };
+        _sheet.SizeChanged += (_, _) => DrawPageBreaks();
         _scrollContent = new Grid
         {
-            Children = { _column }, Padding = new Thickness(16, 0, 16, 0),
+            Children = { _sheet, _column }, Padding = new Thickness(16, 0, 16, 0),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
         };
         _scroll = new ScrollViewer
@@ -336,6 +349,7 @@ public sealed class PageEditor : Grid, IBlockHost
             MaxZoomFactor = MaxZoom,
         };
         AutomationProperties.SetAutomationId(_scroll, "PageScroll");
+        _pagelessBackground = _scroll.Background;
         _scroll.ViewChanged += (_, e) =>
         {
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
@@ -792,6 +806,7 @@ public sealed class PageEditor : Grid, IBlockHost
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateInkResolution);
         }
         _loading = false;
+        ApplyPageLayout();
         _overlay.Invalidate();
         _formatBar.Update(null);
     }
@@ -3624,6 +3639,70 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    // =====================================================================================  page layout
+
+    /// <summary>Gap between the desk's edge and a sheet in page layout.</summary>
+    private const double SheetGap = 24;
+
+    /// <summary>Settings key for the layout pages use unless their … menu picks one: "page" or "pageless".</summary>
+    public const string PagedSetting = "page.layout";
+
+    /// <summary>True when pages without their own choice open in page layout (Settings → General → Page layout).</summary>
+    public static bool DefaultPaged => App.Library.Store.GetSetting(PagedSetting) == "page";
+
+    /// <summary>Changes the default layout and re-applies it to the open page if that page has no layout of its own.</summary>
+    public void SetDefaultPaged(bool paged)
+    {
+        App.Library.Store.SetSetting(PagedSetting, paged ? "page" : "pageless");
+        ApplyPageLayout();
+    }
+
+    /// <summary>The … menu's Layout choice: this page only. Saved in the page file, so it travels with the page.</summary>
+    private void SetPagePaged(bool paged)
+    {
+        if (_page is null || _page.Paged == paged) { ApplyPageLayout(); return; }
+        _page.Paged = paged;
+        MarkDirty();
+        ApplyPageLayout();
+    }
+
+    /// <summary>
+    /// Shows the open page as sheets of paper (page layout) or as one continuous canvas (pageless). Only the
+    /// surroundings change: the column keeps its width, so text wraps the same and ink stays where it was written.
+    /// </summary>
+    private void ApplyPageLayout()
+    {
+        _paged = _page is not null && (_page.Paged ?? DefaultPaged);
+        _sheet.Visibility = _paged ? Visibility.Visible : Visibility.Collapsed;
+        _scroll.Background = _paged ? Palette.Get("PageDesk") : _pagelessBackground;
+        _column.Margin = _paged
+            ? new Thickness(0, SheetGap + PageLayout.SheetMarginTop, 0, SheetGap + PageLayout.SheetMarginBottom)
+            : new Thickness(0);
+        DrawPageBreaks();
+    }
+
+    /// <summary>Dashed lines across the sheet where each new page starts, with the page number in the margin.</summary>
+    private void DrawPageBreaks()
+    {
+        _sheetBreaks.Children.Clear();
+        if (!_paged) return;
+        var width = PageLayout.SheetWidth - 2; // inside the border
+        var n = 1;
+        foreach (var y in PageLayout.PageBreaks(_sheet.ActualHeight))
+        {
+            var line = new Microsoft.UI.Xaml.Shapes.Line
+            {
+                X1 = 0, X2 = width, Y1 = y, Y2 = y, StrokeThickness = 1,
+                Stroke = Palette.Get("PageBreak"), StrokeDashArray = new DoubleCollection { 4, 4 },
+            };
+            _sheetBreaks.Children.Add(line);
+            var label = new TextBlock { Text = (++n).ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 11, Foreground = Palette.TextSecondary };
+            Canvas.SetLeft(label, width - 28);
+            Canvas.SetTop(label, y + 4);
+            _sheetBreaks.Children.Add(label);
+        }
+    }
+
     // =====================================================================================  menus
 
     /// <summary>
@@ -3686,6 +3765,9 @@ public sealed class PageEditor : Grid, IBlockHost
             b.Click += (_, _) => { flyout.Hide(); a(); };
             panel.Children.Add(b);
         }
+
+        Header("This page");
+        Choice("Layout", new[] { "Page", "Pageless" }, () => _paged ? 0 : 1, i => SetPagePaged(i == 0));
 
         Header("Writing");
         Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
