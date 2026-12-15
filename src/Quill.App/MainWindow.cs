@@ -427,6 +427,11 @@ public sealed class MainWindow : Window
                 new[] { "Home", "Last page I had open" },
                 () => store.GetSetting(LaunchSetting) == "last" ? 1 : 0,
                 i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), "\uE7E8"),
+            SettingsView.Choice("Page layout", "Page shows notes on sheets of paper with page breaks. Pageless is one continuous canvas. "
+                + "Change a single page from its … menu.",
+                new[] { "Pageless", "Page" },
+                () => PageEditor.DefaultPaged ? 1 : 0,
+                i => _editor.SetDefaultPaged(i == 1), "\uE7C3"),
             SettingsView.ActionCard("Home layout", "Drag a widget on Home by its header to move it. Reset puts every widget back in its first place.",
                 "Reset", () => { _home.ResetLayout(); ShowMessage("Home layout reset."); }, "\uE80F"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
