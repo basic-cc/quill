@@ -69,6 +69,22 @@ public static class PageLayout
     /// <summary>Width (DIPs) of the page column in the editor. Ink coordinates are relative to this width.</summary>
     public const double ContentWidth = 800;
 
+    /// <summary>Page layout (see <see cref="Page.Paged"/>): the white space around the column on each side of the sheet.</summary>
+    public const double SheetMarginX = 48, SheetMarginTop = 40, SheetMarginBottom = 24;
+
+    /// <summary>Width of a sheet in page layout: the column plus its side margins.</summary>
+    public const double SheetWidth = ContentWidth + 2 * SheetMarginX;
+
+    /// <summary>Height of one sheet in page layout: US Letter proportions (8.5 × 11 in, as PDF export uses).</summary>
+    public const double SheetHeight = SheetWidth * 11 / 8.5;
+
+    /// <summary>Where page breaks fall on a sheet <paramref name="totalHeight"/> tall, measured from its top.</summary>
+    public static IEnumerable<double> PageBreaks(double totalHeight)
+    {
+        if (double.IsNaN(totalHeight) || double.IsInfinity(totalHeight)) yield break;
+        for (var y = SheetHeight; y < totalHeight - 1; y += SheetHeight) yield return y;
+    }
+
     public static double InkHeight(Block b) =>
         Math.Max(b.Height, InkGeometry.MaxY(b.Strokes) + 8);
 }
