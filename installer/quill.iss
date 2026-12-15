@@ -25,6 +25,9 @@ DisableReadyPage=yes
 DisableWelcomePage=yes
 PrivilegesRequired=lowest
 SetupIconFile=..\src\Quill.App\Assets\Quill.ico
+; Quill logo in the wizard, one image per DPI scale (regenerate with scripts\build-installer-images.py).
+WizardImageFile=wizard-large-100.bmp,wizard-large-125.bmp,wizard-large-150.bmp,wizard-large-175.bmp,wizard-large-200.bmp,wizard-large-250.bmp
+WizardSmallImageFile=wizard-small-100.bmp,wizard-small-125.bmp,wizard-small-150.bmp,wizard-small-175.bmp,wizard-small-200.bmp,wizard-small-250.bmp
 UninstallDisplayIcon={app}\Quill.exe,0
 UninstallDisplayName=Quill
 OutputDir=..\dist
