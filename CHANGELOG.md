@@ -3,6 +3,11 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-15 · Select text across blocks
+- Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
+- Ctrl+A selects the text of the whole page, not just one block.
+- Copy, cut, delete or type over a selection that spans blocks. Ctrl+Z puts the blocks back.
+
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
 - Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
 - The cursor stays after what you typed when a line turns into a list, instead of jumping to the start.
