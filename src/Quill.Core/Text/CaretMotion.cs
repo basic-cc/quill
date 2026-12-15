@@ -23,7 +23,7 @@ public static class CaretMotion
     /// </summary>
     public static CaretBox Normalize(double x, double y, double height, double fontSize)
     {
-        if (!double.IsFinite(fontSize) || fontSize <= 0) fontSize = 15;
+        if (!double.IsFinite(fontSize) || fontSize <= 0) fontSize = 11;
         if (!double.IsFinite(x)) x = 0;
         if (!double.IsFinite(y)) y = 0;
         var min = fontSize * 1.1;

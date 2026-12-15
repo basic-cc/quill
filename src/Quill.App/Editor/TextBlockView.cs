@@ -267,10 +267,10 @@ public sealed class TextBlockView : Grid, IBlockView
         BlockType.Heading1 => (28, 600, false),
         BlockType.Heading2 => (22, 600, false),
         BlockType.Heading3 => (18, 600, false),
-        BlockType.Quote => (15, 400, true),
+        BlockType.Quote => (11, 400, true),
         BlockType.Math => (14, 400, false),
         BlockType.Code => (13, 400, false),
-        _ => (15, 400, false),
+        _ => (11, 400, false),
     };
 
     /// <summary>Applies the paragraph style and then every formatting run to the editor's text.</summary>
