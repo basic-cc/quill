@@ -519,6 +519,13 @@ public sealed class PageEditor : Grid, IBlockHost
         AddZoomAccelerator(VirtualKey.NumberPad0, () => ZoomTo(1));
         AddToolShortcuts();
 
+        // Text selected across blocks: a drag that started in a text box goes on into the blocks it reaches, and
+        // any other press drops the selection. Handled events too: the text boxes handle the pointer themselves.
+        AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) => ContinueTextDrag(e)), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndTextDrag()), true);
+        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndTextDrag()), true);
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => { if (_dragText is null) ClearTextSelection(); }), true);
+
         Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
     }
 
@@ -757,6 +764,9 @@ public sealed class PageEditor : Grid, IBlockHost
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
         Undo.Clear();
+        ClearTextSelection();
+        _dragText = null;
+        _lastJoin = null;
         _page = page;
         // The page's write-over ink matches the layout it was saved with; once this page is laid out, any difference
         // (text that wraps differently now, a block that changed size) moves the ink with its block.
@@ -1278,6 +1288,255 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    // =====================================================================================  text selected across blocks
+
+    /// <summary>Text selected from <c>First</c> at <c>Start</c> to <c>Last</c> at <c>End</c> (two different text blocks, in page order).</summary>
+    private sealed record TextSelection(TextBlockView First, int Start, TextBlockView Last, int End);
+
+    /// <summary>What deleting a selection across blocks changed, for Ctrl+Z.</summary>
+    private sealed record TextJoin(Block First, string Text, List<Quill.Core.Text.TextSpan> Spans,
+        List<(Block Block, bool JoinNext)> Joins, List<(int Offset, Block Block)> Removed);
+
+    private TextBlockView? _dragText;   // the text box a mouse or pen drag started in
+    private int _dragTextAnchor;        // where in it
+    private TextSelection? _textSel;
+    private HashSet<TextBlockView> _textSelShown = new();
+    private TextJoin? _lastJoin;
+
+    public void TextPointerPressed(TextBlockView view, PointerRoutedEventArgs e)
+    {
+        ClearTextSelection();
+        _dragText = null;
+        var pp = e.GetCurrentPoint(view.Editor);
+        // Touch scrolls the page, Shift+click extends the box's own selection, other buttons don't select.
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch || e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift)) return;
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pp.Properties.IsLeftButtonPressed) return;
+        _dragText = view;
+        _dragTextAnchor = view.SelectionStart;
+        // The box may only put its caret down once the press is through; read the anchor again then.
+        view.DispatcherQueue.TryEnqueue(() => { if (_dragText == view && _textSel is null) _dragTextAnchor = view.SelectionStart; });
+    }
+
+    private void ContinueTextDrag(PointerRoutedEventArgs e)
+    {
+        if (_dragText is not { } view) return;
+        var pp = e.GetCurrentPoint(_blocksPanel);
+        var down = e.Pointer.PointerDeviceType == PointerDeviceType.Mouse ? pp.Properties.IsLeftButtonPressed : pp.IsInContact;
+        if (!down) { EndTextDrag(); return; }
+        var from = IndexOf(view);
+        if (from < 0) { _dragText = null; return; }
+        var (to, offset) = TextPositionAt(pp.Position);
+        // Back inside the block it started in: that box's own selection is all there is.
+        if (to < 0 || to == from) { ClearTextSelection(); return; }
+        SetTextSelection(new(from, _dragTextAnchor), new(to, offset), dragging: view);
+    }
+
+    private void EndTextDrag()
+    {
+        if (_dragText is null) return;
+        _dragText = null;
+        // The caret goes to the selection's first block, which is the block that stays when it's deleted or typed over.
+        if (_textSel is { } sel && IndexOf(sel.First) is var a and >= 0 && IndexOf(sel.Last) is var b and >= 0)
+        {
+            SetTextSelection(new(a, sel.Start), new(b, sel.End), dragging: null);
+            if (_textSel is { } s2) s2.First.SelectRange(s2.Start, s2.First.Block.Text.Length);
+        }
+    }
+
+    /// <summary>The block under a point of the blocks panel and, for text, the offset under it.</summary>
+    private (int Index, int Offset) TextPositionAt(Point p)
+    {
+        for (int i = 0; i < _views.Count; i++)
+        {
+            var el = _views[i].Element;
+            var bottom = el.TransformToVisual(_blocksPanel).TransformPoint(new Point(0, el.ActualHeight)).Y;
+            if (p.Y < bottom || i == _views.Count - 1) return (i, OffsetIn(i, p));
+        }
+        return (-1, 0);
+    }
+
+    private int OffsetIn(int index, Point p) =>
+        _views[index] is TextBlockView t ? t.OffsetAt(_blocksPanel.TransformToVisual(t.Editor).TransformPoint(p)) : 0;
+
+    private List<string?> BlockTexts() => _views.Select(v => v is TextBlockView t ? t.Block.Text : null).ToList();
+
+    /// <summary>Selects text from <paramref name="a"/> to <paramref name="b"/> (either order) and shows it in every block it covers.</summary>
+    private void SetTextSelection(Quill.Core.Text.BlockPosition a, Quill.Core.Text.BlockPosition b, TextBlockView? dragging)
+    {
+        if (Quill.Core.Text.CrossBlockSelection.Normalize(BlockTexts(), a, b) is not { } r || r.Start.Block == r.End.Block)
+        {
+            ClearTextSelection();
+            return;
+        }
+        var first = (TextBlockView)_views[r.Start.Block];
+        var last = (TextBlockView)_views[r.End.Block];
+        _textSel = new TextSelection(first, r.Start.Offset, last, r.End.Offset);
+        var shown = new HashSet<TextBlockView>();
+        for (int i = r.Start.Block; i <= r.End.Block; i++)
+        {
+            if (_views[i] is not TextBlockView t) continue;
+            var (s, e) = Quill.Core.Text.CrossBlockSelection.RangeIn(r.Start, r.End, i, t.Block.Text.Length);
+            t.ShowSelection(s, e, setRange: !ReferenceEquals(t, dragging));
+            shown.Add(t);
+        }
+        foreach (var t in _textSelShown) if (!shown.Contains(t)) t.HideSelection();
+        _textSelShown = shown;
+    }
+
+    private void ClearTextSelection()
+    {
+        _textSel = null;
+        if (_textSelShown.Count == 0) return;
+        foreach (var t in _textSelShown) t.HideSelection();
+        _textSelShown = new();
+    }
+
+    /// <summary>The selection as page positions, or null (and no selection) if its blocks have gone.</summary>
+    private (Quill.Core.Text.BlockPosition Start, Quill.Core.Text.BlockPosition End)? TextSelectionRange()
+    {
+        if (_textSel is not { } sel) return null;
+        var a = IndexOf(sel.First);
+        var b = IndexOf(sel.Last);
+        if (a < 0 || b <= a) { ClearTextSelection(); return null; }
+        return (new(a, Math.Min(sel.Start, sel.First.Block.Text.Length)), new(b, Math.Min(sel.End, sel.Last.Block.Text.Length)));
+    }
+
+    /// <summary>Ctrl+A: selects the text of every block on the page (false when there's only one text block).</summary>
+    private bool SelectAllText()
+    {
+        var first = _views.FindIndex(v => v is TextBlockView);
+        var last = _views.FindLastIndex(v => v is TextBlockView);
+        if (first < 0 || last <= first) return false;
+        SetTextSelection(new(first, 0), new(last, _views[last].Block.Text.Length), dragging: null);
+        if (_textSel is not { } sel) return false;
+        sel.First.SelectRange(0, sel.First.Block.Text.Length);
+        return true;
+    }
+
+    public bool TextSelectionKey(TextBlockView view, VirtualKey key, bool ctrl, bool shift, bool alt)
+    {
+        if (TextSelectionRange() is not { } r)
+            return ctrl && !shift && !alt && key == VirtualKey.A && SelectAllText();
+
+        switch (key)
+        {
+            case VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
+                or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl
+                or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu
+                or VirtualKey.LeftWindows or VirtualKey.RightWindows or VirtualKey.CapitalLock:
+                return false; // a modifier on its way to a shortcut
+        }
+
+        if (ctrl && !alt)
+        {
+            switch (key)
+            {
+                case VirtualKey.A when !shift: SelectAllText(); return true;
+                case VirtualKey.C or VirtualKey.Insert: CopyText(r); return true;
+                case VirtualKey.X:
+                    CopyText(r);
+                    JoinTextSelection()?.DeleteSelectedText();
+                    return true;
+                case VirtualKey.V:
+                    // Paste replaces the selection: join the blocks, then the first block pastes over what's left of it.
+                    return JoinTextSelection() is not { } pasteInto || !ReferenceEquals(pasteInto, view);
+                default:
+                    // Other shortcuts (formatting, undo...) act on the focused block alone.
+                    ClearTextSelection();
+                    return false;
+            }
+        }
+
+        switch (key)
+        {
+            case VirtualKey.Escape:
+                ClearTextSelection();
+                return true;
+            case VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down
+                or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown or VirtualKey.Tab:
+                ClearTextSelection();
+                return false;
+            case VirtualKey.Back or VirtualKey.Delete:
+            {
+                var into = JoinTextSelection();
+                // Joining already deleted everything when the selection started at the end of the first block.
+                return into is null || !ReferenceEquals(into, view) || into.SelectionLength == 0;
+            }
+            case var k when IsTypingKey(k):
+            {
+                // Typing (or Enter) replaces the selection: join the blocks, then the first block types over the rest.
+                var into = JoinTextSelection();
+                return into is null || !ReferenceEquals(into, view);
+            }
+            default:
+                return false; // function keys and the like leave the selection alone
+        }
+    }
+
+    /// <summary>Keys that type something (letters, digits, punctuation, space) or Enter.</summary>
+    private static bool IsTypingKey(VirtualKey key) =>
+        key is >= VirtualKey.A and <= VirtualKey.Z
+            or >= VirtualKey.Number0 and <= VirtualKey.Number9
+            or >= VirtualKey.NumberPad0 and <= VirtualKey.Divide
+            or VirtualKey.Space or VirtualKey.Enter
+            || (int)key is >= 186 and <= 192 or >= 219 and <= 223 or 226; // OEM punctuation keys
+
+    private void CopyText((Quill.Core.Text.BlockPosition Start, Quill.Core.Text.BlockPosition End) r)
+    {
+        try
+        {
+            var data = new DataPackage();
+            data.SetText(Quill.Core.Text.CrossBlockSelection.Text(BlockTexts(), r.Start, r.End).Replace("\n", "\r\n"));
+            Clipboard.SetContent(data);
+        }
+        catch (Exception ex) { App.Log("Copying text failed: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Deletes the selection's blocks after the first one and brings the last block's remaining text up into the
+    /// first, leaving that block focused with its own selected part still selected (for the key to replace).
+    /// Drawings, images and dividers in between stay. Returns the first block.
+    /// </summary>
+    private TextBlockView? JoinTextSelection()
+    {
+        if (TextSelectionRange() is not { } r) return null;
+        var first = (TextBlockView)_views[r.Start.Block];
+        var last = (TextBlockView)_views[r.End.Block];
+        var fb = first.Block;
+        var lb = last.Block;
+        var joins = _views.Skip(r.Start.Block).Take(r.End.Block - r.Start.Block + 1).Select(v => (v.Block, v.Block.JoinNext)).ToList();
+        var removed = new List<(int Offset, Block Block)>();
+        for (int i = r.Start.Block + 1; i <= r.End.Block; i++)
+            if (_views[i] is TextBlockView t) removed.Add((i - r.Start.Block, t.Block));
+        var undo = new TextJoin(fb, fb.Text, fb.Spans.ToList(), joins, removed);
+
+        var (text, spans) = Quill.Core.Text.CrossBlockSelection.Join(fb.Text, fb.Spans, fb.IsRich, lb.Text, lb.Spans, lb.IsRich, r.End.Offset);
+        var selStart = r.Start.Offset;
+        var selEnd = fb.Text.Length;
+        ClearTextSelection();
+        foreach (var (_, b) in removed) if (ViewFor(b) is { } v) RemoveBlock(v);
+        first.SetText(text, spans);
+        _lastJoin = undo;
+        first.SelectRange(selStart, selEnd);
+        MarkDirty();
+        return first;
+    }
+
+    public bool UndoTextJoin(TextBlockView view)
+    {
+        if (_lastJoin is not { } j || !ReferenceEquals(view.Block, j.First)) return false;
+        var at = IndexOf(view);
+        if (at < 0) return false;
+        _lastJoin = null;
+        ClearTextSelection();
+        view.SetText(j.Text, j.Spans);
+        foreach (var (offset, block) in j.Removed) InsertBlockAt(at + offset, block);
+        foreach (var (block, joinNext) in j.Joins) block.JoinNext = joinNext;
+        MarkDirty();
+        view.SelectRange(j.Text.Length, j.Text.Length);
+        return true;
+    }
+
     // =====================================================================================  block structure
 
     private int IndexOf(IBlockView v) => _views.IndexOf(v);
@@ -1319,6 +1578,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var touchedSelection = _gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection
             || Environment.TickCount64 - _selectionTouchedAt < 600;
         if (_selection.Count > 0 && !touchedSelection) ClearSelection();
+        // Text selected across blocks keeps the caret in its first block; the caret anywhere else ends it.
+        if (_textSel is { } ts && !ReferenceEquals(view, ts.First)) ClearTextSelection();
         if (view is not TextBlockView) _formatBar.Update(null);
         else _formatBar.SetHiddenForPen(false);
     }
