@@ -36,7 +36,7 @@ Scripted scenarios, each round:
 
 | Name | What |
 | --- | --- |
-| `create-page` | New page (New button, double-click or menu), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
+| `create-page` | New page button and the menu beside it (notebook, folder, imports), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
 | `fast-enter` | Type lines with Enter right after the last key, like a fast typist; every line must be saved |
 | `pen-writing` | Handwriting below the text, which opens a drawing area |
 | `write-over-text` | Write over text on: underline, strike through and circle text; then edit the text underneath |
@@ -77,5 +77,5 @@ dotnet run -c Release --project tests/Quill.StressTests -- --app artifacts/Quill
 
 - `QUILL_DATA` points Quill at the test notes folder (and its crash logs at `QUILL_DATA\logs`).
 - `QUILL_UI_TEST=1` stops Quill opening exported PDFs in a viewer and showing the update banner.
-- Automation ids (`NewButton`, `SettingsButton`, `PageTitle`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
+- Automation ids (`NewButton`, `NewMenuButton`, `SettingsButton`, `PageTitle`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
   `WriteOverTextButton`) let the tests find things without relying on wording.

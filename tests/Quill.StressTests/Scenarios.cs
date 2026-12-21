@@ -61,6 +61,7 @@ public sealed class Scenarios(StressRun run)
     {
         _page = $"Stress {run.Round}-{run.Rng.Next(1000, 9999)}";
         _marker = $"marker{run.Rng.Next(100000, 999999)}";
+        Ui.CheckNewMenu(run);
         Ui.NewPage(run, _page);
         run.Log("typing the page");
         QuillSession.TypeLines(new[]
