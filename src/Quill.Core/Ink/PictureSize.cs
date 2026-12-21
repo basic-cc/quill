@@ -5,7 +5,7 @@ namespace Quill.Core.Ink;
 
 /// <summary>
 /// How big a picture, or the PDF page behind a drawing area, is shown. Its width is <see cref="Block.DisplayWidth"/>
-/// (0 until it's resized: a picture's own size, a PDF page's full width); the height always follows its proportions.
+/// (0 until it's resized, when the editor shows it at full width); the height always follows its proportions.
 /// </summary>
 public static class PictureSize
 {

@@ -81,7 +81,8 @@ public sealed class InkBlockView : Grid, IPictureView
     {
         if (_background is null || SizeHandle is null) return;
         _background.Width = PictureWidth;
-        SizeHandle.Margin = new Thickness(PictureWidth + PictureHandle.Outside - PictureHandle.Size, Math.Max(0, PictureHeight - PictureHandle.Size + 2), 0, 0);
+        // Placed from the right edge: a left margin reaching past this fixed-width grid would get the dot clipped away.
+        SizeHandle.Margin = new Thickness(0, Math.Max(0, PictureHeight - PictureHandle.Size + 2), PageLayout.ContentWidth - PictureWidth - PictureHandle.Outside, 0);
         ApplyHeight();
     }
 
@@ -196,7 +197,7 @@ public sealed class InkBlockView : Grid, IPictureView
 
         if (_background is not null && block.ImageWidth > 0 && block.ImageHeight > 0)
         {
-            SizeHandle = new PictureHandle(this, host) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            SizeHandle = new PictureHandle(this, host) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
             Children.Add(SizeHandle);
         }
 
