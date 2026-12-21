@@ -446,7 +446,8 @@ public sealed class Scenarios(StressRun run)
 
         run.Screenshot("pictures-before");
         Drag(Dot(0), -200);
-        Wait(p => Picture(p).DisplayWidth is > 100 and < 480, "Dragging a picture's corner didn't make it smaller.");
+        Wait(p => Picture(p).DisplayWidth is > 540 and < 600, // it starts at full width, 772
+             "Dragging a picture's corner didn't make it smaller.");
         run.Screenshot("pictures-image-smaller");
         QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
         Wait(p => Picture(p).DisplayWidth == 0, "Ctrl+Z didn't put the picture's size back.");
@@ -467,7 +468,7 @@ public sealed class Scenarios(StressRun run)
             var was = first.DisplayWidth;
             var dot = Dot(1);
             run.Log($"pen drag resize dot {dot}");
-            run.Pen.Stroke(Strokes.Line(dot, new Point(dot.X - 100, dot.Y)));
+            run.Pen.Stroke(Strokes.Line(dot, new Point(dot.X - 60, dot.Y)));
             page = Wait(p => Pdf(p)[0].DisplayWidth < was - 20, "Dragging a PDF page's corner with the pen didn't resize it.");
             if (Pdf(page)[0].Strokes.Count != first.Strokes.Count) throw new StressFailure("Dragging the resize dot with the pen left ink behind.");
         }
