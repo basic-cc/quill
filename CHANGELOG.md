@@ -3,6 +3,12 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-21 · Resize pictures and PDF pages
+- Drag the dot at the bottom right corner of a picture or an imported PDF page to make it bigger or smaller. It works with the pen, a finger or the mouse.
+- Click the dot (or right-click and pick **Resize**) for set sizes: small, medium, large or full width. On a PDF, **Use this size for all PDF pages** resizes the rest to match.
+- Writing on a PDF page or picture scales with it, and a smaller PDF page leaves room beside it for notes.
+- PDF exports use the new size. Ctrl+Z puts the old one back.
+
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
 - Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
 - The cursor stays after what you typed when a line turns into a list, instead of jumping to the start.

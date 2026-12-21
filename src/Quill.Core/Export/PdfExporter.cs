@@ -1,6 +1,7 @@
 using PdfSharp.Drawing;
 using PdfSharp.Fonts;
 using PdfSharp.Pdf;
+using Quill.Core.Ink;
 using Quill.Core.Model;
 
 namespace Quill.Core.Export;
@@ -316,11 +317,12 @@ public sealed class PdfExporter
             var totalPt = PageLayout.InkHeight(b) * InkScale;
             var blockH = PageLayout.InkHeight(b);
             XImage? bg = null;
-            double bgH = 0;
+            double bgW = 0, bgH = 0;
             if (b.ImagePath is not null && File.Exists(_library.ResolveAttachment(b.ImagePath)))
             {
                 bg = XImage.FromFile(_library.ResolveAttachment(b.ImagePath));
-                bgH = PageLayout.ContentWidth * bg.PixelHeight / Math.Max(1, bg.PixelWidth);
+                bgW = PictureSize.PageWidth(b);
+                bgH = bgW * bg.PixelHeight / Math.Max(1, bg.PixelWidth);
                 totalPt = Math.Max(totalPt, bgH * InkScale);
                 blockH = Math.Max(blockH, bgH);
             }
@@ -337,7 +339,7 @@ public sealed class PdfExporter
                 G.IntersectClip(new XRect(Margin, _y, ContentW, slice));
                 G.TranslateTransform(Margin, _y - offsetPt);
                 G.ScaleTransform(InkScale);
-                if (bg is not null) G.DrawImage(bg, 0, 0, PageLayout.ContentWidth, bgH);
+                if (bg is not null) G.DrawImage(bg, 0, 0, bgW, bgH);
                 foreach (var s in b.Strokes) DrawStroke(G, s);
                 G.Restore(state);
                 offsetPt += slice;
@@ -374,7 +376,7 @@ public sealed class PdfExporter
             var path = _library.ResolveAttachment(b.ImagePath);
             if (!File.Exists(path)) return;
             using var img = XImage.FromFile(path);
-            var w = Math.Min(ContentW, b.ImageWidth > 0 ? b.ImageWidth * InkScale : img.PointWidth);
+            var w = PictureSize.ExportWidth(b, b.ImageWidth > 0 ? b.ImageWidth : img.PointWidth / InkScale) * InkScale;
             var h = w * img.PixelHeight / Math.Max(1, img.PixelWidth);
             if (h > Bottom - Margin) { h = Bottom - Margin; w = h * img.PixelWidth / Math.Max(1, img.PixelHeight); }
             Ensure(h);

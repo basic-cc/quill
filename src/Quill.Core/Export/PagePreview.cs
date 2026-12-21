@@ -1,3 +1,4 @@
+using Quill.Core.Ink;
 using Quill.Core.Model;
 using Quill.Core.Text;
 using SkiaSharp;
@@ -249,13 +250,14 @@ public static class PagePreview
         {
             var blockH = (float)PageLayout.InkHeight(b);
             SKImage? bg = null;
-            float bgH = 0;
+            float bgW = 0, bgH = 0;
             try
             {
                 if (b.ImagePath is not null && LoadImage(b.ImagePath) is { } img)
                 {
                     bg = img;
-                    bgH = (float)PageLayout.ContentWidth * img.Height / Math.Max(1, img.Width);
+                    bgW = (float)PictureSize.PageWidth(b);
+                    bgH = bgW * img.Height / Math.Max(1, img.Width);
                     blockH = Math.Max(blockH, bgH);
                 }
                 var h = blockH * InkScale;
@@ -264,7 +266,7 @@ public static class PagePreview
                 _c.Translate(Margin, _y);
                 _c.Scale(InkScale);
                 if (bg is not null)
-                    _c.DrawImage(bg, SKRect.Create(0, 0, (float)PageLayout.ContentWidth, bgH), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+                    _c.DrawImage(bg, SKRect.Create(0, 0, bgW, bgH), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
                 foreach (var s in b.Strokes) Stroke(_c, s);
                 _c.Restore();
                 _y += h + 6;
@@ -277,7 +279,7 @@ public static class PagePreview
             if (b.ImagePath is null) return;
             using var img = LoadImage(b.ImagePath);
             if (img is null) return;
-            var w = Math.Min(ContentW, b.ImageWidth > 0 ? (float)b.ImageWidth * InkScale : img.Width * InkScale);
+            var w = (float)PictureSize.ExportWidth(b, b.ImageWidth > 0 ? b.ImageWidth : img.Width) * InkScale;
             var h = w * img.Height / Math.Max(1, img.Width);
             _c.DrawImage(img, SKRect.Create(Margin, _y, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
             _y += h + 8;

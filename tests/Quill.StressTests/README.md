@@ -42,6 +42,7 @@ Scripted scenarios, each round:
 | `write-over-text` | Write over text on: underline, strike through and circle text; then edit the text underneath |
 | `zoom` | Ctrl+=, Ctrl+wheel, Ctrl+−, Ctrl+0, writing and typing while zoomed |
 | `drag-blocks` | Drag blocks by their grip, and a writing area by its grip |
+| `resize-pictures` | Resize a picture and PDF pages by their corner dot (mouse and pen) and from the size menu, write beside a smaller page, undo |
 | `eraser-and-lasso` | Pen eraser end (or the eraser tool), Select tool lasso + Delete, Ctrl+Z |
 | `undo-redo` | Bursts of Ctrl+Z and Ctrl+Y |
 | `slash-menu` | `/` commands and a `$$` equation |
