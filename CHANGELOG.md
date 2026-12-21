@@ -6,6 +6,11 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-21 · Shorter ⋯ menu on the toolbar
 - The toolbar's ⋯ menu now only has settings. The actions at the bottom are gone from it, but each one still has its usual place: select ink for To text and Delete, use + on the toolbar to import a PDF or Markdown into the page, and press `?` or F1 for keyboard shortcuts.
 
+## 2026-12-15 · Select text across blocks
+- Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
+- Ctrl+A selects the text of the whole page, not just one block.
+- Copy, cut, delete or type over a selection that spans blocks. Ctrl+Z puts the blocks back.
+
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
 - Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
 - The cursor stays after what you typed when a line turns into a list, instead of jumping to the start.

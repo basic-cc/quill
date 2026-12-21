@@ -50,6 +50,15 @@ public interface IBlockHost
     void FormatChanged(TextBlockView view);
     /// <summary>Ctrl+K: open the link editor for the selection.</summary>
     void EditLinkRequested(TextBlockView view);
+    /// <summary>A mouse or pen press in the block's text: a drag from here can select on into other blocks.</summary>
+    void TextPointerPressed(TextBlockView view, PointerRoutedEventArgs e);
+    /// <summary>
+    /// A key in a text block, before the block acts on it, so text selected across blocks can be copied, deleted
+    /// or typed over (and Ctrl+A can select every block). True when the key is used up.
+    /// </summary>
+    bool TextSelectionKey(TextBlockView view, VirtualKey key, bool ctrl, bool shift, bool alt);
+    /// <summary>Ctrl+Z with nothing left in the block's own undo: brings back blocks joined by deleting a selection across them.</summary>
+    bool UndoTextJoin(TextBlockView view);
 }
 
 /// <summary>What the formatting bar shows for the focused text block.</summary>
@@ -179,6 +188,7 @@ public sealed class TextBlockView : Grid, IBlockView
             if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
             _host.FormatChanged(this);
         };
+        _box.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) => _host.TextPointerPressed(this, e)), true);
         // Ctrl+click opens a link.
         _box.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, e) =>
         {
@@ -818,6 +828,74 @@ public sealed class TextBlockView : Grid, IBlockView
         Doc.Selection.SetRange(pos, pos);
     }
 
+    // =====================================================================================  selection across blocks
+
+    private SolidColorBrush? _unfocusedHighlight;
+    private bool _showingSelection;
+
+    /// <summary>Focuses the block with [<paramref name="start"/>, <paramref name="end"/>) selected.</summary>
+    public void SelectRange(int start, int end)
+    {
+        FocusText(caret: start);
+        var len = Block.Text.Length;
+        Doc.Selection.SetRange(Math.Clamp(start, 0, len), Math.Clamp(end, 0, len));
+    }
+
+    /// <summary>
+    /// Shows part of a selection that runs across blocks. Only the focused text box normally shows its selection,
+    /// so the others get the same highlight while they're unfocused. <paramref name="setRange"/> false leaves the
+    /// range to the box (the one a drag started in, which is still selecting).
+    /// </summary>
+    public void ShowSelection(int start, int end, bool setRange = true)
+    {
+        if (!_showingSelection)
+        {
+            _unfocusedHighlight = _box.SelectionHighlightColorWhenNotFocused;
+            _box.SelectionHighlightColorWhenNotFocused = _box.SelectionHighlightColor
+                ?? Palette.Get("TextControlSelectionHighlightColor") as SolidColorBrush;
+            _showingSelection = true;
+        }
+        if (!setRange) return;
+        var len = Block.Text.Length;
+        _updating = true;
+        try { Doc.Selection.SetRange(Math.Clamp(start, 0, len), Math.Clamp(end, 0, len)); }
+        finally { _updating = false; }
+    }
+
+    /// <summary>Ends <see cref="ShowSelection"/>: an unfocused block drops its part of the selection.</summary>
+    public void HideSelection()
+    {
+        if (!_showingSelection) return;
+        _showingSelection = false;
+        _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
+        if (_box.FocusState != FocusState.Unfocused) return;
+        _updating = true;
+        try { Doc.Selection.SetRange(SelectionStart, SelectionStart); }
+        finally { _updating = false; }
+    }
+
+    /// <summary>Deletes the selected text (Ctrl+X across blocks; the editor's own undo can bring it back).</summary>
+    public void DeleteSelectedText()
+    {
+        if (SelectionLength == 0) return;
+        Doc.Selection.SetText(TextSetOptions.None, "");
+    }
+
+    /// <summary>The character offset under <paramref name="point"/> (in the text box's coordinates); above or below the box is its start or end.</summary>
+    public int OffsetAt(Point point)
+    {
+        var len = Block.Text.Length;
+        if (point.Y < 0) return 0;
+        if (point.Y >= _box.ActualHeight) return len;
+        try
+        {
+            // Client coordinates start inside the box's padding (see SmoothCaret).
+            var client = new Point(Math.Max(0, point.X - _box.Padding.Left), Math.Max(0, point.Y - _box.Padding.Top));
+            return Math.Clamp(Doc.GetRangeFromPoint(client, PointOptions.ClientCoordinates).StartPosition, 0, len);
+        }
+        catch { return point.Y < _box.ActualHeight / 2 ? 0 : len; }
+    }
+
     private void OnTextChanged(object sender, RoutedEventArgs e)
     {
         if (_updating) return;
@@ -1180,6 +1258,9 @@ public sealed class TextBlockView : Grid, IBlockView
         var alt = IsDown(VirtualKey.Menu);
         var caret = SelectionStart;
         var text = Block.Text;
+
+        if (_host.TextSelectionKey(this, e.Key, ctrl, shift, alt)) { e.Handled = true; return; }
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.Z && !Doc.CanUndo() && _host.UndoTextJoin(this)) { e.Handled = true; return; }
 
         if (_slash?.IsOpen == true)
         {
