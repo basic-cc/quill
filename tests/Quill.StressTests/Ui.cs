@@ -14,26 +14,12 @@ public static class Ui
 
     // ------------------------------------------------------------------ pages
 
-    /// <summary>Makes a page with the New button (double-click, or the menu) and names it.</summary>
+    /// <summary>Makes a page with the New page button and names it.</summary>
     public static void NewPage(StressRun run, string title)
     {
         var s = run.Session;
-        var button = s.WaitFor(cf => cf.ByAutomationId("NewButton"), Short, "the New button");
-        if (run.Rng.Next(2) == 0)
-        {
-            run.Log($"new page via double-click: {title}");
-            var invoke = button.Patterns.Invoke.Pattern;
-            invoke.Invoke();
-            Thread.Sleep(60);
-            invoke.Invoke();
-        }
-        else
-        {
-            run.Log($"new page via menu: {title}");
-            button.Patterns.Invoke.Pattern.Invoke();
-            var item = s.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName("New page")), Short, "the New page menu item");
-            Invoke(item);
-        }
+        run.Log($"new page: {title}");
+        Invoke(s.WaitFor(cf => cf.ByAutomationId("NewButton"), Short, "the New page button"));
         var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
         Thread.Sleep(400);
         // A new page puts the caret in its title.
@@ -46,6 +32,19 @@ public static class Ui
         if (!QuillSession.WaitForTextFocus(null, 3000))
             throw new StressFailure($"Enter in the title didn't move the caret to the page (focus: {s.Focused().Describe()}).");
         run.CreatedPages.Add(title);
+    }
+
+    /// <summary>Opens the menu beside New page, checks what it offers and closes it again.</summary>
+    public static void CheckNewMenu(StressRun run)
+    {
+        var s = run.Session;
+        run.Log("the menu beside New page");
+        Invoke(s.WaitFor(cf => cf.ByAutomationId("NewMenuButton"), Short, "the arrow beside New page"));
+        foreach (var name in new[] { "New notebook", "New folder", "Import PDF\u2026", "Import Markdown\u2026" })
+            s.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(name)), Short, $"\"{name}\" in the menu beside New page");
+        run.Screenshot("new-menu");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(300);
     }
 
     /// <summary>Opens a page from the sidebar (the page list) by its title.</summary>
