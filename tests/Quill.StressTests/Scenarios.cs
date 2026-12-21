@@ -10,7 +10,7 @@ namespace Quill.StressTests;
 
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
-/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, navigate,
+/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, resize-pictures, eraser-and-lasso, undo-redo, slash-menu, navigate,
 /// export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
@@ -30,6 +30,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("write-over-text", WriteOverText);
         run.Step("zoom", Zoom);
         run.Step("drag-blocks", DragBlocks);
+        run.Step("resize-pictures", ResizePictures);
         run.Step("eraser-and-lasso", EraserAndLasso);
         run.Step("undo-redo", UndoRedo);
         run.Step("slash-menu", SlashMenu);
@@ -388,6 +389,102 @@ public sealed class Scenarios(StressRun run)
         }
         if (page is null) return;
         if (!LibraryProbe.AllText(page).Contains(_marker)) throw new StressFailure("Dragging blocks lost text.");
+    }
+
+    // ------------------------------------------------------------------ pictures
+
+    /// <summary>
+    /// Resizes a picture and an imported PDF page by their corner dot (mouse, then pen) and from the size menu. The
+    /// page is put in the notes folder while Quill is closed, since importing goes through a file picker.
+    /// </summary>
+    private void ResizePictures()
+    {
+        var data = run.Options.Data!;
+        var title = $"Pictures {run.Round}-{run.Rng.Next(1000, 9999)}";
+        run.Close();
+        LibraryCheck.AddPicturePage(data, title);
+        run.Launch();
+        _writeOverText = false;
+        run.CreatedPages.Add(title);
+        Ui.OpenPage(run, title);
+        Thread.Sleep(1500);
+
+        Block Picture(Page p) => p.Blocks.First(b => b.Type == BlockType.Image);
+        List<Block> Pdf(Page p) => p.Blocks.Where(b => b.ImagePath is not null && b.Type == BlockType.Ink).ToList();
+        Page Wait(Func<Page, bool> check, string failure)
+        {
+            var p = LibraryProbe.WaitForPage(data, title, check, SaveWait);
+            if (p is not null && check(p)) return p;
+            throw new StressFailure($"{failure} Widths saved: " + (p is null ? "(no page)" : string.Join(", ", p.Blocks.Where(b => b.ImagePath is not null).Select(b => $"{b.Type} {b.DisplayWidth:0.#}"))));
+        }
+        Point Dot(int index)
+        {
+            var dots = run.Session.FindAll(cf => cf.ByAutomationId("PictureHandle")).OrderBy(d => d.BoundingRectangle.Top).ToList();
+            if (dots.Count != 3) throw new StressFailure($"Expected a resize dot on each of the 3 pictures, found {dots.Count}.");
+            var r = dots[index].BoundingRectangle;
+            return new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+        }
+        void Drag(Point from, int dx)
+        {
+            run.Log($"drag resize dot {from} by {dx}");
+            Native.MouseMove(from);
+            Thread.Sleep(100);
+            Mouse.Down(MouseButton.Left);
+            for (var i = 1; i <= 25; i++) { Native.MouseMove(new Point(from.X + dx * i / 25, from.Y)); Thread.Sleep(20); }
+            Thread.Sleep(150);
+            Mouse.Up(MouseButton.Left);
+            Thread.Sleep(500);
+        }
+        void PickSize(int index, string size)
+        {
+            var at = Dot(index);
+            run.Log($"size menu at {at}: {size}");
+            Mouse.Click(at);
+            Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(size)), TimeSpan.FromSeconds(5), $"\"{size}\" in the size menu"));
+            Thread.Sleep(400);
+        }
+
+        run.Screenshot("pictures-before");
+        Drag(Dot(0), -200);
+        Wait(p => Picture(p).DisplayWidth is > 100 and < 480, "Dragging a picture's corner didn't make it smaller.");
+        run.Screenshot("pictures-image-smaller");
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        Wait(p => Picture(p).DisplayWidth == 0, "Ctrl+Z didn't put the picture's size back.");
+
+        PickSize(0, "Small (25%)");
+        Wait(p => Math.Abs(Picture(p).DisplayWidth - 193) < 1, "\"Small\" didn't resize the picture.");
+
+        Drag(Dot(1), -300);
+        var page = Wait(p => Pdf(p)[0].DisplayWidth is > 300 and < 700, "Dragging a PDF page's corner didn't make it smaller.");
+        var first = Pdf(page)[0];
+        var inkX = first.Strokes[0].Points[0].X;
+        if (Math.Abs(inkX - 400 * first.DisplayWidth / 800) > 1)
+            throw new StressFailure($"The writing on the PDF page didn't scale with it: it starts at x={inkX:0.#} on a page {first.DisplayWidth:0.#} wide.");
+        run.Screenshot("pictures-pdf-smaller");
+
+        if (run.Pen.Synthetic)
+        {
+            var was = first.DisplayWidth;
+            var dot = Dot(1);
+            run.Log($"pen drag resize dot {dot}");
+            run.Pen.Stroke(Strokes.Line(dot, new Point(dot.X - 100, dot.Y)));
+            page = Wait(p => Pdf(p)[0].DisplayWidth < was - 20, "Dragging a PDF page's corner with the pen didn't resize it.");
+            if (Pdf(page)[0].Strokes.Count != first.Strokes.Count) throw new StressFailure("Dragging the resize dot with the pen left ink behind.");
+        }
+
+        // Notes in the space beside the smaller page land in the same drawing area.
+        var beside = Dot(1);
+        var strokes = Pdf(page)[0].Strokes.Count;
+        run.Pen.Stroke(Strokes.Line(new Point(beside.X + 60, beside.Y - 90), new Point(beside.X + 160, beside.Y - 80)));
+        Wait(p => Pdf(p)[0].Strokes.Count == strokes + 1, "Writing beside a smaller PDF page didn't land in its drawing area.");
+
+        PickSize(1, "Medium (50%)");
+        Wait(p => Pdf(p)[0].DisplayWidth == 400, "\"Medium\" didn't resize the PDF page.");
+        PickSize(1, "Use this size for all PDF pages");
+        Wait(p => Pdf(p).All(b => b.DisplayWidth == 400), "\"Use this size for all PDF pages\" didn't resize the other page.");
+        run.Screenshot("pictures-pdf-all-half");
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        Wait(p => Pdf(p)[0].DisplayWidth == 400 && Pdf(p)[1].DisplayWidth == 0, "Ctrl+Z didn't undo resizing all PDF pages in one step.");
     }
 
     private void EraserAndLasso()
