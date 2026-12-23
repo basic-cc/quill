@@ -12,48 +12,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        client: [preinstalled, latest]
+        package: [quill, control]
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - name: Update winget
-        if: matrix.client == 'latest'
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download --repo microsoft/winget-cli --pattern '*.msixbundle' --pattern 'DesktopAppInstaller_Dependencies.zip' --dir $env:RUNNER_TEMP\wg
-          Expand-Archive $env:RUNNER_TEMP\wg\DesktopAppInstaller_Dependencies.zip $env:RUNNER_TEMP\wg\deps
-          $deps = (Get-ChildItem $env:RUNNER_TEMP\wg\deps\x64 -Filter *.appx).FullName
-          Add-AppxPackage (Get-ChildItem $env:RUNNER_TEMP\wg\*.msixbundle).FullName -DependencyPath $deps -ForceApplicationShutdown
-      - name: Validate
-        timeout-minutes: 1
-        run: |
-          winget --version
-          winget validate --manifest installer\winget --disable-interactivity
-          # -1978335192 = valid, with warnings
-          if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate failed ($LASTEXITCODE)" }
-          exit 0
-      - name: Install
-        timeout-minutes: 3
+      - name: Install with diagnostics
+        timeout-minutes: 5
         run: |
           winget settings --enable LocalManifestFiles
-          winget install --manifest installer\winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
-      - name: Check and launch
-        timeout-minutes: 2
-        run: |
-          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like '*Quill*' | Format-List PSChildName, DisplayName, DisplayVersion, Publisher
-          $p = Start-Process "$env:LOCALAPPDATA\Programs\Quill\Quill.exe" -PassThru
-          Start-Sleep 20
-          $p.Refresh(); if ($p.HasExited) { throw "Quill exited ($($p.ExitCode))" }
-          "Quill is running"; Stop-Process $p -Force
-      - name: Uninstall
-        timeout-minutes: 2
-        run: |
-          winget uninstall --manifest installer\winget --silent --disable-interactivity --accept-source-agreements
-          if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
-          if (Test-Path "$env:LOCALAPPDATA\Programs\Quill\Quill.exe") { throw 'Quill.exe left behind' }
-          "Uninstalled cleanly"
+          # control: a known-good per-user Inno package from the public source
+          $what = if ('${{ matrix.package }}' -eq 'quill') { '--manifest installer\winget' } else { '--id Microsoft.VisualStudioCode --scope user --source winget' }
+          $p = Start-Process winget -ArgumentList "install $what --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs --log $env:RUNNER_TEMP\inno.log" -PassThru -RedirectStandardOutput $env:RUNNER_TEMP\out.txt
+          $done = $p.WaitForExit(100000)
+          "finished: $done exit: $($p.ExitCode)"
+          Get-Content $env:RUNNER_TEMP\out.txt | Select-Object -Last 6
+          '--- installer processes'
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'Quill|WinGet|is-.*tmp|VSCode' } | Format-List ProcessId, ParentProcessId, Name, CommandLine
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle
+          '--- inno log'
+          if (Test-Path $env:RUNNER_TEMP\inno.log) { Get-Content $env:RUNNER_TEMP\inno.log | Select-Object -First 25; '...'; Get-Content $env:RUNNER_TEMP\inno.log -Tail 25 }
+          '--- winget log'
+          Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 30
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Format-List PSChildName, DisplayName, DisplayVersion, Publisher
+          if (-not $done) { throw 'still running' }
