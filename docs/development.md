@@ -77,6 +77,13 @@ git push origin v0.2.0
 
 The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
 
+## Download counts
+
+`docs/downloads.html` (<https://basic-cc.github.io/quill/downloads.html>) shows total downloads across every release, by release and
+by file. It reads GitHub's own counters each time it loads, so past and future releases are included with no upkeep. It
+isn't linked from the site, but anyone with the address can open it. Checksums and CI builds aren't counted, someone who
+downloads twice counts twice, and deleting a release (or replacing its files) loses its count.
+
 ## Why an installer, not a single-file exe
 
 Quill ships unpackaged and self-contained (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`), so the .NET runtime and Windows App SDK travel with it. That output is a folder of about 200 files.

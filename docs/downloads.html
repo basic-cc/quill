@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Quill downloads</title>
+<link rel="icon" href="assets/icon.png">
+<style>
+/* Adds up GitHub's own per-file download counts for every published release, each time the page loads.
+   New releases and new files show up by themselves. Nothing is stored and visitors aren't tracked. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0b11);--ink:light-dark(#0b0d17,#eef0f8);--mute:light-dark(#5b6075,#9ba1b9);--line:light-dark(#e4e7f0,#22263a)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,"Segoe UI",system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:clamp(32px,8vw,80px) 16px}
+h1{font-size:18px;font-weight:600;margin:0}
+h2{font-size:16px;margin:40px 0 4px}
+#total{font-size:clamp(56px,16vw,104px);font-weight:750;letter-spacing:-.04em;line-height:1.1;margin:0}
+.mute{color:var(--mute);font-size:14px;margin:0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 0;border-bottom:1px solid var(--line);text-align:left;font-weight:400;overflow-wrap:anywhere}
+td{text-align:right;font-weight:600;padding-left:16px}
+th small{display:block;color:var(--mute);font-size:13px}
+a{color:inherit}
+</style>
+</head>
+<body>
+<main>
+<h1>Quill downloads</h1>
+<p id="total" aria-live="polite">…</p>
+<p class="mute" id="status">Asking GitHub…</p>
+<div id="details" hidden>
+<h2>By release</h2>
+<table><tbody id="releases"></tbody></table>
+<h2>By file</h2>
+<table><tbody id="files"></tbody></table>
+</div>
+<noscript><p>This page needs JavaScript. The counts come from <a href="https://api.github.com/repos/basic-cc/quill/releases">GitHub</a>.</p></noscript>
+</main>
+<script>
+const API = 'https://api.github.com/repos/basic-cc/quill/releases?per_page=100&page=';
+const $ = id => document.getElementById(id);
+const isApp = asset => /\.(exe|zip|msix|msixbundle)$/i.test(asset.name); // leaves out SHA256SUMS.txt
+
+async function loadReleases() {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const response = await fetch(API + page, { cache: 'no-cache' });
+    if (response.status === 403 || response.status === 429) throw new Error('GitHub limits how often this can be checked. Try again within the hour.');
+    if (!response.ok) throw new Error(`GitHub answered with error ${response.status}. Try again later.`);
+    const batch = await response.json();
+    all.push(...batch);
+    if (batch.length < 100) return all;
+  }
+}
+
+function addRow(body, label, count, note) {
+  const row = body.insertRow();
+  const head = document.createElement('th');
+  head.scope = 'row';
+  head.textContent = label;
+  if (note) {
+    const small = document.createElement('small');
+    small.textContent = note;
+    head.append(small);
+  }
+  row.append(head);
+  row.insertCell().textContent = count.toLocaleString();
+}
+
+loadReleases().then(releases => {
+  let total = 0;
+  const files = new Map();
+  for (const release of releases) {
+    let count = 0;
+    for (const asset of release.assets.filter(isApp)) {
+      count += asset.download_count;
+      files.set(asset.name, (files.get(asset.name) ?? 0) + asset.download_count);
+    }
+    total += count;
+    addRow($('releases'), release.tag_name, count, new Date(release.published_at).toLocaleDateString(undefined, { dateStyle: 'medium' }));
+  }
+  for (const [name, count] of [...files].sort((a, b) => b[1] - a[1])) addRow($('files'), name, count);
+  $('total').textContent = total.toLocaleString();
+  $('status').textContent = 'Installers and zips, all releases. Reload for the latest count.';
+  $('details').hidden = false;
+}).catch(error => {
+  $('total').textContent = '–';
+  $('status').textContent = error instanceof TypeError ? "Couldn't reach GitHub. Check your connection and reload." : error.message;
+});
+</script>
+</body>
+</html>
