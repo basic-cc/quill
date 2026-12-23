@@ -8,26 +8,52 @@ permissions:
 jobs:
   test:
     runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [preinstalled, latest]
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - shell: pwsh
+      - name: Update winget
+        if: matrix.client == 'latest'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = 'Continue'
-          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
-          Repair-WinGetPackageManager -Latest -Force
+          gh release download --repo microsoft/winget-cli --pattern '*.msixbundle' --pattern 'DesktopAppInstaller_Dependencies.zip' --dir $env:RUNNER_TEMP\wg
+          Expand-Archive $env:RUNNER_TEMP\wg\DesktopAppInstaller_Dependencies.zip $env:RUNNER_TEMP\wg\deps
+          $deps = (Get-ChildItem $env:RUNNER_TEMP\wg\deps\x64 -Filter *.appx).FullName
+          Add-AppxPackage (Get-ChildItem $env:RUNNER_TEMP\wg\*.msixbundle).FullName -DependencyPath $deps -ForceApplicationShutdown
+      - name: Validate
+        timeout-minutes: 1
+        run: |
           winget --version
-          winget validate --manifest installer\winget
+          winget validate --manifest installer\winget --disable-interactivity
           # -1978335192 = valid, with warnings
           if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate failed ($LASTEXITCODE)" }
+          exit 0
+      - name: Install
+        timeout-minutes: 3
+        run: |
           winget settings --enable LocalManifestFiles
           winget install --manifest installer\winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
+      - name: Check and launch
+        timeout-minutes: 2
+        run: |
           Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like '*Quill*' | Format-List PSChildName, DisplayName, DisplayVersion, Publisher
-          winget list --name Quill --accept-source-agreements --disable-interactivity
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Quill\Quill.exe" -PassThru
           Start-Sleep 20
           $p.Refresh(); if ($p.HasExited) { throw "Quill exited ($($p.ExitCode))" }
-          "Quill is running"; Stop-Process $p -Force; Start-Sleep 2
-          winget uninstall --manifest installer\winget --silent --disable-interactivity
+          "Quill is running"; Stop-Process $p -Force
+      - name: Uninstall
+        timeout-minutes: 2
+        run: |
+          winget uninstall --manifest installer\winget --silent --disable-interactivity --accept-source-agreements
           if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
           if (Test-Path "$env:LOCALAPPDATA\Programs\Quill\Quill.exe") { throw 'Quill.exe left behind' }
+          "Uninstalled cleanly"
