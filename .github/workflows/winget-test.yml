@@ -5,35 +5,54 @@ on:
     branches: [claude/project-thread-mbtrcs]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: pwsh
 jobs:
-  test:
+  prompt:
+    name: What blocks a local-manifest install
     runs-on: windows-2025
-    timeout-minutes: 8
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [quill, control]
-    defaults:
-      run:
-        shell: pwsh
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Install with diagnostics
-        timeout-minutes: 5
+      - run: |
+          winget settings --enable LocalManifestFiles
+          Start-Process winget -ArgumentList 'install --manifest installer\winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
+          Start-Sleep 35
+          Get-ChildItem $env:TEMP\WinGet -Recurse -Filter *.exe | ForEach-Object { $_.FullName; Get-Content $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue; (Get-AuthenticodeSignature $_.FullName).Status }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $bmp.Save("$PWD\screen.png")
+      - uses: actions/upload-artifact@v4
+        with: { name: screen, path: screen.png }
+  trusted:
+    name: Install, launch, uninstall (no zone prompt, as from the winget source)
+    runs-on: windows-2025
+    timeout-minutes: 6
+    env:
+      SEE_MASK_NOZONECHECKS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        timeout-minutes: 3
         run: |
           winget settings --enable LocalManifestFiles
-          # control: a known-good per-user Inno package from the public source
-          $what = if ('${{ matrix.package }}' -eq 'quill') { '--manifest installer\winget' } else { '--id Microsoft.VisualStudioCode --scope user --source winget' }
-          $p = Start-Process winget -ArgumentList "install $what --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs --log $env:RUNNER_TEMP\inno.log" -PassThru -RedirectStandardOutput $env:RUNNER_TEMP\out.txt
-          $done = $p.WaitForExit(100000)
-          "finished: $done exit: $($p.ExitCode)"
-          Get-Content $env:RUNNER_TEMP\out.txt | Select-Object -Last 6
-          '--- installer processes'
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'Quill|WinGet|is-.*tmp|VSCode' } | Format-List ProcessId, ParentProcessId, Name, CommandLine
-          Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle
-          '--- inno log'
-          if (Test-Path $env:RUNNER_TEMP\inno.log) { Get-Content $env:RUNNER_TEMP\inno.log | Select-Object -First 25; '...'; Get-Content $env:RUNNER_TEMP\inno.log -Tail 25 }
-          '--- winget log'
-          Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 30
-          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Format-List PSChildName, DisplayName, DisplayVersion, Publisher
-          if (-not $done) { throw 'still running' }
+          winget install --manifest installer\winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
+      - name: Check and launch
+        timeout-minutes: 1
+        run: |
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Format-List PSChildName, DisplayName, DisplayVersion, Publisher
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Quill\Quill.exe" -PassThru
+          Start-Sleep 20
+          $p.Refresh(); if ($p.HasExited) { throw "Quill exited ($($p.ExitCode))" }
+          "Quill is running"; Stop-Process $p -Force; Start-Sleep 2
+      - name: Uninstall
+        timeout-minutes: 1
+        run: |
+          winget uninstall --manifest installer\winget --silent --disable-interactivity --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Quill\Quill.exe") { throw 'Quill.exe left behind' }
+          "Uninstalled cleanly"
