@@ -13,9 +13,12 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
+          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+          Repair-WinGetPackageManager -Latest -Force
           winget --version
           winget validate --manifest installer\winget
-          if ($LASTEXITCODE -ne 0) { throw "validate failed ($LASTEXITCODE)" }
+          # -1978335192 = valid, with warnings
+          if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate failed ($LASTEXITCODE)" }
           winget settings --enable LocalManifestFiles
           winget install --manifest installer\winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
