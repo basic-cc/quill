@@ -17,7 +17,7 @@ Description: |-
   Quill is a notebook app where typing and handwriting live on the same page. You type by default, and when the pen touches the page, it writes.
   Handwriting is searchable and can be converted to text. Notes are organised in notebooks and folders, stored as files in Documents\Quill, with Markdown and PDF import and export and daily backups.
   No account and no telemetry.
-Moniker: quill
+Moniker: quillnote
 Tags:
 - handwriting
 - ink
