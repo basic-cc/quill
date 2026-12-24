@@ -1,0 +1,58 @@
+name: Download stats
+
+# GitHub only keeps a running download count per file, not its history. Once a day this adds the current total to
+# downloads.csv on the download-stats branch, which docs/downloads.html draws as the trend chart.
+# It has its own branch so the daily commits stay out of main's history and don't redeploy the site.
+
+on:
+  schedule:
+    - cron: '23 16 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/download-stats.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: download-stats
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log today's total
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Same files as docs/downloads.html: installers and zips, not checksums. One sum per page of releases.
+          sums=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select(.draft | not) | .assets[] | select(.name | test("\\.(exe|zip|msix|msixbundle)$"; "i")) | .download_count] | add // 0')
+          total=$(awk '{ n += $1 } END { print n + 0 }' <<< "$sums")
+
+          found=0
+          git ls-remote --exit-code --heads origin download-stats > /dev/null || found=$?
+          if [ "$found" -eq 0 ]; then
+            git fetch --depth 1 origin download-stats
+            git switch -C download-stats FETCH_HEAD
+          elif [ "$found" -eq 2 ]; then
+            # First run: start from the first release and the two counts read by hand before this log existed.
+            git switch --orphan download-stats
+            printf '%s\n' time,total 2026-12-06T18:53:14Z,0 2026-12-23T03:41:40Z,45 2026-12-23T13:04:18Z,58 > downloads.csv
+          else
+            exit "$found"
+          fi
+
+          echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$total" >> downloads.csv
+          tail -n 5 downloads.csv
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add downloads.csv
+          git commit -m "Downloads: $total"
+          git push origin download-stats
