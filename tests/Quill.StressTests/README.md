@@ -37,6 +37,7 @@ Scripted scenarios, each round:
 | Name | What |
 | --- | --- |
 | `create-page` | New page (New button, double-click or menu), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
+| `recognition` | Reads handwriting for a minute with Quill's own reader on a busy PC, in a process of its own; it must not crash |
 | `fast-enter` | Type lines with Enter right after the last key, like a fast typist; every line must be saved |
 | `pen-writing` | Handwriting below the text, which opens a drawing area |
 | `write-over-text` | Write over text on: underline, strike through and circle text; then edit the text underneath |

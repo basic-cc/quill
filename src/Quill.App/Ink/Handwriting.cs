@@ -10,9 +10,9 @@ namespace Quill.App.Ink;
 
 /// <summary>
 /// Handwriting to text using the recogniser built into Windows (uses the installed handwriting language packs).
-/// It needs a Windows object for every point of every stroke. Those are made on a background thread and released as soon
-/// as they've been used: left to the garbage collector, thousands of them were handed back to the UI thread to be
-/// released, at any moment, which is where Quill crashed while writing with the pen.
+/// It needs a Windows object for every point of every stroke. Those are made on a background thread and released there
+/// a few seconds after they've been used: left to the garbage collector, thousands of them were handed back to the UI
+/// thread to be released, at any moment, which is where Quill crashed while writing with the pen.
 /// </summary>
 public static class Handwriting
 {
@@ -82,10 +82,20 @@ public static class Handwriting
                 if (Use(r).GetTextCandidates().FirstOrDefault() is { Length: > 0 } word) words.Add(word);
             return string.Join(" ", words);
         }
-        finally
-        {
-            // Newest first, so nothing goes before what was made from it.
-            for (var i = used.Count - 1; i >= 0; i--) (used[i] as IWinRTObject)?.NativeObject.Dispose();
-        }
+        finally { _ = ReleaseLaterAsync(used); }
     }
+
+    /// <summary>
+    /// Releases a reading's Windows objects a few seconds after it, on a background thread. Not straight away: Windows
+    /// reports a reading as done from a thread of its own that goes on using the recogniser for a moment, and crashed
+    /// when it was already gone.
+    /// </summary>
+    private static async Task ReleaseLaterAsync(List<object> used)
+    {
+        await Task.Delay(ReleaseAfter).ConfigureAwait(false);
+        // Newest first, so nothing goes before what was made from it.
+        for (var i = used.Count - 1; i >= 0; i--) (used[i] as IWinRTObject)?.NativeObject.Dispose();
+    }
+
+    internal static TimeSpan ReleaseAfter { get; set; } = TimeSpan.FromSeconds(5);
 }
