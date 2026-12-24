@@ -1262,16 +1262,19 @@ public sealed class TextBlockView : Grid, IBlockView
     }
 
     private static bool _waitingForFrame;
+    private static readonly System.Diagnostics.Stopwatch SinceFrame = new();
 
     /// <summary>
-    /// True while the page hasn't been drawn since the last block a held key added or removed. Windows handles waiting
-    /// keys before it draws, so on a long page the repeats of a held Enter could pile up and leave the window frozen
-    /// until every one was done. Dropping those keeps it to one block per drawn frame; single presses always count.
+    /// Whether to ignore a key that would add or remove a block, because the page hasn't been drawn since the last one
+    /// that did. Windows hands over waiting keys before it draws, so on a long page they could pile up and leave the
+    /// window frozen until every one was done. A held key gets one block per drawn frame. Single presses always count,
+    /// except Enter on a line that's empty anyway once the window has been stuck for a second.
     /// </summary>
-    private static bool RepeatsTooFast()
+    private static bool TooFastToDraw(bool held, bool blankLine)
     {
-        if (_waitingForFrame) return true;
+        if (_waitingForFrame) return held || (blankLine && SinceFrame.ElapsedMilliseconds > 1000);
         _waitingForFrame = true;
+        SinceFrame.Restart();
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFrame;
         return false;
 
@@ -1345,7 +1348,7 @@ public sealed class TextBlockView : Grid, IBlockView
             VirtualKey.Delete => text.Length == 0,
             _ => false,
         };
-        if (addsOrRemovesBlock && e.KeyStatus.WasKeyDown && RepeatsTooFast()) { e.Handled = true; return; }
+        if (addsOrRemovesBlock && TooFastToDraw(e.KeyStatus.WasKeyDown, e.Key == VirtualKey.Enter && text.Length == 0)) { e.Handled = true; return; }
 
         switch (e.Key)
         {

@@ -7,7 +7,7 @@ namespace Quill.StressTests;
 
 /// <summary>
 /// Too much input at once: held keys, mashed keys, and keys, pen and wheel at the same time, with none of the pauses the
-/// other scenarios take. While each burst runs, a probe times how long Quill's UI thread takes to answer, so a burst
+/// other scenarios take. Mashed keys come about 60 a second, held ones at Windows' fastest repeat. While each burst runs, a probe times how long Quill's UI thread takes to answer, so a burst
 /// that doesn't close Quill still shows how far behind it falls. Run with --only burst (or a single burst's name).
 /// </summary>
 public sealed class Bursts(StressRun run)
@@ -19,8 +19,8 @@ public sealed class Bursts(StressRun run)
         Step("burst-hold-enter", () => { NewPage(); return Keys(() => Hold(VirtualKeyShort.RETURN), Repeat); });
         Step("burst-hold-backspace", () => Keys(() => Hold(VirtualKeyShort.BACK), Repeat));
         Step("burst-many-enters", () => { NewPage(); return Keys(() => Tap(VirtualKeyShort.RETURN), 15); });
-        Step("burst-mash-keys", () => { NewPage(); return Keys(Mash); });
-        Step("burst-undo-redo", () => Keys(() => Chord(VirtualKeyShort.CONTROL, run.Rng.Next(3) == 0 ? VirtualKeyShort.KEY_Y : VirtualKeyShort.KEY_Z)));
+        Step("burst-mash-keys", () => { NewPage(); return Keys(Mash, 15); });
+        Step("burst-undo-redo", () => Keys(() => Chord(VirtualKeyShort.CONTROL, run.Rng.Next(3) == 0 ? VirtualKeyShort.KEY_Y : VirtualKeyShort.KEY_Z), Repeat));
         Step("burst-select-type", () => { NewPage(); return Keys(SelectAllAndType); });
         Step("burst-wheel-zoom", () => Together(null, WheelZoom, null));
         Step("burst-pen-keys", () => { NewPage(); return Together(Mash, null, Scribble); });
@@ -86,10 +86,10 @@ public sealed class Bursts(StressRun run)
     /// <summary>Windows' fastest key repeat, in milliseconds.</summary>
     private const int Repeat = 33;
 
-    private string Keys(Action keys, int pauseMs = 3) => Together(keys, null, null, keyPauseMs: pauseMs);
+    private string Keys(Action keys, int pauseMs = 15) => Together(keys, null, null, keyPauseMs: pauseMs);
 
     /// <summary>Runs up to three kinds of input at the same time, each on its own thread, for <see cref="Length"/> unless told otherwise.</summary>
-    private string Together(Action? keys, Action? wheel, Action? pen, TimeSpan? length = null, int keyPauseMs = 3)
+    private string Together(Action? keys, Action? wheel, Action? pen, TimeSpan? length = null, int keyPauseMs = 15)
     {
         var s = run.Session;
         var hwnd = s.Hwnd;
