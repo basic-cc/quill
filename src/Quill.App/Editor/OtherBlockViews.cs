@@ -21,6 +21,7 @@ public sealed class InkBlockView : Grid, IBlockView
     private bool _canvasReleased;
     private readonly Border _frame;
     private readonly Button _expandButton;
+    private readonly Border _expandPlate;
     private readonly StackPanel _footer;
     private readonly Button _clearButton;
     private readonly Button _trimButton;
@@ -62,6 +63,9 @@ public sealed class InkBlockView : Grid, IBlockView
 
     /// <summary>The "Combine" bar above this drawing area: merge it into the drawing area just above.</summary>
     public event Action<InkBlockView>? CombineRequested;
+
+    /// <summary>Export the PDF page behind this area with the writing on it, or (true) choose from the pages imported with it.</summary>
+    public event Action<InkBlockView, bool>? ExportPdfRequested;
 
     /// <summary>Export the drawing as an image ("png" or "jpg").</summary>
     public event Action<InkBlockView, string>? ExportRequested;
@@ -112,30 +116,48 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             Content = new Icon(IconPaths.Plus, 16),
             Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 8),
-            BorderThickness = new Thickness(1), BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1), BorderBrush = Palette.Get(OnPaper ? "PaperPillStroke" : "CardStrokeColorDefaultBrush"),
             Background = Palette.Get("FooterButtonFill"),
+        };
+        // The button fills are see-through in dark mode, with white icons. That's lost on a white PDF page, so there the
+        // buttons get a solid plate behind them (this one, and the pill around the footer).
+        _expandPlate = new Border
+        {
+            Child = _expandButton,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(16),
+            Background = OnPaper ? Palette.Get("PaperPillFill") : null,
             Opacity = 0,
         };
         ToolTipService.SetToolTip(_expandButton, "Make the drawing area bigger");
         _expandButton.Click += (_, _) => ExpandRequested?.Invoke(this);
-        Children.Add(_expandButton);
+        Children.Add(_expandPlate);
 
         // Icons only; the names show as tooltips on hover.
         _selectAllButton = FooterButton(IconPaths.SquareMousePointer, null, "Select all ink in this drawing area", () => SelectAllRequested?.Invoke(this));
         _clearButton = FooterButton(IconPaths.Eraser, null, "Clear: remove all writing in this drawing area", () => ClearRequested?.Invoke(this));
         _trimButton = FooterButton(IconPaths.Trim, null, "Trim: remove the empty space above and below the writing", () => TrimRequested?.Invoke(this));
         _moreMenu = new MenuFlyout();
-        var png = new MenuFlyoutItem { Text = "Export drawing as PNG…" };
-        png.Click += (_, _) => ExportRequested?.Invoke(this, "png");
-        var jpg = new MenuFlyoutItem { Text = "Export drawing as JPEG…" };
-        jpg.Click += (_, _) => ExportRequested?.Invoke(this, "jpg");
-        _moreMenu.Items.Add(png);
-        _moreMenu.Items.Add(jpg);
+        void MoreItem(string text, Action click)
+        {
+            var item = new MenuFlyoutItem { Text = text };
+            item.Click += (_, _) => click();
+            _moreMenu.Items.Add(item);
+        }
+        if (OnPaper)
+        {
+            MoreItem("Export this page as PDF…", () => ExportPdfRequested?.Invoke(this, false));
+            MoreItem("Export PDF pages…", () => ExportPdfRequested?.Invoke(this, true));
+        }
+        else
+        {
+            MoreItem("Export drawing as PNG…", () => ExportRequested?.Invoke(this, "png"));
+            MoreItem("Export drawing as JPEG…", () => ExportRequested?.Invoke(this, "jpg"));
+        }
         _moreButton = FooterButton(IconPaths.More, null, "More", ShowMoreMenu);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_moreButton, "InkMore"); // for the UI stress tests
         (_deleteButton, _deletePill, _deleteLabel) = DeleteButton();
-        ToolTipService.SetToolTip(_moreButton, "More: export as an image");
+        ToolTipService.SetToolTip(_moreButton, OnPaper ? "More: export as PDF" : "More: export as an image");
         _footer = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 4,
@@ -144,6 +166,14 @@ public sealed class InkBlockView : Grid, IBlockView
             Margin = new Thickness(0, 0, 8, 10), Opacity = 0.8,
             Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
         };
+        if (OnPaper)
+        {
+            _footer.Background = Palette.Get("PaperPillFill");
+            _footer.BorderBrush = Palette.Get("PaperPillStroke");
+            _footer.BorderThickness = new Thickness(1);
+            _footer.CornerRadius = new CornerRadius(12);
+            _footer.Padding = new Thickness(4);
+        }
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
         _footer.PointerExited += (_, _) => { if (!_deleteArmed) _footer.Opacity = FooterRestOpacity; };
         _footer.ActualThemeChanged += (_, _) => _footer.Opacity = FooterRestOpacity;
@@ -234,7 +264,10 @@ public sealed class InkBlockView : Grid, IBlockView
 
     private const double CombineGap = 28;
     // Dimmed at rest in light mode only; in dark mode the icons stay at full strength so they read clearly on the dark card.
-    private double FooterRestOpacity => _footer.ActualTheme == ElementTheme.Dark ? 1.0 : 0.8;
+    private double FooterRestOpacity => OnPaper || _footer.ActualTheme == ElementTheme.Dark ? 1.0 : 0.8;
+
+    /// <summary>There's a PDF page behind this area.</summary>
+    private bool OnPaper => _background is not null;
 
     /// <summary>Shows the "Combine" bar in a gap above this drawing area.</summary>
     public void ShowCombineBar(bool show)
@@ -351,11 +384,12 @@ public sealed class InkBlockView : Grid, IBlockView
         if (Hit(_deleteButton, p)) return PressDelete;
         if (Hit(_combineButton, p)) return () => CombineRequested?.Invoke(this);
         if (Hit(_expandButton, p)) return () => ExpandRequested?.Invoke(this);
+        if (OnPaper && Hit(_footer, p)) return () => { }; // between the buttons: ink there would be hidden by the pill
         return null;
     }
 
     /// <summary>Shows the + while the pointer or pen is over this area (the editor reports pen hover).</summary>
-    public void SetHovered(bool hovered) => _expandButton.Opacity = hovered ? 1 : 0;
+    public void SetHovered(bool hovered) => _expandPlate.Opacity = hovered ? 1 : 0;
 
     private double BackgroundHeight =>
         Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;

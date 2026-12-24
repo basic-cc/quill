@@ -75,6 +75,17 @@ public static class PdfImporter
             });
             progress?.Report((n + 1, indexes.Count));
         }
+        // Keep the PDF too: exports take the pages from it, so their text stays text. One copy per import.
+        if (blocks.Count > 0)
+        {
+            var kept = await Task.Run(() => App.Library.ImportAttachment(path));
+            for (int n = 0; n < blocks.Count; n++)
+            {
+                blocks[n].PdfPath = kept;
+                blocks[n].PdfPage = (int)indexes[n];
+                blocks[n].PdfName = Path.GetFileNameWithoutExtension(path);
+            }
+        }
         return blocks;
     }
 }

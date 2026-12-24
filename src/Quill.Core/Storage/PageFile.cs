@@ -93,6 +93,12 @@ public static class PageFile
                     w.WriteString("image", b.ImagePath);
                     w.WriteNumber("imageWidth", b.ImageWidth);
                     w.WriteNumber("imageHeight", b.ImageHeight);
+                    if (b.PdfPath is not null)
+                    {
+                        w.WriteString("pdf", b.PdfPath);
+                        w.WriteNumber("pdfPage", b.PdfPage);
+                        if (b.PdfName is not null) w.WriteString("pdfName", b.PdfName);
+                    }
                 }
                 w.WriteEndObject();
             }
@@ -143,6 +149,9 @@ public static class PageFile
                         ImagePath = Str(el, "image"),
                         ImageWidth = Num(el, "imageWidth", 0),
                         ImageHeight = Num(el, "imageHeight", 0),
+                        PdfPath = Str(el, "pdf"),
+                        PdfPage = el.TryGetProperty("pdfPage", out var pp) && pp.TryGetInt32(out var ppv) ? ppv : 0,
+                        PdfName = Str(el, "pdfName"),
                     };
                     b.Height = Num(el, "height", b.Height);
                     b.LineSpacing = Math.Clamp(Num(el, "lineSpacing", 1), 0.5, 4);
