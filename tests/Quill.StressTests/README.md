@@ -50,7 +50,7 @@ Scripted scenarios, each round:
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
-| `burst` | Too much input at once, 12 seconds each: Enter and Backspace held, keys mashed, undo and redo, select-all-and-type, wheel and zoom, then keys, wheel and pen all together. The log shows how long Quill's UI thread took to answer. Single ones run by name: `burst-hold-enter`, `burst-hold-backspace`, `burst-mash-keys`, `burst-undo-redo`, `burst-select-type`, `burst-wheel-zoom`, `burst-pen-keys`, `burst-pen-pauses` and `burst-pen-only` (90 seconds each), `burst-pen-wheel`, `burst-everything`, `burst-everything-over-text` |
+| `burst` | Too much input at once, 12 seconds each: Enter and Backspace held, keys mashed, undo and redo, select-all-and-type, wheel and zoom, then keys, wheel and pen all together. The log shows how long Quill's UI thread took to answer and how long it went on working afterwards; more than 10 seconds fails. Single ones run by name: `burst-hold-enter`, `burst-hold-backspace`, `burst-many-enters`, `burst-mash-keys`, `burst-undo-redo`, `burst-select-type`, `burst-wheel-zoom`, `burst-pen-keys`, `burst-pen-pauses` and `burst-pen-only` (90 seconds each), `burst-pen-wheel`, `burst-everything`, `burst-everything-over-text` |
 
 Then `chaos`: random typing, Markdown shortcuts, keys, pen, eraser, lasso (delete, copy, paste, move), tools, write over
 text, zoom, scrolling, undo, dragging, page switching, new pages, slash commands, copy and paste, window resizing.

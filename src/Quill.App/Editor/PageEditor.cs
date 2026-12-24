@@ -76,7 +76,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextInkAnchors _inkAnchors = new();
     /// <summary>Blocks being deleted on purpose: their write-over ink leaves with them (and comes back on undo).</summary>
     private readonly HashSet<string> _deletingBlocks = new();
-    private bool _reconcileQueued;
+    private readonly DispatcherQueueTimer _reconcileTimer;
+    private bool _reconcileForce;
     /// <summary>The run of blocks (indices) outlined while writing over text, or null.</summary>
     private (int First, int Last)? _inkBorder;
     private readonly DispatcherQueueTimer _inkBorderTimer;
@@ -492,6 +493,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _inkBorderTimer.Interval = TimeSpan.FromMilliseconds(900);
         _inkBorderTimer.IsRepeating = false;
         _inkBorderTimer.Tick += (_, _) => { if (_dragGroup is null && _gesture == Gesture.None) SetInkBorder(null); };
+
+        _reconcileTimer = dq.CreateTimer();
+        _reconcileTimer.Interval = TimeSpan.FromMilliseconds(30);
+        _reconcileTimer.IsRepeating = false;
+        _reconcileTimer.Tick += (_, _) => { var force = _reconcileForce; _reconcileForce = false; ReconcileInk(force); };
 
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
@@ -973,12 +979,10 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         if (CurrentSlots() is not { } slots)
         {
-            // Some block isn't laid out yet (just inserted): try again once it is.
-            if (!_reconcileQueued)
-            {
-                _reconcileQueued = true;
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _reconcileQueued = false; ReconcileInk(force); });
-            }
+            // Some block isn't laid out yet (just inserted): try again once it is. After a moment, not straight away:
+            // asking over and over kept the UI thread busy, and layout had to wait for it.
+            _reconcileForce |= force;
+            if (!_reconcileTimer.IsRunning) _reconcileTimer.Start();
             return;
         }
         var layoutChanged = !TextInkAnchors.SameLayout(_inkAnchors.Layout, slots);
@@ -1017,7 +1021,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         Save();
         FlushPreview();
-        foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _inkBorderTimer }) t.Stop();
+        foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _reconcileTimer, _inkBorderTimer }) t.Stop();
         _recognizeQueue.Clear();
     }
 
@@ -1285,12 +1289,12 @@ public sealed class PageEditor : Grid, IBlockHost
                 var lvl = Math.Clamp(b.Indent, 0, 7);
                 counters[lvl]++;
                 for (int i = lvl + 1; i < counters.Length; i++) counters[i] = 0;
-                t.ApplyStyle(counters[lvl]);
+                t.UpdateStyle(counters[lvl]);
             }
             else
             {
                 if (!b.IsList) Array.Clear(counters);
-                t.ApplyStyle();
+                t.UpdateStyle();
             }
         }
     }

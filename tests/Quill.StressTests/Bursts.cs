@@ -16,8 +16,9 @@ public sealed class Bursts(StressRun run)
 
     public void RunRound()
     {
-        Step("burst-hold-enter", () => { NewPage(); return Keys(HoldEnter); });
-        Step("burst-hold-backspace", () => Keys(() => Tap(VirtualKeyShort.BACK)));
+        Step("burst-hold-enter", () => { NewPage(); return Keys(() => Hold(VirtualKeyShort.RETURN), Repeat); });
+        Step("burst-hold-backspace", () => Keys(() => Hold(VirtualKeyShort.BACK), Repeat));
+        Step("burst-many-enters", () => { NewPage(); return Keys(() => Tap(VirtualKeyShort.RETURN), 15); });
         Step("burst-mash-keys", () => { NewPage(); return Keys(Mash); });
         Step("burst-undo-redo", () => Keys(() => Chord(VirtualKeyShort.CONTROL, run.Rng.Next(3) == 0 ? VirtualKeyShort.KEY_Y : VirtualKeyShort.KEY_Z)));
         Step("burst-select-type", () => { NewPage(); return Keys(SelectAllAndType); });
@@ -44,10 +45,30 @@ public sealed class Bursts(StressRun run)
         run.Step(name, () =>
         {
             var result = burst();
-            var sw = Stopwatch.StartNew();
             run.Session.EnsureAlive(name);
-            Console.WriteLine($"  {name}: {result}, caught up {sw.ElapsedMilliseconds} ms after, {Usage()}");
+            var behind = CatchUp();
+            Console.WriteLine($"  {name}: {result}, {(behind is { } ms ? $"caught up {ms} ms after" : "still busy a minute after")}, {Usage()}");
+            if (behind is null or > 10_000) throw new StressFailure($"Quill was still working through the burst {(behind is { } b ? $"{b / 1000} s" : "a minute")} after it ended (its window doesn't redraw meanwhile).");
         }, always: true);
+    }
+
+    /// <summary>
+    /// How long Quill goes on working after the input stopped, or null after a minute. Asking its window for an answer
+    /// doesn't show this: that question jumps the queue of waiting keys, while drawing comes after all of them.
+    /// </summary>
+    private long? CatchUp()
+    {
+        using var p = Process.GetProcessById(run.Session.ProcessId);
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 60_000)
+        {
+            p.Refresh();
+            var (cpu, at) = (p.TotalProcessorTime, sw.ElapsedMilliseconds);
+            Thread.Sleep(400);
+            p.Refresh();
+            if ((p.TotalProcessorTime - cpu).TotalMilliseconds < 200) return at;
+        }
+        return null;
     }
 
     private void NewPage()
@@ -62,10 +83,13 @@ public sealed class Bursts(StressRun run)
 
     // ------------------------------------------------------------------ running
 
-    private string Keys(Action keys) => Together(keys, null, null);
+    /// <summary>Windows' fastest key repeat, in milliseconds.</summary>
+    private const int Repeat = 33;
+
+    private string Keys(Action keys, int pauseMs = 3) => Together(keys, null, null, keyPauseMs: pauseMs);
 
     /// <summary>Runs up to three kinds of input at the same time, each on its own thread, for <see cref="Length"/> unless told otherwise.</summary>
-    private string Together(Action? keys, Action? wheel, Action? pen, TimeSpan? length = null)
+    private string Together(Action? keys, Action? wheel, Action? pen, TimeSpan? length = null, int keyPauseMs = 3)
     {
         var s = run.Session;
         var hwnd = s.Hwnd;
@@ -82,7 +106,7 @@ public sealed class Bursts(StressRun run)
             return t;
         }
         var threads = new List<Thread>();
-        if (keys is not null) threads.Add(Start(keys, 3));
+        if (keys is not null) threads.Add(Start(keys, keyPauseMs));
         if (wheel is not null) threads.Add(Start(wheel, 8));
         if (pen is not null) threads.Add(Start(pen, 1));
         threads.Add(Start(() =>
@@ -112,7 +136,8 @@ public sealed class Bursts(StressRun run)
 
     // ------------------------------------------------------------------ kinds of input
 
-    private void HoldEnter() => Tap(VirtualKeyShort.RETURN);
+    /// <summary>A key kept down sends itself again and again without coming up (see <see cref="Release"/>).</summary>
+    private static void Hold(VirtualKeyShort key) => Native.Key((ushort)key, up: false);
 
     private void Mash()
     {
@@ -173,6 +198,9 @@ public sealed class Bursts(StressRun run)
         Native.Key((ushort)modifier, up: true);
     }
 
-    /// <summary>Lets go of the modifiers, in case a burst ended between press and release.</summary>
-    private static void Release() => Native.Key((ushort)VirtualKeyShort.CONTROL, up: true);
+    /// <summary>Lets go of held keys, and of Ctrl in case a burst ended between press and release.</summary>
+    private static void Release()
+    {
+        foreach (var key in new[] { VirtualKeyShort.RETURN, VirtualKeyShort.BACK, VirtualKeyShort.CONTROL }) Native.Key((ushort)key, up: true);
+    }
 }

@@ -734,9 +734,21 @@ public sealed class TextBlockView : Grid, IBlockView
 
     // =====================================================================================  block style
 
+    private (BlockType Type, int Indent, bool Checked, int Number)? _styledAs;
+
+    /// <summary>
+    /// <see cref="ApplyStyle"/>, unless the block already looks like that. Adding or removing a block goes over the whole
+    /// page to renumber lists: restyling every block each time made a long page slower with every line.
+    /// </summary>
+    public void UpdateStyle(int listNumber = 0)
+    {
+        if (_styledAs != (Block.Type, Block.Indent, Block.Checked, listNumber)) ApplyStyle(listNumber);
+    }
+
     public void ApplyStyle(int listNumber = 0)
     {
         var b = Block;
+        _styledAs = (b.Type, b.Indent, b.Checked, listNumber);
         double top = b.Type switch
         {
             BlockType.Title => 16,
@@ -1241,6 +1253,27 @@ public sealed class TextBlockView : Grid, IBlockView
     private static bool IsDown(VirtualKey key) =>
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
+    private static bool _waitingForFrame;
+
+    /// <summary>
+    /// True while the page hasn't been drawn since the last block a held key added or removed. Windows handles waiting
+    /// keys before it draws, so on a long page the repeats of a held Enter could pile up and leave the window frozen
+    /// until every one was done. Dropping those keeps it to one block per drawn frame; single presses always count.
+    /// </summary>
+    private static bool RepeatsTooFast()
+    {
+        if (_waitingForFrame) return true;
+        _waitingForFrame = true;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFrame;
+        return false;
+
+        static void OnFrame(object? sender, object e)
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFrame;
+            _waitingForFrame = false;
+        }
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
@@ -1297,6 +1330,15 @@ public sealed class TextBlockView : Grid, IBlockView
                 case 219 when !shift && Block.IsList: Indent(-1); e.Handled = true; return;              // Ctrl+[
             }
         }
+
+        var addsOrRemovesBlock = e.Key switch
+        {
+            VirtualKey.Enter => !shift && !ctrl && Block.Type != BlockType.Code,
+            VirtualKey.Back => caret == 0 && SelectionLength == 0,
+            VirtualKey.Delete => text.Length == 0,
+            _ => false,
+        };
+        if (addsOrRemovesBlock && e.KeyStatus.WasKeyDown && RepeatsTooFast()) { e.Handled = true; return; }
 
         switch (e.Key)
         {
