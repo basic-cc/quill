@@ -4,15 +4,14 @@ using Quill.Core.Ink;
 using Quill.Core.Model;
 using Windows.Foundation;
 using Windows.UI.Input.Inking;
-using WinRT;
 
 namespace Quill.App.Ink;
 
 /// <summary>
 /// Handwriting to text using the recogniser built into Windows (uses the installed handwriting language packs).
-/// It needs a Windows object for every point of every stroke. Those are made on a background thread and released there
-/// a few seconds after they've been used: left to the garbage collector, thousands of them were handed back to the UI
-/// thread to be released, at any moment, which is where Quill crashed while writing with the pen.
+/// It needs a Windows object for every point of every stroke. Those are made on a background thread, never the UI
+/// thread: the garbage collector releases a thread's objects on that thread, and thousands of them going back to the UI
+/// thread at any moment is where Quill crashed while writing with the pen.
 /// </summary>
 public static class Handwriting
 {
@@ -82,20 +81,19 @@ public static class Handwriting
                 if (Use(r).GetTextCandidates().FirstOrDefault() is { Length: > 0 } word) words.Add(word);
             return string.Join(" ", words);
         }
-        finally { _ = ReleaseLaterAsync(used); }
+        finally { _ = KeepForNowAsync(used); }
     }
 
     /// <summary>
-    /// Releases a reading's Windows objects a few seconds after it, on a background thread. Not straight away: Windows
-    /// reports a reading as done from a thread of its own that goes on using the recogniser for a moment, and crashed
-    /// when it was already gone.
+    /// Keeps a reading's Windows objects from the garbage collector for a few seconds after it. Windows reports a reading
+    /// as done from a thread of its own that goes on using the recogniser for a moment, and crashes if it's already gone.
+    /// (Don't dispose them by hand either: .NET can hand a disposed object out again for a new one at the same address.)
     /// </summary>
-    private static async Task ReleaseLaterAsync(List<object> used)
+    private static async Task KeepForNowAsync(List<object> used)
     {
-        await Task.Delay(ReleaseAfter).ConfigureAwait(false);
-        // Newest first, so nothing goes before what was made from it.
-        for (var i = used.Count - 1; i >= 0; i--) (used[i] as IWinRTObject)?.NativeObject.Dispose();
+        await Task.Delay(KeepFor).ConfigureAwait(false);
+        GC.KeepAlive(used);
     }
 
-    internal static TimeSpan ReleaseAfter { get; set; } = TimeSpan.FromSeconds(5);
+    internal static TimeSpan KeepFor { get; set; } = TimeSpan.FromSeconds(5);
 }

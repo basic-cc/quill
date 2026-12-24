@@ -20,7 +20,7 @@ namespace Quill.StressTests
             var output = p.StandardOutput.ReadToEndAsync();
             if (!p.WaitForExit((Seconds + 60) * 1000)) { p.Kill(); throw new StressFailure("Reading handwriting got stuck."); }
             Console.WriteLine("  recognition: " + output.Result.Trim());
-            if (p.ExitCode != 0) throw new StressFailure($"Reading handwriting over and over crashed (0x{p.ExitCode:X8}).");
+            if (p.ExitCode != 0) throw new StressFailure($"Reading handwriting over and over {(p.ExitCode == 1 ? "failed (see the output above)" : $"crashed (0x{p.ExitCode:X8})")}.");
         });
 
         /// <summary>The other process.</summary>
@@ -39,9 +39,9 @@ namespace Quill.StressTests
                 if (text.Length > 0) words++;
                 if (readings % 100 == 0) Console.WriteLine($"{readings} readings...");
             }
-            await Task.Delay(Handwriting.ReleaseAfter + TimeSpan.FromSeconds(1));
+            await Task.Delay(Handwriting.KeepFor + TimeSpan.FromSeconds(1));
             Console.WriteLine($"{readings} readings, {words} with text");
-            return words > 0 ? 0 : 1;
+            return words > 0 && Quill.App.App.Logged == 0 ? 0 : 1;
         }
 
         private static List<Stroke> Line(Random rng) => Enumerable.Range(0, 6).Select(n =>
@@ -60,6 +60,7 @@ namespace Quill.App
     /// <summary>Stands in for the app's log, which <see cref="Handwriting"/> writes to.</summary>
     internal static class App
     {
-        public static void Log(string message) => Console.WriteLine(message);
+        public static int Logged { get; private set; }
+        public static void Log(string message) { Logged++; Console.WriteLine(message); }
     }
 }
