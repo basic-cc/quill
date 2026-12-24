@@ -27,10 +27,12 @@ run.Step("startup", () =>
 });
 
 var scenarios = new Scenarios(run);
+var bursts = new Bursts(run);
 for (var round = 1; round <= options.Rounds; round++)
 {
     run.Round = round;
     scenarios.RunRound();
+    bursts.RunRound();
 }
 
 run.Round = options.Rounds + 1;

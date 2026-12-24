@@ -1,0 +1,169 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using FlaUI.Core.WindowsAPI;
+
+namespace Quill.StressTests;
+
+/// <summary>
+/// Too much input at once: held keys, mashed keys, and keys, pen and wheel at the same time, with none of the pauses the
+/// other scenarios take. While each burst runs, a probe times how long Quill's UI thread takes to answer, so a burst
+/// that doesn't close Quill still shows how far behind it falls. Run with --only burst (or a single burst's name).
+/// </summary>
+public sealed class Bursts(StressRun run)
+{
+    private static readonly TimeSpan Length = TimeSpan.FromSeconds(12);
+
+    public void RunRound()
+    {
+        Step("burst-hold-enter", () => { NewPage(); return Keys(HoldEnter); });
+        Step("burst-hold-backspace", () => Keys(() => Tap(VirtualKeyShort.BACK)));
+        Step("burst-mash-keys", () => { NewPage(); return Keys(Mash); });
+        Step("burst-undo-redo", () => Keys(() => Chord(VirtualKeyShort.CONTROL, run.Rng.Next(3) == 0 ? VirtualKeyShort.KEY_Y : VirtualKeyShort.KEY_Z)));
+        Step("burst-select-type", () => { NewPage(); return Keys(SelectAllAndType); });
+        Step("burst-wheel-zoom", () => Together(null, WheelZoom, null));
+        Step("burst-pen-keys", () => { NewPage(); return Together(Mash, null, Scribble); });
+        Step("burst-pen-wheel", () => { NewPage(); return Together(null, WheelZoom, Scribble); });
+        Step("burst-everything", () => { NewPage(); return Together(Mash, WheelZoom, Scribble); });
+        Step("burst-everything-over-text", () =>
+        {
+            NewPage();
+            var state = false;
+            Ui.SetWriteOverText(run, true, ref state);
+            try { return Together(Mash, WheelZoom, Scribble); }
+            finally { if (!run.Session.HasExited) Ui.SetWriteOverText(run, false, ref state); }
+        });
+    }
+
+    /// <summary>One burst: runs it, waits for Quill to catch up, and prints how it coped.</summary>
+    private void Step(string name, Func<string> burst)
+    {
+        if (run.Options.Only is { } only && !only.Contains("burst") && !only.Contains(name)) return;
+        run.Step(name, () =>
+        {
+            var result = burst();
+            var sw = Stopwatch.StartNew();
+            run.Session.EnsureAlive(name);
+            Console.WriteLine($"  {name}: {result}, caught up {sw.ElapsedMilliseconds} ms after, {Usage()}");
+        }, always: true);
+    }
+
+    private void NewPage()
+    {
+        // Typing left over from the last burst has to land before the next page is named.
+        Native.Responds(run.Session.Hwnd, 20_000);
+        Ui.DismissStrays(run);
+        if (Ui.ZoomLabel(run) != "100%") { Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0); Thread.Sleep(600); }
+        Ui.NewPage(run, $"Burst {run.Round}-{run.Rng.Next(1000, 9999)}");
+        QuillSession.TypeText("Some text to start with");
+    }
+
+    // ------------------------------------------------------------------ running
+
+    private string Keys(Action keys) => Together(keys, null, null);
+
+    /// <summary>Runs up to three kinds of input at the same time, each on its own thread, for <see cref="Length"/>.</summary>
+    private string Together(Action? keys, Action? wheel, Action? pen)
+    {
+        var s = run.Session;
+        var hwnd = s.Hwnd;
+        // Everything the input threads need from UI Automation is read before they start: a busy Quill answers it late.
+        _area = s.PageArea;
+        Native.MouseMove(new Point(_area.Left + _area.Width / 2, _area.Top + _area.Height / 2));
+        var until = Stopwatch.StartNew();
+        var worst = 0L; var total = 0L; var samples = 0; var slow = 0;
+        bool Going() => until.Elapsed < Length && !s.HasExited;
+        Thread Start(Action act, int pauseMs)
+        {
+            var t = new Thread(() => { while (Going()) { act(); Thread.Sleep(pauseMs); } }) { IsBackground = true };
+            t.Start();
+            return t;
+        }
+        var threads = new List<Thread>();
+        if (keys is not null) threads.Add(Start(keys, 3));
+        if (wheel is not null) threads.Add(Start(wheel, 8));
+        if (pen is not null) threads.Add(Start(pen, 1));
+        threads.Add(Start(() =>
+        {
+            var sw = Stopwatch.StartNew();
+            Native.Responds(hwnd, 15_000);
+            var ms = sw.ElapsedMilliseconds;
+            worst = Math.Max(worst, ms); total += ms; samples++;
+            if (ms > 100) slow++;
+        }, 15));
+        foreach (var t in threads) t.Join();
+        Release();
+        return $"UI thread answered in {total / Math.Max(1, samples)} ms on average, {worst} ms at worst, {slow} of {samples} over 100 ms";
+    }
+
+    private Rectangle _area;
+
+    private string Usage()
+    {
+        try
+        {
+            using var p = Process.GetProcessById(run.Session.ProcessId);
+            return $"{p.WorkingSet64 / 1048576} MB, {p.HandleCount} handles, {p.TotalProcessorTime.TotalSeconds:0} s CPU";
+        }
+        catch { return "no process"; }
+    }
+
+    // ------------------------------------------------------------------ kinds of input
+
+    private void HoldEnter() => Tap(VirtualKeyShort.RETURN);
+
+    private void Mash()
+    {
+        var n = Random.Shared.Next(100);
+        if (n < 60) Tap((VirtualKeyShort)('A' + Random.Shared.Next(26)));
+        else if (n < 72) Tap(VirtualKeyShort.SPACE);
+        else if (n < 82) Tap(VirtualKeyShort.RETURN);
+        else if (n < 87) Tap(VirtualKeyShort.BACK);
+        else if (n < 90) Tap(VirtualKeyShort.TAB);
+        else if (n < 94) Tap(VirtualKeyShort.UP);
+        else if (n < 96) Tap(VirtualKeyShort.OEM_2); // "/": the block menu
+        else if (n < 98) { Tap(VirtualKeyShort.OEM_MINUS); Tap(VirtualKeyShort.SPACE); }
+        else Chord(VirtualKeyShort.CONTROL, Random.Shared.Next(2) == 0 ? VirtualKeyShort.KEY_Z : VirtualKeyShort.KEY_B);
+    }
+
+    private void SelectAllAndType()
+    {
+        for (var i = 0; i < 12; i++) Tap(i % 4 == 3 ? VirtualKeyShort.RETURN : VirtualKeyShort.KEY_X);
+        Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        if (Random.Shared.Next(2) == 0) Tap(VirtualKeyShort.BACK);
+        Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+    }
+
+    private void WheelZoom()
+    {
+        var ctrl = Random.Shared.Next(3) == 0;
+        if (ctrl) Native.Key((ushort)VirtualKeyShort.CONTROL, up: false);
+        for (var i = 0; i < 6; i++) Native.Wheel(Random.Shared.Next(2) == 0 ? 120 : -120);
+        if (ctrl) Native.Key((ushort)VirtualKeyShort.CONTROL, up: true);
+    }
+
+    private void Scribble()
+    {
+        var x = _area.Left + 100 + Random.Shared.Next(Math.Max(1, _area.Width - 400));
+        var y = _area.Top + 120 + Random.Shared.Next(Math.Max(1, _area.Height - 300));
+        var points = new List<Point>();
+        for (var i = 0; i < 40; i++) points.Add(new Point(x + i * 5, y + (int)(30 * Math.Sin(i / 3.0))));
+        run.Pen.Stroke(Ui.Clamp(points, _area), Random.Shared.Next(6) == 0 ? PenEnd.Eraser : PenEnd.Tip);
+    }
+
+    private static void Tap(VirtualKeyShort key)
+    {
+        Native.Key((ushort)key, up: false);
+        Native.Key((ushort)key, up: true);
+    }
+
+    private static void Chord(VirtualKeyShort modifier, VirtualKeyShort key)
+    {
+        Native.Key((ushort)modifier, up: false);
+        Tap(key);
+        Native.Key((ushort)modifier, up: true);
+    }
+
+    /// <summary>Lets go of the modifiers, in case a burst ended between press and release.</summary>
+    private static void Release() => Native.Key((ushort)VirtualKeyShort.CONTROL, up: true);
+}

@@ -153,8 +153,31 @@ internal static partial class Native
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     public struct INPUT
     {
-        [FieldOffset(0)] public uint type; // 0 = mouse
+        [FieldOffset(0)] public uint type; // 0 = mouse, 1 = keyboard
         [FieldOffset(8)] public MOUSEINPUT mi;
+        [FieldOffset(8)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk, wScan;
+        public uint dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    /// <summary>One key going down or up, with no pause (FlaUI's Keyboard waits after each key).</summary>
+    public static void Key(ushort vk, bool up)
+    {
+        var input = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? 2u : 0u } };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>Turns the wheel at the pointer (120 is one notch up).</summary>
+    public static void Wheel(int delta)
+    {
+        var input = new INPUT { type = 0, mi = new MOUSEINPUT { mouseData = unchecked((uint)delta), dwFlags = 0x0800 } };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
     [DllImport("user32.dll", SetLastError = true)]

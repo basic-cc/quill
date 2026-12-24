@@ -111,6 +111,15 @@ jobs:
           $events = Join-Path $env:RESULTS 'windows-event-log.txt'
           if ((Test-Path $events) -and (Get-Item $events).Length -gt 0) { Write-Host '===== Windows event log (Quill)'; Get-Content $events -TotalCount 150 }
           Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
+          # What crashed, from the dumps: a native crash leaves no Quill crash log.
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (Test-Path $cdb) {
+            Get-ChildItem $env:DUMPS -Filter '*.dmp' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
+              Write-Host "===== $($_.Name)"
+              & $cdb -z $_.FullName -y 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols' -c '!analyze -v; .ecxr; kn 60; q' 2>&1 |
+                Select-Object -Last 260 | ForEach-Object { "DMP $_" } | Write-Host
+            }
+          } else { Write-Host 'No cdb on this machine; the dumps are in the artifact.' }
           # Quill's crash logs hold error details only (no note text), so print them here too: the log is readable
           # without downloading the artifact.
           Get-ChildItem (Join-Path $env:RESULTS 'quill-logs') -Filter 'crash-*.log' -ErrorAction SilentlyContinue |

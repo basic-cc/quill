@@ -113,9 +113,10 @@ public sealed class StressRun : IDisposable
     // ------------------------------------------------------------------ steps
 
     /// <summary>Runs one step and records how it went. Returns false when Quill closed or hung (it's relaunched).</summary>
-    public bool Step(string name, Action body)
+    /// <param name="always">Run it whatever --only says (the caller has checked).</param>
+    public bool Step(string name, Action body, bool always = false)
     {
-        if (Options.Only is { } only && !only.Contains(name) && name is not ("startup" or "final-check")) return true;
+        if (!always && Options.Only is { } only && !only.Contains(name) && name is not ("startup" or "final-check")) return true;
         var sw = Stopwatch.StartNew();
         var shots = new List<string>();
         Outcome outcome = Outcome.Passed;
