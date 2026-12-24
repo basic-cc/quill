@@ -63,6 +63,7 @@ public sealed class App : Application, IXamlMetadataProvider
         try { Window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Quill.ico")); }
         catch (Exception ex) { Log("Couldn't set window icon: " + ex.Message); }
         Window.Activate();
+        Services.FrameWatch.Start(() => Window.DiagState);
         StartExplorerPreviews();
     }
 

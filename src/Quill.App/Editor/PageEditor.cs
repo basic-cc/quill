@@ -3816,7 +3816,18 @@ public sealed class PageEditor : Grid, IBlockHost
 
     // =====================================================================================  overlay drawing
 
+    public string DiagState => $"views {_views.Count}, column {_column.ActualWidth:0}x{_column.ActualHeight:0}, overlay {_overlay.ActualWidth:0}x{_overlay.ActualHeight:0} dpi {_overlay.DpiScale}, zoom {_scroll.ZoomFactor}, scroll {_scroll.VerticalOffset:0}, strokes {_page?.Annotations.Count}, last regions {_diagRegions}";
+    private string _diagRegions = "";
+
     private void OnOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
+    {
+        Services.FrameWatch.Region();
+        _diagRegions = $"start {args.InvalidatedRegions.Length} vis {args.VisibleRegion}";
+        try { DrawOverlayRegions(sender, args); _diagRegions += " done"; }
+        catch (Exception ex) { App.Log("OVERLAY DRAW FAILED " + ex); throw; }
+    }
+
+    private void DrawOverlayRegions(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
         SyncTouchTargets();
         SyncAreaGrips();
