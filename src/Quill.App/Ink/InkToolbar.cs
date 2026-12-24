@@ -399,12 +399,6 @@ public sealed class InkToolbar : UserControl
         Build(true);
     }
 
-    /// <summary>Called when the pen starts writing: shrinks the toolbar if the auto-collapse option is on.</summary>
-    public void CollapseForWriting()
-    {
-        if (_state.ToolbarAutoCollapse) SetCollapsed(true);
-    }
-
     private Button PreviewButton()
     {
         _previewIcon = new Icon(ToolIcon(_state.Tool), 20);
