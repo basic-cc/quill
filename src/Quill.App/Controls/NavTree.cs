@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Quill.Core.Storage;
 using Windows.Foundation;
 
 namespace Quill.App.Controls;
@@ -37,11 +38,13 @@ public sealed class NavNode
 }
 
 /// <summary>
-/// The sidebar tree: notebooks › folders › pages. Each row shows an "open file location" button when you hover it
+/// The sidebar tree: notebooks › folders › pages, with a preview thumbnail for each page. Each row shows an "open file location" button when you hover it
 /// (or when it's selected), and supports right-click / press-and-hold menus.
 /// </summary>
 public sealed class NavTree : StackPanel
 {
+    private const int ThumbnailWidth = 30;
+    private readonly NotebookStore _store;
     private List<NavNode> _roots = new();
     private readonly Dictionary<string, NavNode> _byId = new();
     private readonly Dictionary<string, NavNode?> _parents = new();
@@ -57,8 +60,9 @@ public sealed class NavTree : StackPanel
     /// <summary>A notebook or folder was expanded or collapsed.</summary>
     public event Action? CollapsedChanged;
 
-    public NavTree()
+    public NavTree(NotebookStore store)
     {
+        _store = store;
         Spacing = 1;
         Padding = new Thickness(6, 0, 6, 8);
     }
@@ -142,16 +146,17 @@ public sealed class NavTree : StackPanel
     private Grid BuildRow(NavNode node, int depth)
     {
         var item = node.Item;
+        var isPage = item.Kind == NavKind.Page;
         var row = new Grid
         {
-            Height = 34,
+            Height = isPage ? 46 : 34,
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(4 + depth * 16, 0, 2, 0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             Tag = item.Id,
         };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isPage ? 8 : 22) }); // pages have no chevron
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isPage ? ThumbnailWidth + 10 : 26) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -177,13 +182,13 @@ public sealed class NavTree : StackPanel
             row.Children.Add(chevronHit);
         }
 
-        var icon = new FontIcon
-        {
-            Glyph = item.Glyph, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
-            Opacity = item.Kind == NavKind.Page ? 0.75 : 1,
-        };
-        if (item.Kind == NavKind.Notebook && item.Color != 0)
-            icon.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, (byte)(item.Color >> 16), (byte)(item.Color >> 8), (byte)item.Color));
+        FrameworkElement icon = isPage
+            ? new PageThumbnail(_store, item.Id, ThumbnailWidth)
+            : new FontIcon { Glyph = item.Glyph, FontSize = 15 };
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        icon.HorizontalAlignment = HorizontalAlignment.Left;
+        if (icon is FontIcon glyph && item.Kind == NavKind.Notebook && item.Color != 0)
+            glyph.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, (byte)(item.Color >> 16), (byte)(item.Color >> 8), (byte)item.Color));
         Grid.SetColumn(icon, 1);
         row.Children.Add(icon);
 
