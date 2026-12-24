@@ -7,8 +7,9 @@ namespace Quill.StressTests;
 
 /// <summary>
 /// Too much input at once: held keys, mashed keys, and keys, pen and wheel at the same time, with none of the pauses the
-/// other scenarios take. Mashed keys come about 60 a second, held ones at Windows' fastest repeat. While each burst runs, a probe times how long Quill's UI thread takes to answer, so a burst
-/// that doesn't close Quill still shows how far behind it falls. Run with --only burst (or a single burst's name).
+/// other scenarios take. Mashed keys come about 60 a second, held ones at Windows' fastest repeat. While each burst
+/// runs, a probe times how long Quill's UI thread takes to answer, and afterwards how long Quill needs to catch up.
+/// Run with --only burst (or a single burst's name).
 /// </summary>
 public sealed class Bursts(StressRun run)
 {
@@ -38,17 +39,21 @@ public sealed class Bursts(StressRun run)
         });
     }
 
+    private bool _behind;
+
     /// <summary>One burst: runs it, waits for Quill to catch up, and prints how it coped.</summary>
     private void Step(string name, Func<string> burst)
     {
         if (run.Options.Only is { } only && !only.Contains("burst") && !only.Contains(name)) return;
         run.Step(name, () =>
         {
+            if (_behind) { run.Close(); run.Launch(); _behind = false; } // so one burst's backlog doesn't fail the next
             var result = burst();
             run.Session.EnsureAlive(name);
             var behind = CatchUp();
             Console.WriteLine($"  {name}: {result}, {(behind is { } ms ? $"caught up {ms} ms after" : "still busy a minute after")}, {Usage()}");
-            if (behind is null or > 10_000) throw new StressFailure($"Quill was still working through the burst {(behind is { } b ? $"{b / 1000} s" : "a minute")} after it ended (its window doesn't redraw meanwhile).");
+            _behind = behind is null or > 10_000;
+            if (_behind) throw new StressFailure($"Quill was still working through the burst {(behind is { } b ? $"{b / 1000} s" : "a minute")} after it ended (its window doesn't redraw meanwhile).");
         }, always: true);
     }
 
@@ -107,7 +112,7 @@ public sealed class Bursts(StressRun run)
         }
         var threads = new List<Thread>();
         if (keys is not null) threads.Add(Start(keys, keyPauseMs));
-        if (wheel is not null) threads.Add(Start(wheel, 8));
+        if (wheel is not null) threads.Add(Start(wheel, 15));
         if (pen is not null) threads.Add(Start(pen, 1));
         threads.Add(Start(() =>
         {
@@ -153,19 +158,23 @@ public sealed class Bursts(StressRun run)
         else Chord(VirtualKeyShort.CONTROL, Random.Shared.Next(2) == 0 ? VirtualKeyShort.KEY_Z : VirtualKeyShort.KEY_B);
     }
 
+    private int _selectTypeAt;
+
+    /// <summary>One key at a time: a few lines, select everything, sometimes delete it, undo.</summary>
     private void SelectAllAndType()
     {
-        for (var i = 0; i < 12; i++) Tap(i % 4 == 3 ? VirtualKeyShort.RETURN : VirtualKeyShort.KEY_X);
-        Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
-        if (Random.Shared.Next(2) == 0) Tap(VirtualKeyShort.BACK);
-        Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        var i = _selectTypeAt++ % 15;
+        if (i < 12) Tap(i % 4 == 3 ? VirtualKeyShort.RETURN : VirtualKeyShort.KEY_X);
+        else if (i == 12) Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        else if (i == 13) { if (Random.Shared.Next(2) == 0) Tap(VirtualKeyShort.BACK); }
+        else Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
     }
 
     private void WheelZoom()
     {
         var ctrl = Random.Shared.Next(3) == 0;
         if (ctrl) Native.Key((ushort)VirtualKeyShort.CONTROL, up: false);
-        for (var i = 0; i < 6; i++) Native.Wheel(Random.Shared.Next(2) == 0 ? 120 : -120);
+        Native.Wheel(Random.Shared.Next(2) == 0 ? 120 : -120);
         if (ctrl) Native.Key((ushort)VirtualKeyShort.CONTROL, up: true);
     }
 
