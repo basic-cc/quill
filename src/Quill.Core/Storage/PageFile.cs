@@ -93,7 +93,6 @@ public static class PageFile
                     w.WriteString("image", b.ImagePath);
                     w.WriteNumber("imageWidth", b.ImageWidth);
                     w.WriteNumber("imageHeight", b.ImageHeight);
-                    if (b.DisplayWidth > 0) w.WriteNumber("displayWidth", Math.Round(b.DisplayWidth, 2));
                 }
                 w.WriteEndObject();
             }
@@ -144,7 +143,6 @@ public static class PageFile
                         ImagePath = Str(el, "image"),
                         ImageWidth = Num(el, "imageWidth", 0),
                         ImageHeight = Num(el, "imageHeight", 0),
-                        DisplayWidth = Math.Max(0, Num(el, "displayWidth", 0)),
                     };
                     b.Height = Num(el, "height", b.Height);
                     b.LineSpacing = Math.Clamp(Num(el, "lineSpacing", 1), 0.5, 4);

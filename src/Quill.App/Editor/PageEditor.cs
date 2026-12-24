@@ -33,7 +33,7 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge, PictureSize }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
@@ -296,7 +296,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _blocksPanel = new StackPanel { Spacing = 0 };
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
         _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
-        _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        _bottomSpacer = new Border { Height = 420, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
         _column = new Grid { Width = PageLayout.ContentWidth, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(0, 12, 0, 0) };
@@ -776,8 +776,6 @@ public sealed class PageEditor : Grid, IBlockHost
         _deletingBlocks.Clear();
         _inkBorder = null;
         _dragGroup = null;
-        _pictureDrag = null;
-        _bottomSpacer.Height = SpacerHeight;
         _hoverArea = null;
         _edgeDrag = null;
         _areaCache = null;
@@ -1853,12 +1851,6 @@ public sealed class PageEditor : Grid, IBlockHost
             Item(null, "Clear ink", "", () => ClearInk(ink));
             Item(null, "Trim empty space", "\uE7A8", () => TrimInk(ink));
         }
-        if (view is IPictureView { SizeHandle: not null } picture)
-        {
-            var sizes = new MenuFlyoutSubItem { Text = "Resize", Icon = new FontIcon { Glyph = "\uE740" } };
-            AddPictureSizes(sizes.Items, picture);
-            menu.Items.Add(sizes);
-        }
         Item(null, "Add text below", "", () => InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true));
         Item(null, "Add drawing area below", "", () =>
         {
@@ -2013,157 +2005,6 @@ public sealed class PageEditor : Grid, IBlockHost
         MarkDirty();
     }
 
-    // =====================================================================================  resizing pictures and PDF pages
-
-    private const double SpacerHeight = 420;
-
-    /// <summary>The picture being resized by its corner, where in the picture it was grabbed, and its height then.</summary>
-    private sealed record PictureDrag(PictureResize Resize, Point Grab, double StartHeight);
-    private PictureDrag? _pictureDrag;
-    private IPictureView? _penPicture;
-
-    /// <summary>The picture whose corner dot is under <paramref name="p"/> (column coordinates), for the pen.</summary>
-    private IPictureView? PictureHandleAt(StrokePoint p)
-    {
-        foreach (var v in _views.OfType<IPictureView>())
-            if (v.SizeHandle is { ActualWidth: > 0 } h && BoundsInColumn(h).Contains(new Point(p.X, p.Y))) return v;
-        return null;
-    }
-
-    /// <summary>
-    /// Top left corner of a picture in the column, by the layout the write-over ink matches now: the blocks may not
-    /// have been laid out again yet after the last change.
-    /// </summary>
-    private (float X, float Y) PictureOrigin(IPictureView view)
-    {
-        var m = view.Element.Margin;
-        foreach (var a in _inkAnchors.Layout ?? [])
-            if (a.Id == view.Block.Id) return ((float)m.Left, (float)(a.Slot.Top + m.Top));
-        var r = BoundsInColumn(view.Element);
-        return ((float)r.Left, (float)r.Top);
-    }
-
-    /// <summary>Takes note of a picture's size and the ink on it, ready to resize. Null while the picture isn't showing.</summary>
-    private PictureResize? NewPictureResize(IPictureView view)
-    {
-        if (_page is null || IndexOf(view) < 0 || !PictureSize.CanResize(view.Block)) return null;
-        double w = view.PictureWidth, h = view.PictureHeight;
-        if (w <= 0 || h <= 0) return null;
-        ReconcileInk();
-        var (x, y) = PictureOrigin(view);
-        var area = new RectF(x, y, (float)w, (float)h);
-        return new PictureResize(view.Block, w, _page.Annotations.Where(s => InkGeometry.IsMostlyInside(s, area)), x, y);
-    }
-
-    /// <summary>Shows a picture <paramref name="width"/> DIPs wide, or as it was before the resize when null.</summary>
-    private void SetPictureWidth(PictureResize resize, double? width)
-    {
-        if (ViewFor(resize.Block) is not IPictureView view) return;
-        ReconcileInk();
-        var (x, y) = PictureOrigin(view);
-        if (width is { } w) resize.Apply(w, x, y);
-        else resize.Revert(x, y);
-        view.ApplyPictureSize();
-        _overlay.Invalidate();
-    }
-
-    public bool BeginPictureResize(IPictureView view, PointerRoutedEventArgs e) =>
-        BeginPictureResize(view, e.GetCurrentPoint(_column).Position);
-
-    private bool BeginPictureResize(IPictureView view, Point at)
-    {
-        if (_pictureDrag is not null) EndPictureResize();
-        ClearSelection();
-        if (NewPictureResize(view) is not { } resize) return false;
-        var r = BoundsInColumn(view.Element);
-        _pictureDrag = new PictureDrag(resize, new Point(at.X - r.Left, at.Y - r.Top), view.PictureHeight);
-        return true;
-    }
-
-    public void ContinuePictureResize(PointerRoutedEventArgs e) => ContinuePictureResize(e.GetCurrentPoint(_column).Position);
-
-    private void ContinuePictureResize(Point at)
-    {
-        if (_pictureDrag is not { } d || ViewFor(d.Resize.Block) is not IPictureView view) return;
-        var r = BoundsInColumn(view.Element);
-        // The proportions stay, so follow whichever direction the pointer went furthest in.
-        var dx = (at.X - r.Left - d.Grab.X) / d.Resize.StartWidth;
-        var dy = (at.Y - r.Top - d.Grab.Y) / d.StartHeight;
-        var scale = 1 + (Math.Abs(dx) >= Math.Abs(dy) ? dx : dy);
-        SetPictureWidth(d.Resize, d.Resize.StartWidth * scale);
-        // Keep the page as long as it was while the picture shrinks: near the end of the page it would otherwise
-        // scroll up under the pointer, which would shrink the picture further.
-        var height = d.StartHeight * d.Resize.Block.DisplayWidth / d.Resize.StartWidth;
-        _bottomSpacer.Height = SpacerHeight + Math.Max(0, d.StartHeight - height);
-    }
-
-    public void EndPictureResize()
-    {
-        var d = _pictureDrag;
-        _pictureDrag = null;
-        _bottomSpacer.Height = SpacerHeight;
-        if (d is null) return;
-        var width = d.Resize.Block.DisplayWidth;
-        if (Math.Abs(width - d.Resize.StartWidth) < 0.5) { SetPictureWidth(d.Resize, null); return; }
-        CommitPictureSizes([(d.Resize, width)]);
-    }
-
-    /// <summary>Applies sizes to one or more pictures as one undo step.</summary>
-    private void CommitPictureSizes(List<(PictureResize Resize, double Width)> sizes)
-    {
-        if (sizes.Count == 0) return;
-        void Set(bool apply)
-        {
-            ClearSelection();
-            foreach (var (resize, width) in sizes) SetPictureWidth(resize, apply ? width : null);
-            MarkDirty();
-        }
-        Set(true);
-        Undo.Push(() => Set(false), () => Set(true));
-        FocusInk();
-    }
-
-    public void ShowPictureSizes(IPictureView view)
-    {
-        if (view.SizeHandle is not { } handle) return;
-        var menu = new MenuFlyout();
-        AddPictureSizes(menu.Items, view);
-        menu.ShowAt(handle);
-    }
-
-    private void AddPictureSizes(IList<MenuFlyoutItemBase> items, IPictureView view)
-    {
-        void Item(string text, Action click)
-        {
-            var it = new MenuFlyoutItem { Text = text };
-            it.Click += (_, _) => click();
-            items.Add(it);
-        }
-        void Resize(double width)
-        {
-            if (NewPictureResize(view) is { } r && Math.Abs(r.StartWidth - PictureSize.Clamp(view.Block, width)) >= 0.5)
-                CommitPictureSizes([(r, width)]);
-        }
-        var full = PictureSize.MaxWidth(view.Block);
-        Item("Small (25%)", () => Resize(full * 0.25));
-        Item("Medium (50%)", () => Resize(full * 0.5));
-        Item("Large (75%)", () => Resize(full * 0.75));
-        Item("Full width", () => Resize(full));
-        var natural = view.Block.ImageWidth;
-        if (view is ImageBlockView && natural > 0 && natural < full) Item("Original size", () => Resize(natural));
-        if (view is InkBlockView && _views.Count(v => v is InkBlockView { SizeHandle: not null }) > 1)
-        {
-            items.Add(new MenuFlyoutSeparator());
-            Item("Use this size for all PDF pages", () =>
-            {
-                var width = view.PictureWidth;
-                CommitPictureSizes(_views.OfType<InkBlockView>()
-                    .Where(v => v.SizeHandle is not null && Math.Abs(v.PictureWidth - width) >= 0.5)
-                    .Select(v => NewPictureResize(v)).OfType<PictureResize>().Select(r => (r, width)).ToList());
-            });
-        }
-    }
-
     private static bool IsInGrip(object? source)
     {
         for (var d = source as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
@@ -2264,15 +2105,6 @@ public sealed class PageEditor : Grid, IBlockHost
             Capture(e, pp);
             _gesture = Gesture.AreaEdge;
             BeginAreaEdge(edgeTop);
-            e.Handled = true;
-            return;
-        }
-        if (PictureHandleAt(p) is { } pictureView)
-        {
-            Capture(e, pp);
-            _gesture = Gesture.PictureSize;
-            _penPicture = pictureView;
-            _penGripStart = pp.Position;
             e.Handled = true;
             return;
         }
@@ -2725,8 +2557,9 @@ public sealed class PageEditor : Grid, IBlockHost
         if (Tools.WriteOverText) return false;
         foreach (var v in _views.OfType<InkBlockView>())
         {
+            if (v.AdaptiveInk) continue;
             var r = BoundsInColumn(v);
-            if (p.Y >= r.Top && p.Y <= r.Bottom) return !v.AdaptsInkAt((float)(p.X - r.Left), (float)(p.Y - r.Top));
+            if (p.Y >= r.Top && p.Y <= r.Bottom) return true;
         }
         return false;
     }
@@ -2737,14 +2570,6 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_gesture == Gesture.AreaEdge)
         {
             DragAreaEdge(e.GetCurrentPoint(_column).Position.Y);
-            return;
-        }
-        if (_gesture == Gesture.PictureSize)
-        {
-            var to = e.GetCurrentPoint(_column).Position;
-            if (_pictureDrag is null && _penPicture is not null && (Math.Abs(to.X - _penGripStart.X) >= 4 || Math.Abs(to.Y - _penGripStart.Y) >= 4))
-                BeginPictureResize(_penPicture, _penGripStart);
-            ContinuePictureResize(to);
             return;
         }
         if (_gesture == Gesture.BlockDrag)
@@ -3254,11 +3079,6 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             case Gesture.AreaEdge:
                 EndAreaEdge();
-                break;
-            case Gesture.PictureSize:
-                if (_pictureDrag is not null) EndPictureResize();
-                else if (_penPicture is { } tappedPicture && IndexOf(tappedPicture) >= 0) ShowPictureSizes(tappedPicture);
-                _penPicture = null;
                 break;
             case Gesture.BlockDrag:
                 if (_penGripMoved) EndBlockDrag();

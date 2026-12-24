@@ -42,12 +42,6 @@ public interface IBlockHost
     void ContinueBlockDrag(PointerRoutedEventArgs e);
     /// <summary>Drops the dragged block at the marked spot.</summary>
     void EndBlockDrag();
-    /// <summary>A picture's corner started dragging (mouse or touch). False if it can't be resized now.</summary>
-    bool BeginPictureResize(IPictureView view, PointerRoutedEventArgs e);
-    void ContinuePictureResize(PointerRoutedEventArgs e);
-    void EndPictureResize();
-    /// <summary>Opens the menu of set sizes at a picture's corner.</summary>
-    void ShowPictureSizes(IPictureView view);
     /// <summary>Runs a block-level "/" command (turn into, divider, drawing area). The "/query" text is already removed.</summary>
     void ApplySlashCommand(TextBlockView view, SlashCommand command);
     /// <summary>Moves the caret to the start of the next text block, adding a paragraph if there isn't one.</summary>
