@@ -505,15 +505,28 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(800);
         Ui.Invoke(settings);
         Thread.Sleep(500);
-        if (run.Session.Find(cf => cf.ByName("Pop out the notebook explorer")) is { } pop)
-        {
-            Ui.Invoke(pop);
-            Thread.Sleep(800);
-            if (run.Session.Find(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Back to the page").Or(cf.ByName("Back to Home")))) is { } back) Ui.Invoke(back);
-            Thread.Sleep(500);
-        }
+        // Hide the floating sidebar with the button beside search, then bring it back from the corner.
+        run.Screenshot($"sidebar-r{run.Round}");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("HideSidebarButton"), TimeSpan.FromSeconds(5), "the hide-sidebar button"));
+        Thread.Sleep(500);
+        if (Showing("NewButton")) throw new StressFailure("The sidebar is still showing after hiding it.");
+        run.Screenshot($"sidebar-hidden-r{run.Round}");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ShowSidebarButton"), TimeSpan.FromSeconds(5), "the show-sidebar button"));
+        Thread.Sleep(500);
+        if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back.");
+        // The expanded explorer takes the whole window, and closing it brings the sidebar back.
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ExpandButton"), TimeSpan.FromSeconds(5), "the expand button"));
+        Thread.Sleep(1200);
+        if (Showing("NewButton")) throw new StressFailure("The sidebar is showing over the expanded explorer.");
+        run.Screenshot($"explorer-r{run.Round}");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ExplorerClose"), TimeSpan.FromSeconds(5), "the explorer's close button"));
+        Thread.Sleep(500);
+        if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back after closing the explorer.");
         if (_page is not null) Ui.OpenPage(run, _page);
     }
+
+    private bool Showing(string automationId) =>
+        run.Session.Find(cf => cf.ByAutomationId(automationId)) is { } e && !e.Offscreen();
 
     // ------------------------------------------------------------------ export
 

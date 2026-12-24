@@ -624,6 +624,7 @@ public sealed class NotebookStore : IDisposable
             tx.Commit();
             _pages[page.Id] = new PageEntry(header, file);
             if (StampOf(file) is { } saved) _known[page.Id] = saved;
+            if (WritePreviews && preview) PreviewChanged?.Invoke(page.Id);
 
             if (conflictTitle is not null)
             {
@@ -750,9 +751,40 @@ public sealed class NotebookStore : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
             _stalePreviews.Remove(pageId);
             _freshPreviews[pageId] = preview;
-            return true;
         }
+        PreviewChanged?.Invoke(pageId);
+        return true;
     }
+
+    /// <summary>
+    /// The page's preview picture (PNG) for showing in the app: the one stored in its file, or a freshly drawn one if the
+    /// file has none yet. Null if the page is gone, can't be drawn, or is only in the cloud (reading it would download
+    /// it). Safe to call in the background.
+    /// </summary>
+    public byte[]? GetPreview(string pageId)
+    {
+        string file;
+        lock (_lock)
+        {
+            if (!_pages.TryGetValue(pageId, out var entry)) return null;
+            file = entry.File;
+        }
+        try
+        {
+            if (!File.Exists(file) || IsCloudOnly(File.GetAttributes(file))) return null;
+            // Shared for delete too, so a save that swaps the file in meanwhile isn't blocked.
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                if (PageFile.ReadPreview(stream) is { } stored) return stored;
+            return RenderPreview(PageFile.Deserialize(File.ReadAllBytes(file)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>
+    /// A new preview picture was written for this page (its id). Raised on whichever thread wrote it, so handlers must
+    /// return quickly and not call back into the store.
+    /// </summary>
+    public event Action<string>? PreviewChanged;
 
     /// <summary>Called when a page preview couldn't be drawn (for logging).</summary>
     public Action<Exception>? PreviewError { get; set; }
@@ -797,6 +829,7 @@ public sealed class NotebookStore : IDisposable
                     if (known && StampOf(file) is { } st) _known[id] = st;
                     updated++;
                 }
+                PreviewChanged?.Invoke(id);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {

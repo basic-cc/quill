@@ -999,7 +999,7 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Draws the preview pictures of pages saved since their last one, on a background thread.</summary>
-    private void RefreshPreviewsInBackground()
+    public void RefreshPreviewsInBackground()
     {
         var store = App.Library.Store;
         if (store.StalePreviews().Count == 0) return;
@@ -1010,6 +1010,20 @@ public sealed class PageEditor : Grid, IBlockHost
             catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
             finally { Volatile.Write(ref _previewRunning, 0); }
         });
+    }
+
+    /// <summary>
+    /// Keeps the page clear of what floats over the window's left edge. The paper and the formatting bar's band still
+    /// run underneath to the edge.
+    /// </summary>
+    /// <param name="panel">Width taken by the floating sidebar (0 when hidden).</param>
+    /// <param name="corner">Width taken by the show-sidebar button, which only the formatting bar has to avoid.</param>
+    public void SetLeftInset(double panel, double corner)
+    {
+        Padding = new Thickness(panel, 0, 0, 0);
+        _formatBar.Margin = _emptyState.Margin = new Thickness(-panel, 0, 0, 0);
+        _formatBar.SetLeftInset(panel + corner);
+        _emptyState.Padding = new Thickness(panel, 0, 0, 0);
     }
 
     /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>

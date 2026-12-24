@@ -41,13 +41,25 @@ public sealed class MainWindow : Window
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
 
+    private const double SidebarWidth = 300, SidebarGap = 10;
+    /// <summary>Room the show-sidebar button takes in the corner.</summary>
+    private const double SidebarButtonSpace = 44;
+    /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
+    private const double SidebarOverlapWidth = 900;
+
     private enum View { Home, Editor, Explorer, Settings }
 
     private readonly Grid _root = new();
     private readonly TitleBar _titleBar;
     private readonly Button _popOutButton;
+    /// <summary>The floating panel over the left edge: search, Home, the notebook tree and New.</summary>
     private readonly Grid _sidebar;
-    private readonly NavTree _tree = new();
+    /// <summary>Shown in the corner while the sidebar is hidden, to bring it back.</summary>
+    private readonly Button _showSidebarButton;
+    private readonly Grid _body;
+    private readonly StackPanel _bars;
+    private bool _sidebarOpen = true;
+    private readonly NavTree _tree = new(App.Library.Store);
     private readonly Grid _homeRow;
     private readonly TextBlock _homeLabel = new() { Text = "Home", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly AutoSuggestBox _search;
@@ -86,7 +98,9 @@ public sealed class MainWindow : Window
         _editor.TitleChanged += p => _tree.UpdateTitle(p.Id, p.Title);
         _editor.Message += ShowMessage;
 
-        _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
+        var explorerSearch = BuildSearchBox();
+        explorerSearch.Width = 260;
+        _explorer = new ExplorerView(App.Library.Store, explorerSearch, BuildExplorerNewButton()) { Visibility = Visibility.Collapsed };
         _explorer.PageOpened += item => { OpenPage(item.Id); ShowView(View.Editor); };
         _explorer.ItemContextRequested += ShowContextMenu;
         _explorer.OpenLocationRequested += OpenLocation;
@@ -106,37 +120,36 @@ public sealed class MainWindow : Window
         _home.PageOpened += id => { OpenPage(id); ShowView(View.Editor); };
         _home.Message += ShowMessage;
 
-        // ---------------- title bar: modern caption buttons and the sidebar toggle (the pop-out arrow sits beside search)
+        // ---------------- title bar: modern caption buttons (the sidebar toggle and the expand arrow sit beside search)
         _popOutButton = new Button
         {
             Content = new FontIcon { Glyph = "", FontSize = 14 },
             Padding = new Thickness(9, 7, 9, 7),
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        ToolTipService.SetToolTip(_popOutButton, "Pop out the notebook explorer");
-        _popOutButton.Click += (_, _) => ShowView(_view == View.Explorer ? _backView : View.Explorer);
+        ToolTipService.SetToolTip(_popOutButton, ExpandTip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_popOutButton, "ExpandButton");
+        _popOutButton.Click += (_, _) => ShowView(View.Explorer);
 
         _titleBar = new TitleBar
         {
             Title = "Quill",
-            IsPaneToggleButtonVisible = true,
+            IsPaneToggleButtonVisible = false,
             IsBackButtonVisible = false,
             Height = 48,
         };
-        _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(_titleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         // ---------------- sidebar
-        _search = new AutoSuggestBox
-        {
-            PlaceholderText = "Search notes and handwriting",
-            QueryIcon = new SymbolIcon(Symbol.Find),
-            Margin = new Thickness(12, 4, 12, 8),
-        };
-        _search.TextChanged += OnSearchTextChanged;
-        _search.QuerySubmitted += OnSearchSubmitted;
+        _search = BuildSearchBox();
+        var hideSidebarButton = SidebarToggle("Hide sidebar", "HideSidebarButton", () => SetSidebarOpen(false));
+        _showSidebarButton = SidebarToggle("Show sidebar", "ShowSidebarButton", () => SetSidebarOpen(true));
+        _showSidebarButton.HorizontalAlignment = HorizontalAlignment.Left;
+        _showSidebarButton.VerticalAlignment = VerticalAlignment.Top;
+        _showSidebarButton.Margin = new Thickness(SidebarGap, 4, 0, 0);
+        _showSidebarButton.Visibility = Visibility.Collapsed;
 
         _homeRow = BuildHomeRow();
 
@@ -206,23 +219,28 @@ public sealed class MainWindow : Window
 
         _sidebar = new Grid
         {
-            Width = 290,
-            Background = Palette.Get("LayerFillColorDefaultBrush"),
+            Width = SidebarWidth,
+            Margin = new Thickness(SidebarGap, 6, 0, SidebarGap),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"),
             BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(0, 1, 1, 0),
-            CornerRadius = new CornerRadius(0, 8, 0, 0),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Shadow = new ThemeShadow(),
+            Translation = new System.Numerics.Vector3(0, 0, 32),
             RenderTransform = new TranslateTransform(),
         };
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _search.Margin = new Thickness(0);
-        var searchRow = new Grid { Margin = new Thickness(12, 12, 12, 6), ColumnSpacing = 6 };
+        var searchRow = new Grid { Margin = new Thickness(8, 10, 10, 6), ColumnSpacing = 6 };
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        searchRow.Children.Add(_search);
-        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 1);
+        searchRow.Children.Add(hideSidebarButton);
+        searchRow.Children.Add(_search); Grid.SetColumn(_search, 1);
+        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 2);
         _sidebar.Children.Add(searchRow);
         _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
         var treeScroll = new ScrollViewer { Content = _tree };
@@ -238,20 +256,18 @@ public sealed class MainWindow : Window
         var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var bars = new StackPanel { Children = { _updateBar, _info } };
-        content.Children.Add(bars);
+        _bars = new StackPanel { Children = { _updateBar, _info } };
+        content.Children.Add(_bars);
         content.Children.Add(host); Grid.SetRow(host, 1);
 
-        var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.Children.Add(_sidebar);
-        body.Children.Add(content); Grid.SetColumn(content, 1);
+        // The sidebar floats over the content, which runs to the window's edge underneath and keeps clear of it.
+        _body = new Grid { Children = { content, _showSidebarButton, _sidebar } };
+        _body.SizeChanged += (_, _) => UpdateSidebarLayout();
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _root.Children.Add(_titleBar);
-        _root.Children.Add(body); Grid.SetRow(body, 1);
+        _root.Children.Add(_body); Grid.SetRow(_body, 1);
         _root.Background = Palette.WindowBackground; // solid slate in light mode, Mica shows through in dark mode
         Content = _root;
 
@@ -259,7 +275,8 @@ public sealed class MainWindow : Window
         _root.ActualThemeChanged += (_, _) => { Palette.Apply(_root.ActualTheme == ElementTheme.Dark); UpdateCaptionButtonColors(); };
         _root.Loaded += (_, _) => Palette.Apply(_root.ActualTheme == ElementTheme.Dark);
         UpdateCaptionButtonColors();
-        if (App.Library.Store.GetSetting(SidebarSetting) == "0") SetSidebarOpen(false, animate: false);
+        _sidebarOpen = App.Library.Store.GetSetting(SidebarSetting) != "0";
+        UpdateSidebarLayout();
 
         _infoTimer = dq.CreateTimer();
         _infoTimer.Interval = TimeSpan.FromSeconds(7);
@@ -338,15 +355,19 @@ public sealed class MainWindow : Window
 
     private void ShowView(View view, bool animate = true)
     {
-        if (view != View.Editor) _editor.Save();
+        if (view != View.Editor)
+        {
+            _editor.Save();
+            _editor.RefreshPreviewsInBackground(); // so the page's thumbnail shows what was just written
+        }
         _view = view;
+        UpdateSidebarLayout();
         if (view is View.Home or View.Editor) _backView = view;
         _home.Visibility = view == View.Home ? Visibility.Visible : Visibility.Collapsed;
         _editor.Visibility = view == View.Editor ? Visibility.Visible : Visibility.Collapsed;
         _explorer.Visibility = view == View.Explorer ? Visibility.Visible : Visibility.Collapsed;
         _settings.Visibility = view == View.Settings ? Visibility.Visible : Visibility.Collapsed;
-        ((FontIcon)_popOutButton.Content).Glyph = view == View.Explorer ? "" : "";
-        ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? (_backView == View.Home ? "Back to Home" : "Back to the page") : "Pop out the notebook explorer");
+        _explorer.CloseTip = _backView == View.Home ? "Back to Home" : "Back to the page";
         _homeRow.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
         if (view == View.Home) _home.Refresh();
 
@@ -362,11 +383,69 @@ public sealed class MainWindow : Window
         if (animate) Animate(shown, fromX: 0, fromY: 24);
     }
 
-    private void SetSidebarOpen(bool open, bool animate = true)
+    private const string ExpandTip = "Expand to full window";
+
+    private bool SidebarCoversPage => _body.ActualWidth is > 0 and < SidebarOverlapWidth;
+
+    /// <param name="remember">False when it only gets out of the way, so Quill still opens with it next time.</param>
+    private void SetSidebarOpen(bool open, bool remember = true)
     {
+        _sidebarOpen = open;
+        if (remember) App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
+        UpdateSidebarLayout();
+        if (open) Animate(_sidebar, fromX: -48, fromY: 0);
+    }
+
+    /// <summary>
+    /// Shows the sidebar or the button that brings it back, and keeps the page, Home and Settings clear of them. The
+    /// expanded explorer has the whole window to itself.
+    /// </summary>
+    private void UpdateSidebarLayout()
+    {
+        var full = _view == View.Explorer;
+        var open = _sidebarOpen && !full;
         _sidebar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
-        if (open && animate) Animate(_sidebar, fromX: -48, fromY: 0);
+        _showSidebarButton.Visibility = open || full ? Visibility.Collapsed : Visibility.Visible;
+
+        var panel = open && !SidebarCoversPage ? SidebarGap + SidebarWidth + 6 : 0;
+        var corner = open || full ? 0 : SidebarButtonSpace;
+        _editor.SetLeftInset(panel, corner);
+        _home.Padding = _settings.Padding = _bars.Padding = new Thickness(panel + corner, 0, 0, 0);
+    }
+
+    private static Button SidebarToggle(string tip, string automationId, Action click)
+    {
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE700", FontSize = 14 }, Padding = new Thickness(9, 7, 9, 7),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+        };
+        ToolTipService.SetToolTip(b, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(b, automationId);
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    private AutoSuggestBox BuildSearchBox()
+    {
+        var box = new AutoSuggestBox { PlaceholderText = "Search notes and handwriting", QueryIcon = new SymbolIcon(Symbol.Find) };
+        box.TextChanged += OnSearchTextChanged;
+        box.QuerySubmitted += OnSearchSubmitted;
+        return box;
+    }
+
+    /// <summary>New and import for the expanded explorer, which hides the sidebar and its New button.</summary>
+    private DropDownButton BuildExplorerNewButton()
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        AddItem(menu, "New page", "\uE8A5", async () => await NewPageAsync());
+        AddItem(menu, "New notebook", "\uE82D", async () => await NewNotebookAsync());
+        AddItem(menu, "New folder", "\uE8F4", async () => await NewSectionAsync(null));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        AddItem(menu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
+        AddItem(menu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
+        return new DropDownButton { Content = "New", Flyout = menu };
     }
 
     /// <summary>A short slide-and-fade in, like Windows 11's own panes.</summary>
@@ -621,15 +700,14 @@ public sealed class MainWindow : Window
             case NavKind.Page:
                 OpenPage(item.Id);
                 ShowView(View.Editor);
+                if (SidebarCoversPage) SetSidebarOpen(false, remember: false);
                 break;
             case NavKind.Section:
                 _currentSectionId = item.Id;
                 _currentNotebookId = App.Library.Store.GetSection(item.Id)?.NotebookId;
-                if (_view == View.Explorer) _explorer.Show(item);
                 break;
             default:
                 _currentNotebookId = item.Id;
-                if (_view == View.Explorer) _explorer.Show(item);
                 break;
         }
     }
@@ -996,6 +1074,7 @@ public sealed class MainWindow : Window
                   ?? App.Library.Store.Search(args.QueryText, 1).Select(r => new SearchHit(r)).FirstOrDefault();
         if (hit is null) return;
         OpenPage(hit.Result.PageId);
+        ShowView(View.Editor, animate: _view != View.Editor);
         sender.Text = "";
         sender.ItemsSource = null;
     }
@@ -1015,7 +1094,7 @@ public sealed class MainWindow : Window
             catch (Exception ex) { ShowMessage($"Couldn't import {Path.GetFileName(f)}: {ex.Message}", InfoBarSeverity.Error); }
         }
         BuildTree();
-        if (last is not null) OpenPage(last.Id);
+        if (last is not null) { OpenPage(last.Id); ShowView(View.Editor); }
         ShowMessage($"Imported {files.Count} file(s).");
     }
 
@@ -1038,6 +1117,7 @@ public sealed class MainWindow : Window
             var page = await PdfImporter.ImportAsync(files[0], section, pages);
             BuildTree();
             OpenPage(page.Id);
+            ShowView(View.Editor);
             ShowMessage($"Imported {page.Blocks.Count} PDF page(s). Write on them with your pen.");
         }
         catch (Exception ex)

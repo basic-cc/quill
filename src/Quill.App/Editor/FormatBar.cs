@@ -46,6 +46,8 @@ public sealed class FormatBar : UserControl
     private FormatState? _state;
     private bool _syncing;
 
+    private readonly Border _band;
+
     public FormatBar(PageEditor editor)
     {
         _editor = editor;
@@ -183,7 +185,7 @@ public sealed class FormatBar : UserControl
                 _clear,
             },
         };
-        Content = new Border
+        Content = _band = new Border
         {
             // Grey like the title bar and sidebar in light mode, so the bar reads as part of the window and not the
             // page; see-through (Mica) in dark mode.
@@ -204,6 +206,9 @@ public sealed class FormatBar : UserControl
         OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) };
         Update(null);
     }
+
+    /// <summary>Moves the buttons clear of whatever floats over the bar's left end.</summary>
+    public void SetLeftInset(double inset) => _band.Padding = new Thickness(8 + inset, 4, 8, 4);
 
     public bool IsHiddenForPen { get; private set; }
 
