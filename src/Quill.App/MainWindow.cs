@@ -187,6 +187,7 @@ public sealed class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Stretch, Flyout = importMenu,
         };
         ToolTipService.SetToolTip(importButton, "Import PDF or Markdown");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(importButton, "ImportButton");
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");

@@ -1044,6 +1044,7 @@ public sealed class PageEditor : Grid, IBlockHost
         v.SelectAllRequested += SelectAllIn;
         v.CombineRequested += CombineWithAbove;
         v.ExpandRequested += ExpandInk;
+        v.ExportPdfRequested += (view, choose) => _ = ExportPdfPagesAsync(view, choose);
         v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
         return v;
     }
@@ -1123,6 +1124,52 @@ public sealed class PageEditor : Grid, IBlockHost
         Set(newH);
         Undo.Push(() => Set(oldH), () => Set(newH));
         FocusInk();
+    }
+
+    /// <summary>
+    /// Saves the PDF page behind a drawing area as a PDF with the writing on it; with <paramref name="choose"/>, you
+    /// first pick which of the pages that were imported together with it.
+    /// </summary>
+    private async Task ExportPdfPagesAsync(InkBlockView ink, bool choose)
+    {
+        if (_page is not { } page || App.Window is null) return;
+        try
+        {
+            SaveInkLayout();
+            // A copy, so writing on while the file is being made can't get in its way.
+            var copy = new Page
+            {
+                Id = page.Id, Title = page.Title,
+                Blocks = _views.Select(v => v.Block.Clone(newId: false)).ToList(),
+                Annotations = page.Annotations.Select(s => s.Clone()).ToList(),
+            };
+            var clicked = copy.Blocks.First(b => b.Id == ink.Block.Id);
+            var group = Core.Import.PdfGroups.SameImport(copy.Blocks, clicked);
+            var source = string.IsNullOrWhiteSpace(clicked.PdfName) ? page.DisplayTitle : clicked.PdfName;
+            // The PDF's own page numbers, or 1, 2, 3… for pages imported before those were kept.
+            var numbers = group.Select((b, i) => b.PdfPath is null ? i : b.PdfPage).ToList();
+            IReadOnlyList<int> picked = [group.IndexOf(clicked)];
+            if (choose)
+            {
+                if (await Services.PdfPagePicker.PickForExportAsync(source, group, numbers, picked[0], XamlRoot) is not { } chosen) return;
+                picked = chosen;
+            }
+            var which = Core.Import.PageRanges.Format(picked.Select(i => numbers[i]));
+            var name = picked.Count == 1 ? $"{source} page {which}" : which.Length <= 40 ? $"{source} pages {which}" : $"{source} pages";
+            var file = await new Services.Dialogs(App.Window).PickSaveFileAsync(MarkdownExporter.SafeFileName(name), "PDF document", ".pdf");
+            if (file is null) return;
+            Message?.Invoke("Exporting PDF…", InfoBarSeverity.Informational);
+            await Task.Run(() => new PdfExporter(App.Library).ExportPdfPages(copy, picked.Select(i => group[i]).ToList(), file, name));
+            Message?.Invoke($"Saved {Path.GetFileName(file)}.", InfoBarSeverity.Success);
+            // UI tests (QUILL_UI_TEST=1) check the file instead: a PDF viewer opening would take the focus.
+            if (Environment.GetEnvironmentVariable("QUILL_UI_TEST") != "1")
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = file, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            App.Log("PDF page export failed: " + ex);
+            Message?.Invoke("PDF export failed: " + ex.Message, InfoBarSeverity.Error);
+        }
     }
 
     /// <summary>Saves a drawing area as an image (ink in its real colours, cropped to the drawing).</summary>
