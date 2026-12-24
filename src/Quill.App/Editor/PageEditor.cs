@@ -3991,6 +3991,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
                 Padding = new Thickness(6, 7, 6, 7), CornerRadius = new CornerRadius(6),
             };
+            AutomationProperties.SetName(b, text); // the button holds an icon and a label, which screen readers don't join up
             b.Click += (_, _) => { flyout.Hide(); a(); };
             panel.Children.Add(b);
         }
