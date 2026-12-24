@@ -572,8 +572,9 @@ public sealed class Scenarios(StressRun run)
         void More(int index, string item)
         {
             Ui.ScrollTo(run, index * 25);
-            var buttons = run.Session.FindAll(cf => cf.ByAutomationId("InkMore")).OrderBy(b => b.BoundingRectangle.Top).ToList();
-            if (buttons.Count != 5) throw new StressFailure($"Expected a More button on each of the 5 PDF pages, found {buttons.Count}.");
+            // In the page's order already. Not by position: a button that's scrolled off has an empty rectangle.
+            var buttons = run.Session.FindAll(cf => cf.ByAutomationId("InkMore"));
+            if (buttons.Length != 5) throw new StressFailure($"Expected a More button on each of the 5 PDF pages, found {buttons.Length}.");
             Ui.Invoke(buttons[index]);
             run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(5), "the More menu of a PDF page");
             Thread.Sleep(300);
@@ -611,7 +612,7 @@ public sealed class Scenarios(StressRun run)
 
         // Write on the first Beta page: above its buttons, to the left.
         Ui.ScrollTo(run, beta * 25);
-        var button = run.Session.FindAll(cf => cf.ByAutomationId("InkMore")).OrderBy(b => b.BoundingRectangle.Top).ElementAt(beta).BoundingRectangle;
+        var button = run.Session.FindAll(cf => cf.ByAutomationId("InkMore"))[beta].BoundingRectangle;
         var at = new Point(button.Left - 300, button.Top - 60);
         run.Pen.Stroke(Strokes.Line(at, new Point(at.X + 150, at.Y + 20)));
         Wait(p => Pdf(p)[beta].Strokes.Count == 1, "Writing on an imported PDF page didn't land on it.");
