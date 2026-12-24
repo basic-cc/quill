@@ -9,6 +9,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Text in imported PDFs can still be selected and searched in PDFs you export, both single pages and whole notes. This works for PDFs you import from now on; import an older one again to get it.
 - When you export a whole note, each PDF page stays on one page instead of being cut across two.
 - The buttons on a PDF page are easy to see in dark mode too.
+- Importing a file or picking a search result while on Home now opens the note, instead of leaving you on Home.
 
 ## 2026-12-15 · Select text across blocks
 - Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
