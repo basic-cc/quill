@@ -185,7 +185,7 @@ public sealed class ExplorerView : Grid
         var isPage = item.Kind == NavKind.Page;
         var tile = new Grid
         {
-            Width = 176, Height = isPage ? 270 : 148, Padding = new Thickness(14, 12, 8, 12), Tag = item, CornerRadius = new CornerRadius(8),
+            Width = isPage ? 194 : 176, Height = isPage ? 270 : 148, Padding = new Thickness(14, 12, 8, 12), Tag = item, CornerRadius = new CornerRadius(8),
             Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
             BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
         };
