@@ -749,7 +749,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 XamlRoot = XamlRoot,
                 RequestedTheme = ActualTheme,
             };
-            await dlg.ShowAsync();
+            await Services.Dialogs.ShowOneAsync(dlg);
         }
         catch (Exception ex) { App.Log("Shortcuts dialog failed: " + ex.Message); }
         finally { _shortcutsOpen = false; }
@@ -1010,6 +1010,15 @@ public sealed class PageEditor : Grid, IBlockHost
             catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
             finally { Volatile.Write(ref _previewRunning, 0); }
         });
+    }
+
+    /// <summary>For closing the app: saves, then stops everything that would touch the library later.</summary>
+    public void Shutdown()
+    {
+        Save();
+        FlushPreview();
+        foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _inkBorderTimer }) t.Stop();
+        _recognizeQueue.Clear();
     }
 
     /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>
@@ -3798,20 +3807,28 @@ public sealed class PageEditor : Grid, IBlockHost
         _recognizeTimer.Start();
     }
 
+    private bool _recognizing;
+
     private async Task RecognizeQueuedAsync()
     {
-        var blocks = _recognizeQueue.ToList();
-        _recognizeQueue.Clear();
-        foreach (var b in blocks)
+        if (_recognizing) { _recognizeTimer.Start(); return; } // the last reading isn't done: wait for the next pause
+        _recognizing = true;
+        try
         {
-            if (_page is null || !_page.Blocks.Contains(b) && ViewFor(b) is null) continue;
-            var text = await Handwriting.RecognizeAsync(b.Strokes.ToList());
-            if (text != b.Text)
+            var blocks = _recognizeQueue.ToList();
+            _recognizeQueue.Clear();
+            foreach (var b in blocks)
             {
+                if (!IsOnPage(b)) continue;
+                var text = await Handwriting.RecognizeAsync(b);
+                if (text == b.Text || !IsOnPage(b)) continue; // another page may have been opened meanwhile
                 b.Text = text; // ink blocks keep recognised text only for search
                 MarkDirty();
             }
         }
+        finally { _recognizing = false; }
+
+        bool IsOnPage(Block b) => _page is not null && (_page.Blocks.Contains(b) || ViewFor(b) is not null);
     }
 
     // =====================================================================================  overlay drawing
