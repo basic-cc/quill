@@ -23,6 +23,7 @@ public sealed class Bursts(StressRun run)
         Step("burst-select-type", () => { NewPage(); return Keys(SelectAllAndType); });
         Step("burst-wheel-zoom", () => Together(null, WheelZoom, null));
         Step("burst-pen-keys", () => { NewPage(); return Together(Mash, null, Scribble); });
+        Step("burst-pen-pauses", () => { NewPage(); return Together(Mash, null, ScribbleAndPause, TimeSpan.FromSeconds(90)); });
         Step("burst-pen-wheel", () => { NewPage(); return Together(null, WheelZoom, Scribble); });
         Step("burst-everything", () => { NewPage(); return Together(Mash, WheelZoom, Scribble); });
         Step("burst-everything-over-text", () =>
@@ -62,8 +63,8 @@ public sealed class Bursts(StressRun run)
 
     private string Keys(Action keys) => Together(keys, null, null);
 
-    /// <summary>Runs up to three kinds of input at the same time, each on its own thread, for <see cref="Length"/>.</summary>
-    private string Together(Action? keys, Action? wheel, Action? pen)
+    /// <summary>Runs up to three kinds of input at the same time, each on its own thread, for <see cref="Length"/> unless told otherwise.</summary>
+    private string Together(Action? keys, Action? wheel, Action? pen, TimeSpan? length = null)
     {
         var s = run.Session;
         var hwnd = s.Hwnd;
@@ -72,7 +73,7 @@ public sealed class Bursts(StressRun run)
         Native.MouseMove(new Point(_area.Left + _area.Width / 2, _area.Top + _area.Height / 2));
         var until = Stopwatch.StartNew();
         var worst = 0L; var total = 0L; var samples = 0; var slow = 0;
-        bool Going() => until.Elapsed < Length && !s.HasExited;
+        bool Going() => until.Elapsed < (length ?? Length) && !s.HasExited;
         Thread Start(Action act, int pauseMs)
         {
             var t = new Thread(() => { while (Going()) { act(); Thread.Sleep(pauseMs); } }) { IsBackground = true };
@@ -149,6 +150,13 @@ public sealed class Bursts(StressRun run)
         var points = new List<Point>();
         for (var i = 0; i < 40; i++) points.Add(new Point(x + i * 5, y + (int)(30 * Math.Sin(i / 3.0))));
         run.Pen.Stroke(Ui.Clamp(points, _area), Random.Shared.Next(6) == 0 ? PenEnd.Eraser : PenEnd.Tip);
+    }
+
+    /// <summary>A few strokes, then long enough for Quill to read the handwriting (2.5 s after the last stroke), while typing goes on.</summary>
+    private void ScribbleAndPause()
+    {
+        for (var i = 0; i < 6; i++) Scribble();
+        Thread.Sleep(2700);
     }
 
     private static void Tap(VirtualKeyShort key)
