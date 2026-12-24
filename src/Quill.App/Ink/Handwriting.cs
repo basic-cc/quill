@@ -12,7 +12,6 @@ public static class Handwriting
     {
         var usable = strokes.Where(s => s.Tool != StrokeTool.Highlighter && s.Points.Count > 0).ToList();
         if (usable.Count == 0) return "";
-        if (usable.Count > 0) return ""; // TEMP: comparison run without recognition
         try
         {
             var container = new InkStrokeContainer();
