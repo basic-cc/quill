@@ -258,6 +258,12 @@ public sealed class MainWindow : Window
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _bars = new StackPanel { Children = { _updateBar, _info } };
         content.Children.Add(_bars);
+        // A closed bar still takes up its margin, which left an empty strip under the title bar.
+        foreach (var bar in new[] { _updateBar, _info })
+        {
+            bar.Visibility = Visibility.Collapsed;
+            bar.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => bar.Visibility = bar.IsOpen ? Visibility.Visible : Visibility.Collapsed);
+        }
         content.Children.Add(host); Grid.SetRow(host, 1);
 
         // The sidebar floats over the content, which runs to the window's edge underneath and keeps clear of it.
