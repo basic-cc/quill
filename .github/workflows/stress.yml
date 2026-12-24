@@ -88,7 +88,6 @@ jobs:
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
-          DOTNET_GCgen0size: "80000"
         run: |
           $testArgs = @('--app', (Resolve-Path artifacts/Quill-x64/Quill.exe).Path, '--out', $env:RESULTS,
                         '--minutes', $env:MINUTES, '--rounds', $env:ROUNDS)
