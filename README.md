@@ -16,7 +16,7 @@ Type and handwrite conveniently. All local, finally on Windows.
 Or with [winget](https://learn.microsoft.com/windows/package-manager/winget/), which picks the right one for your PC:
 
 ```powershell
-winget install basic-cc.Quill
+winget install quillnote
 ```
 
 Windows 10 1809 or later.
