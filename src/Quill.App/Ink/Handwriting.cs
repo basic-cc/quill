@@ -97,5 +97,5 @@ public static class Handwriting
         for (var i = used.Count - 1; i >= 0; i--) (used[i] as IWinRTObject)?.NativeObject.Dispose();
     }
 
-    internal static TimeSpan ReleaseAfter { get; set; } = TimeSpan.Zero;
+    internal static TimeSpan ReleaseAfter { get; set; } = TimeSpan.FromSeconds(5);
 }
