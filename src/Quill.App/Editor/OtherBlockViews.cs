@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Quill.App.Ink;
 using Quill.Core.Export;
-using Quill.Core.Ink;
 using Quill.Core.Model;
 
 namespace Quill.App.Editor;
@@ -15,7 +14,7 @@ namespace Quill.App.Editor;
 /// A drawing area between text blocks. Strokes are in block coordinates (x: 0..800 DIPs, y: 0..Height).
 /// Optionally shows a background image (an imported PDF page) under the ink. Grows automatically as you write.
 /// </summary>
-public sealed class InkBlockView : Grid, IPictureView
+public sealed class InkBlockView : Grid, IBlockView
 {
     private readonly IBlockHost _host;
     private CanvasControl _canvas;
@@ -67,24 +66,8 @@ public sealed class InkBlockView : Grid, IPictureView
     /// <summary>Export the drawing as an image ("png" or "jpg").</summary>
     public event Action<InkBlockView, string>? ExportRequested;
 
-    /// <summary>
-    /// Ink on a light background (an imported PDF page) keeps its real colour in dark mode. Ink beside or below the
-    /// page is on the dark card, so it adapts. Takes the point where the ink starts, in block coordinates.
-    /// </summary>
-    public bool AdaptsInkAt(float x, float y) => _background is null || !PictureSize.IsOnPage(Block, x, y);
-
-    public PictureHandle? SizeHandle { get; }
-    public double PictureWidth => _background is null ? 0 : PictureSize.PageWidth(Block);
-    public double PictureHeight => _background is null ? 0 : BackgroundHeight;
-
-    public void ApplyPictureSize()
-    {
-        if (_background is null || SizeHandle is null) return;
-        _background.Width = PictureWidth;
-        // Placed from the right edge: a left margin reaching past this fixed-width grid would get the dot clipped away.
-        SizeHandle.Margin = new Thickness(0, Math.Max(0, PictureHeight - PictureHandle.Size + 2), PageLayout.ContentWidth - PictureWidth - PictureHandle.Outside, 0);
-        ApplyHeight();
-    }
+    /// <summary>Ink on a light background (an imported PDF page) keeps its real colour in dark mode.</summary>
+    public bool AdaptiveInk => _background is null;
 
     public InkBlockView(Block block, IBlockHost host)
     {
@@ -113,9 +96,8 @@ public sealed class InkBlockView : Grid, IPictureView
                 {
                     Source = new BitmapImage(new Uri(path)),
                     Stretch = Stretch.Uniform,
-                    HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Width = PictureSize.PageWidth(block),
+                    Width = PageLayout.ContentWidth,
                     IsHitTestVisible = false,
                 };
                 Children.Add(_background);
@@ -195,12 +177,6 @@ public sealed class InkBlockView : Grid, IPictureView
         PointerEntered += (_, _) => Handle.SetPointerOver(true);
         PointerExited += (_, _) => Handle.SetPointerOver(false);
 
-        if (_background is not null && block.ImageWidth > 0 && block.ImageHeight > 0)
-        {
-            SizeHandle = new PictureHandle(this, host) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-            Children.Add(SizeHandle);
-        }
-
         ContextRequested += (_, e) =>
         {
             _host.ShowBlockMenu(this, this);
@@ -234,7 +210,6 @@ public sealed class InkBlockView : Grid, IPictureView
             Children.Insert(i, _canvas);
         };
         ApplyHeight();
-        ApplyPictureSize();
     }
 
     private CanvasControl NewCanvas()
@@ -382,7 +357,8 @@ public sealed class InkBlockView : Grid, IPictureView
     /// <summary>Shows the + while the pointer or pen is over this area (the editor reports pen hover).</summary>
     public void SetHovered(bool hovered) => _expandButton.Opacity = hovered ? 1 : 0;
 
-    private double BackgroundHeight => PictureSize.PageHeight(Block);
+    private double BackgroundHeight =>
+        Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;
 
     public void SetHeight(double h)
     {
@@ -474,27 +450,17 @@ public sealed class InkBlockView : Grid, IPictureView
                 halo.Tool = StrokeTool.Pen;
                 InkRenderer.DrawStroke(ds, halo, adaptive: false);
             }
-            InkRenderer.DrawStroke(ds, s, adaptive: s.Points.Count == 0 || AdaptsInkAt(s.Points[0].X, s.Points[0].Y));
+            InkRenderer.DrawStroke(ds, s, adaptive: AdaptiveInk);
         }
     }
 }
 
 /// <summary>An image (pasted, inserted or imported from Markdown).</summary>
-public sealed class ImageBlockView : Grid, IPictureView
+public sealed class ImageBlockView : Grid, IBlockView
 {
-    private readonly Image? _image;
-
     public Block Block { get; }
     public FrameworkElement Element => this;
     public BlockHandle Handle { get; }
-    public PictureHandle? SizeHandle { get; }
-    public double PictureWidth => _image?.ActualWidth ?? 0;
-    public double PictureHeight => _image?.ActualHeight ?? 0;
-
-    public void ApplyPictureSize()
-    {
-        if (_image is not null) _image.Width = Block.DisplayWidth > 0 ? PictureSize.Clamp(Block, Block.DisplayWidth) : double.NaN;
-    }
 
     public ImageBlockView(Block block, IBlockHost host)
     {
@@ -504,8 +470,7 @@ public sealed class ImageBlockView : Grid, IPictureView
         if (block.ImagePath is not null && File.Exists(App.Library.ResolveAttachment(block.ImagePath)))
         {
             var bmp = new BitmapImage(new Uri(App.Library.ResolveAttachment(block.ImagePath)));
-            _image = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxWidth = PageLayout.ContentWidth - PictureSize.ImageIndent, HorizontalAlignment = HorizontalAlignment.Left };
-            ApplyPictureSize();
+            var img = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxWidth = PageLayout.ContentWidth - 28, HorizontalAlignment = HorizontalAlignment.Left };
             bmp.ImageOpened += (_, _) =>
             {
                 if (block.ImageWidth == 0)
@@ -515,13 +480,7 @@ public sealed class ImageBlockView : Grid, IPictureView
                     host.BlockChanged(block);
                 }
             };
-            Children.Add(new Border { CornerRadius = new CornerRadius(6), Child = _image });
-            SizeHandle = new PictureHandle(this, host)
-            {
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, -PictureHandle.Outside, -2),
-            };
-            Children.Add(SizeHandle);
+            Children.Add(new Border { CornerRadius = new CornerRadius(6), Child = img });
         }
         else
         {

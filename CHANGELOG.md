@@ -3,12 +3,6 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
-## 2026-12-21 · Resize pictures and PDF pages
-- Drag the dot at the bottom right corner of a picture or an imported PDF page to make it bigger or smaller. It works with the pen, a finger or the mouse.
-- Click the dot (or right-click and pick **Resize**) for set sizes: small, medium, large or full width. On a PDF, **Use this size for all PDF pages** resizes the rest to match.
-- Writing on a PDF page or picture scales with it, and a smaller PDF page leaves room beside it for notes.
-- PDF exports use the new size. Ctrl+Z puts the old one back.
-
 ## 2026-12-15 · Select text across blocks
 - Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
 - Ctrl+A selects the text of the whole page, not just one block.

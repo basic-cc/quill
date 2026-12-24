@@ -35,7 +35,6 @@ Right-click any notebook, folder or page, or use its **⋯** button.
 
 - **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Single file** with the pictures embedded in the `.md` (GitHub and some sites block those). Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
 - **Import** Markdown files, or a PDF to annotate (the arrow next to **New**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink.
-- **Resize** a picture or an imported PDF page by dragging the dot at its bottom right corner, or click the dot for set sizes. Writing on it scales too. **Use this size for all PDF pages** does the rest of an imported PDF. PDF exports keep the size; Markdown can't store a size, so pictures there show at their own size.
 - **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in **⚙ Settings → Backups**.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.
 

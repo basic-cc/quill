@@ -79,37 +79,6 @@ public static class LibraryCheck
         return $"{notebooks} notebook(s), {pages} page(s), {blocks} block(s), {strokes} stroke(s): all open, and export to PDF and Markdown.";
     }
 
-    /// <summary>
-    /// Adds a page with a picture (600 x 200) and two imported PDF pages with writing on them, while Quill is closed.
-    /// The pages are short so all three fit on a screen.
-    /// </summary>
-    public static void AddPicturePage(string dataDir, string title)
-    {
-        using var library = new Library(dataDir, Path.Combine(dataDir, Library.HiddenFolderName, "cache"), legacyPath: dataDir);
-        var section = library.Store.GetNotebooks().SelectMany(n => library.Store.GetSections(n.Id)).First();
-        var page = library.Store.CreatePage(section.Id, title);
-        page.Blocks.Clear();
-        string Png(int w, int h, SkiaSharp.SKColor fill)
-        {
-            using var bmp = new SkiaSharp.SKBitmap(w, h);
-            bmp.Erase(fill);
-            using (var canvas = new SkiaSharp.SKCanvas(bmp))
-            using (var ink = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.SteelBlue, StrokeWidth = 4, Style = SkiaSharp.SKPaintStyle.Stroke })
-                for (var y = 20; y < h; y += 40) canvas.DrawLine(20, y, w - 20, y, ink);
-            using var png = bmp.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-            return library.SaveAttachment(png.ToArray(), ".png");
-        }
-        page.Blocks.Add(new Block { Type = BlockType.Image, ImagePath = Png(600, 200, SkiaSharp.SKColors.Beige), ImageWidth = 600, ImageHeight = 200 });
-        for (var i = 0; i < 2; i++)
-            page.Blocks.Add(new Block
-            {
-                Type = BlockType.Ink, ImagePath = Png(800, 240, SkiaSharp.SKColors.White), ImageWidth = 2400, ImageHeight = 720, Height = 240,
-                Strokes = { new Stroke { Color = 0xFFC00000, Width = 4, Points = { new(400, 60), new(500, 160), new(600, 60) } } },
-            });
-        page.Blocks.Add(new Block { Type = BlockType.Paragraph, Text = "Text after the pictures" });
-        library.Store.SavePage(page);
-    }
-
     /// <summary>Sets Quill settings in the test notes folder while Quill is closed.</summary>
     public static void SetSettings(string dataDir, IReadOnlyDictionary<string, string> settings)
     {

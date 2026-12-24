@@ -26,17 +26,11 @@ public static class InkImage
     {
         var bgPath = block.ImagePath is null ? null : App.Library.ResolveAttachment(block.ImagePath);
         var hasBg = bgPath is not null && File.Exists(bgPath);
-        var bgWidth = PictureSize.PageWidth(block);
-        var bgHeight = PictureSize.PageHeight(block);
+        var bgHeight = block.ImageWidth > 0 ? PageLayout.ContentWidth * block.ImageHeight / block.ImageWidth : 0;
 
         RectF crop;
         if (hasBg || block.Strokes.Count == 0)
-        {
-            // A PDF page made smaller: leave out the empty space beside it, but not notes written there.
-            var width = PageLayout.ContentWidth;
-            if (hasBg) width = Math.Clamp(block.Strokes.Count > 0 ? InkGeometry.Bounds(block.Strokes).Right + 8 : 0, bgWidth, width);
-            crop = new RectF(0, 0, (float)width, (float)Math.Max(block.Height, bgHeight));
-        }
+            crop = new RectF(0, 0, (float)PageLayout.ContentWidth, (float)Math.Max(block.Height, bgHeight));
         else
         {
             var b = InkGeometry.Bounds(block.Strokes).Inflate(16);
@@ -53,7 +47,7 @@ public static class InkImage
             if (hasBg)
             {
                 using var bmp = await CanvasBitmap.LoadAsync(device, bgPath!);
-                ds.DrawImage(bmp, new Rect(0, 0, bgWidth, bgHeight));
+                ds.DrawImage(bmp, new Rect(0, 0, PageLayout.ContentWidth, bgHeight));
             }
             InkRenderer.DrawStrokes(ds, block.Strokes, adaptive: false);
         }
