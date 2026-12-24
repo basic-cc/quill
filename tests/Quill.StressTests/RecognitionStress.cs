@@ -41,7 +41,11 @@ namespace Quill.StressTests
             }
             await Task.Delay(Handwriting.KeepFor + TimeSpan.FromSeconds(1));
             Console.WriteLine($"{readings} readings, {words} with text");
-            return words > 0 && Quill.App.App.Logged == 0 ? 0 : 1;
+            Console.Out.Flush();
+            // End the way Quill does (MainWindow's Closed handler): Windows' recogniser can crash while a process that
+            // used it a lot shuts down step by step.
+            Native.EndProcess(words > 0 && Quill.App.App.Logged == 0 ? 0u : 1u);
+            return 0;
         }
 
         private static List<Stroke> Line(Random rng) => Enumerable.Range(0, 6).Select(n =>

@@ -96,6 +96,15 @@ internal static partial class Native
         [FieldOffset(8)] public POINTER_PEN_INFO penInfo;
     }
 
+    /// <summary>Ends this process at once, without anything shutting down first.</summary>
+    public static void EndProcess(uint exitCode) => TerminateProcess(GetCurrentProcess(), exitCode);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr CreateSyntheticPointerDevice(int pointerType, uint maxCount, int mode);
 

@@ -18,12 +18,12 @@ public sealed class Bursts(StressRun run)
     public void RunRound()
     {
         Step("burst-hold-enter", () => { NewPage(); return Keys(() => Hold(VirtualKeyShort.RETURN), Repeat); });
-        Step("burst-hold-backspace", () => Keys(() => Hold(VirtualKeyShort.BACK), Repeat));
+        Step("burst-hold-backspace", () => { NeedPage(); return Keys(() => Hold(VirtualKeyShort.BACK), Repeat); });
         Step("burst-many-enters", () => { NewPage(); return Keys(() => Tap(VirtualKeyShort.RETURN), 15); });
         Step("burst-mash-keys", () => { NewPage(); return Keys(Mash, 15); });
-        Step("burst-undo-redo", () => Keys(() => Chord(VirtualKeyShort.CONTROL, run.Rng.Next(3) == 0 ? VirtualKeyShort.KEY_Y : VirtualKeyShort.KEY_Z), Repeat));
+        Step("burst-undo-redo", () => { NeedPage(); return Keys(() => Chord(VirtualKeyShort.CONTROL, run.Rng.Next(3) == 0 ? VirtualKeyShort.KEY_Y : VirtualKeyShort.KEY_Z), Repeat); });
         Step("burst-select-type", () => { NewPage(); return Keys(SelectAllAndType); });
-        Step("burst-wheel-zoom", () => Together(null, WheelZoom, null));
+        Step("burst-wheel-zoom", () => { NeedPage(); return Together(null, WheelZoom, null); });
         Step("burst-pen-keys", () => { NewPage(); return Together(Mash, null, Scribble); });
         Step("burst-pen-pauses", () => { NewPage(); return Together(Mash, null, ScribbleAndPause, TimeSpan.FromSeconds(90)); });
         Step("burst-pen-only", () => { NewPage(); return Together(null, null, ScribbleAndPause, TimeSpan.FromSeconds(90)); });
@@ -74,6 +74,13 @@ public sealed class Bursts(StressRun run)
             if ((p.TotalProcessorTime - cpu).TotalMilliseconds < 200) return at;
         }
         return null;
+    }
+
+    /// <summary>The page the last burst left, or a new one if Quill was started again since and shows Home.</summary>
+    private void NeedPage()
+    {
+        try { _ = run.Session.PageArea; }
+        catch (StressFailure) { NewPage(); }
     }
 
     private void NewPage()
