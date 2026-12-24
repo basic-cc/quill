@@ -132,7 +132,7 @@ public static class PdfPagePicker
         // Render thumbnails in the background while the dialog is open.
         using var cts = new CancellationTokenSource();
         var renderTask = RenderThumbnailsAsync(pdf, thumbs, cts.Token);
-        var result = await Dialogs.ShowOneAsync(dlg);
+        var result = await dlg.ShowAsync();
         cts.Cancel();
         try { await renderTask; } catch { /* cancelled */ }
 

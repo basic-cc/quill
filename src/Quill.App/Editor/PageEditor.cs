@@ -76,8 +76,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextInkAnchors _inkAnchors = new();
     /// <summary>Blocks being deleted on purpose: their write-over ink leaves with them (and comes back on undo).</summary>
     private readonly HashSet<string> _deletingBlocks = new();
-    private readonly DispatcherQueueTimer _reconcileTimer;
-    private bool _reconcileForce;
+    private bool _reconcileQueued;
     /// <summary>The run of blocks (indices) outlined while writing over text, or null.</summary>
     private (int First, int Last)? _inkBorder;
     private readonly DispatcherQueueTimer _inkBorderTimer;
@@ -494,11 +493,6 @@ public sealed class PageEditor : Grid, IBlockHost
         _inkBorderTimer.IsRepeating = false;
         _inkBorderTimer.Tick += (_, _) => { if (_dragGroup is null && _gesture == Gesture.None) SetInkBorder(null); };
 
-        _reconcileTimer = dq.CreateTimer();
-        _reconcileTimer.Interval = TimeSpan.FromMilliseconds(30);
-        _reconcileTimer.IsRepeating = false;
-        _reconcileTimer.Tick += (_, _) => { var force = _reconcileForce; _reconcileForce = false; ReconcileInk(force); };
-
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
@@ -755,7 +749,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 XamlRoot = XamlRoot,
                 RequestedTheme = ActualTheme,
             };
-            await Services.Dialogs.ShowOneAsync(dlg);
+            await dlg.ShowAsync();
         }
         catch (Exception ex) { App.Log("Shortcuts dialog failed: " + ex.Message); }
         finally { _shortcutsOpen = false; }
@@ -979,10 +973,12 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         if (CurrentSlots() is not { } slots)
         {
-            // Some block isn't laid out yet (just inserted): try again once it is. After a moment, not straight away:
-            // asking over and over kept the UI thread busy, and layout had to wait for it.
-            _reconcileForce |= force;
-            if (!_reconcileTimer.IsRunning) _reconcileTimer.Start();
+            // Some block isn't laid out yet (just inserted): try again once it is.
+            if (!_reconcileQueued)
+            {
+                _reconcileQueued = true;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _reconcileQueued = false; ReconcileInk(force); });
+            }
             return;
         }
         var layoutChanged = !TextInkAnchors.SameLayout(_inkAnchors.Layout, slots);
@@ -1014,15 +1010,6 @@ public sealed class PageEditor : Grid, IBlockHost
             catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
             finally { Volatile.Write(ref _previewRunning, 0); }
         });
-    }
-
-    /// <summary>For closing the app: saves, then stops everything that would touch the library later.</summary>
-    public void Shutdown()
-    {
-        Save();
-        FlushPreview();
-        foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _reconcileTimer, _inkBorderTimer }) t.Stop();
-        _recognizeQueue.Clear();
     }
 
     /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>
@@ -1289,12 +1276,12 @@ public sealed class PageEditor : Grid, IBlockHost
                 var lvl = Math.Clamp(b.Indent, 0, 7);
                 counters[lvl]++;
                 for (int i = lvl + 1; i < counters.Length; i++) counters[i] = 0;
-                t.UpdateStyle(counters[lvl]);
+                t.ApplyStyle(counters[lvl]);
             }
             else
             {
                 if (!b.IsList) Array.Clear(counters);
-                t.UpdateStyle();
+                t.ApplyStyle();
             }
         }
     }
@@ -3811,28 +3798,20 @@ public sealed class PageEditor : Grid, IBlockHost
         _recognizeTimer.Start();
     }
 
-    private bool _recognizing;
-
     private async Task RecognizeQueuedAsync()
     {
-        if (_recognizing) { _recognizeTimer.Start(); return; } // the last reading isn't done: wait for the next pause
-        _recognizing = true;
-        try
+        var blocks = _recognizeQueue.ToList();
+        _recognizeQueue.Clear();
+        foreach (var b in blocks)
         {
-            var blocks = _recognizeQueue.ToList();
-            _recognizeQueue.Clear();
-            foreach (var b in blocks)
+            if (_page is null || !_page.Blocks.Contains(b) && ViewFor(b) is null) continue;
+            var text = await Handwriting.RecognizeAsync(b.Strokes.ToList());
+            if (text != b.Text)
             {
-                if (!IsOnPage(b)) continue;
-                var text = await Handwriting.RecognizeAsync(b);
-                if (text == b.Text || !IsOnPage(b)) continue; // another page may have been opened meanwhile
                 b.Text = text; // ink blocks keep recognised text only for search
                 MarkDirty();
             }
         }
-        finally { _recognizing = false; }
-
-        bool IsOnPage(Block b) => _page is not null && (_page.Blocks.Contains(b) || ViewFor(b) is not null);
     }
 
     // =====================================================================================  overlay drawing

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -279,18 +278,15 @@ public sealed class MainWindow : Window
 
         Closed += (_, _) =>
         {
-            foreach (var t in new[] { _rescanTimer, _pollTimer, _backupTimer, _infoTimer }) t?.Stop();
             _watcher?.Dispose();
-            _editor.Shutdown(); // saves while the library is still open
+            _editor.Save();
+            _editor.FlushPreview();
             App.Library.Dispose();
             if (_restartOnClose && Environment.ProcessPath is { } exe)
             {
                 try { Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false }); }
                 catch (Exception ex) { App.Log("Restart failed: " + ex.Message); }
             }
-            // Everything is on disk. End here rather than let the window's leftovers run on without it: a menu that was
-            // still opening crashed Quill on the way out.
-            TerminateProcess(GetCurrentProcess(), 0);
         };
 
         // A sync app (Google Drive, OneDrive, Dropbox) brought in another PC's edit to a page while it was open here.
@@ -1353,10 +1349,4 @@ public sealed class MainWindow : Window
         if (!double.IsNaN(keep.Value)) svc.KeepCount = (int)keep.Value;
         ShowMessage("Backup settings saved.");
     }
-
-    [DllImport("kernel32.dll")]
-    private static extern nint GetCurrentProcess();
-
-    [DllImport("kernel32.dll")]
-    private static extern bool TerminateProcess(nint process, uint exitCode);
 }
