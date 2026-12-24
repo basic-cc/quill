@@ -72,7 +72,6 @@ public sealed class MainWindow : Window
     private DispatcherQueueTimer? _rescanTimer;
     private DispatcherQueueTimer? _pollTimer;
     private bool _restartOnClose;
-    public string DiagState => _editor.DiagState;
     private View _view = View.Editor;
     /// <summary>Where Settings and the explorer go back to: Home or the page editor, whichever was showing last.</summary>
     private View _backView = View.Home;

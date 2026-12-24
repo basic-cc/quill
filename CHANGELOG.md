@@ -3,6 +3,12 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-24 · Steadier with lots of input
+- Handwriting is read in the background, one line at a time, and only the lines you changed. Reading it is the likely cause of a crash while writing with the pen.
+- Holding Enter or Backspace no longer makes the window freeze while Quill catches up, and adding lines to a long page is faster.
+- Closing Quill saves first and then stops straight away, which fixes a crash on closing. The last letters typed just before closing are kept.
+- Pressing a menu item twice quickly no longer logs an error about two dialogs.
+
 ## 2026-12-15 · Select text across blocks
 - Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
 - Ctrl+A selects the text of the whole page, not just one block.

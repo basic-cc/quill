@@ -142,7 +142,6 @@ public sealed class StressRun : IDisposable
             foreach (var l in _recent) Console.WriteLine("  | " + l);
             shots.Add(Screenshot($"{name}-r{Round}-failed"));
             if (_treesPrinted++ < 2 && _session is { HasExited: false }) PrintWindowOutline();
-            if (_stacks++ < 2 && _session is { HasExited: false }) PrintStacks();
         }
 
         var crashLogs = NoteNewCrashLogs();
@@ -164,18 +163,6 @@ public sealed class StressRun : IDisposable
     }
 
     private int _treesPrinted;
-    private int _stacks;
-
-    private void PrintStacks()
-    {
-        const string cdb = @"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
-        if (!File.Exists(cdb)) { Console.WriteLine("STK no cdb"); return; }
-        var psi = new ProcessStartInfo(cdb, $"-pv -p {Session.ProcessId} -y srv*C:\\symbols*https://msdl.microsoft.com/download/symbols -c \"~*kn 45; q\"") { RedirectStandardOutput = true, UseShellExecute = false };
-        using var p = Process.Start(psi)!;
-        var text = p.StandardOutput.ReadToEndAsync();
-        if (!p.WaitForExit(240_000)) p.Kill();
-        foreach (var l in text.Result.Split('\n')) Console.WriteLine("STK " + l.TrimEnd());
-    }
 
     /// <summary>
     /// The top of Quill's window as UI Automation sees it, in the run's log: what was showing when a step failed,

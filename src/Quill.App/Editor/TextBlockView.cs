@@ -1253,6 +1253,14 @@ public sealed class TextBlockView : Grid, IBlockView
     private static bool IsDown(VirtualKey key) =>
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
+    /// <summary>Takes in characters the text box hasn't raised TextChanged for yet. True if there were any.</summary>
+    public bool CatchUp()
+    {
+        if (_updating || ReadDocumentText() == _lastText) return false;
+        OnTextChanged(_box, new RoutedEventArgs());
+        return true;
+    }
+
     private static bool _waitingForFrame;
 
     /// <summary>
@@ -1279,9 +1287,8 @@ public sealed class TextBlockView : Grid, IBlockView
         // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
         // arrive before the block has the last few characters (a fast "word" + Enter). Catch up first, or the split
         // would write the older text back and lose them.
-        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && !_updating && ReadDocumentText() != _lastText)
+        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && CatchUp())
         {
-            OnTextChanged(_box, new RoutedEventArgs());
             // A shortcut it ran ("---") can replace this block with a new one, which now has the caret.
             if (Parent is null) { e.Handled = true; return; }
         }
