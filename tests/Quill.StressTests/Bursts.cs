@@ -24,6 +24,7 @@ public sealed class Bursts(StressRun run)
         Step("burst-wheel-zoom", () => Together(null, WheelZoom, null));
         Step("burst-pen-keys", () => { NewPage(); return Together(Mash, null, Scribble); });
         Step("burst-pen-pauses", () => { NewPage(); return Together(Mash, null, ScribbleAndPause, TimeSpan.FromSeconds(90)); });
+        Step("burst-pen-only", () => { NewPage(); return Together(null, null, ScribbleAndPause, TimeSpan.FromSeconds(90)); });
         Step("burst-pen-wheel", () => { NewPage(); return Together(null, WheelZoom, Scribble); });
         Step("burst-everything", () => { NewPage(); return Together(Mash, WheelZoom, Scribble); });
         Step("burst-everything-over-text", () =>
@@ -152,7 +153,7 @@ public sealed class Bursts(StressRun run)
         run.Pen.Stroke(Ui.Clamp(points, _area), Random.Shared.Next(6) == 0 ? PenEnd.Eraser : PenEnd.Tip);
     }
 
-    /// <summary>A few strokes, then long enough for Quill to read the handwriting (2.5 s after the last stroke), while typing goes on.</summary>
+    /// <summary>A few strokes, then long enough for Quill to read the handwriting (2.5 s after the last stroke).</summary>
     private void ScribbleAndPause()
     {
         for (var i = 0; i < 6; i++) Scribble();

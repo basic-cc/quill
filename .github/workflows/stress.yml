@@ -35,7 +35,10 @@ on:
         description: Draw with the mouse instead of the simulated pen
         default: false
         type: boolean
-
+      frequent_gc:
+        description: Collect garbage far more often, to bring out crashes that depend on its timing
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -88,12 +91,14 @@ jobs:
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
+          FREQUENT_GC: ${{ inputs.frequent_gc }}
         run: |
           $testArgs = @('--app', (Resolve-Path artifacts/Quill-x64/Quill.exe).Path, '--out', $env:RESULTS,
                         '--minutes', $env:MINUTES, '--rounds', $env:ROUNDS)
           if ($env:SEED) { $testArgs += @('--seed', $env:SEED) }
           if ($env:ONLY) { $testArgs += @('--only', $env:ONLY) }
           if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
+          if ($env:FREQUENT_GC -eq 'true') { $env:DOTNET_GCgen0size = '80000' } # hex: 512 KB
           ./artifacts/stress/Quill.StressTests.exe @testArgs
           exit $LASTEXITCODE
 

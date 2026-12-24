@@ -38,7 +38,8 @@ public sealed class StressRun : IDisposable
 
     public string PenMode => Pen.Synthetic ? "simulated pen (synthetic pointer injection)" : $"mouse ({Pen.FallbackReason})";
 
-    public QuillSession Session => _session is { HasExited: false } s ? s : throw new StressFailure("Quill isn't running.");
+    public QuillSession Session => _session is { HasExited: false } s ? s
+        : throw new StressFailure($"Quill isn't running. {_session?.ExitDescription}".TrimEnd());
 
     /// <summary>A line in actions.log: what the run did, in order, to reproduce a crash.</summary>
     public void Log(string action)
