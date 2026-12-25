@@ -29,6 +29,22 @@
     <RuntimeIdentifier Condition="'$(Platform)' != 'ARM64'">win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
+  <!-- Published builds are compiled ahead of time, so Quill starts without first compiling its own code and WinUI's. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Windows' own .NET bindings: compiled, they add 30 MB, and Quill uses a small part of them. -->
+    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
+  </ItemGroup>
+
+  <!-- SkiaSharp's package puts its native debug symbols (about 100 MB) next to the app. Only its developers need them. -->
+  <Target Name="LeaveOutNativeSymbols" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+
   <!-- Compile-only check on Linux/macOS: skip the Windows-only packaging tools (makepri etc.). -->
   <PropertyGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
     <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>

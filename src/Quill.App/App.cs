@@ -47,6 +47,8 @@ public sealed class App : Application, IXamlMetadataProvider
         if (Environment.GetEnvironmentVariable("QUILL_DATA") is { Length: > 0 } custom)
         {
             Library = new Library(custom, Path.Combine(custom, Library.HiddenFolderName, "cache"), legacyPath: custom);
+            // Not in Documents\Quill Backups: a test copy's backups there pushed out the real ones.
+            Backups = new BackupService(Library, Path.Combine(custom, Library.HiddenFolderName, "backups"));
         }
         else
         {
@@ -54,10 +56,10 @@ public sealed class App : Application, IXamlMetadataProvider
             CanChangeNotesFolder = true;
             Library = new Library(NotesFolder.Resolve(Library.DefaultDataPath, Library.DefaultRoot), Library.DefaultDataPath,
                 legacyPath: Library.DefaultDataPath);
+            Backups = new BackupService(Library);
         }
         Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
         Library.Store.PreviewError = ex => Log("Page preview not drawn: " + ex.GetType().Name + ": " + ex.Message);
-        Backups = new BackupService(Library);
 
         Window = new MainWindow();
         try { Window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Quill.ico")); }
