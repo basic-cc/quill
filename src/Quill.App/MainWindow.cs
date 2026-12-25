@@ -247,8 +247,7 @@ public sealed class MainWindow : Window
             CornerRadius = new CornerRadius(12),
             Shadow = new ThemeShadow(),
             Translation = new System.Numerics.Vector3(0, 0, 32),
-            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) },
-            RenderTransform = new TranslateTransform(),
+            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) }, // WinUI refuses a RenderTransform beside this
         };
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -430,7 +429,7 @@ public sealed class MainWindow : Window
         _sidebarOpen = open;
         if (remember) App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
         UpdateSidebarLayout();
-        if (open) Animate(_sidebar, fromX: -48, fromY: 0);
+        if (open) Animate(_sidebarHost, fromX: -48, fromY: 0);
     }
 
     /// <summary>
