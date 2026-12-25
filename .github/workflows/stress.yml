@@ -137,8 +137,25 @@ jobs:
           if ($env:COMPARE) { $testArgs += @('--compare', (Resolve-Path artifacts/Quill-other/Quill.exe).Path) }
           if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
           if ($env:FREQUENT_GC -eq 'true') { $env:DOTNET_GCgen0size = '80000' } # hex: 512 KB
+          # TEMPORARY: what the UI thread is doing, sampled with the Windows debugger.
+          $sampler = Start-Job -ArgumentList $env:RESULTS {
+            param($out)
+            $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+            "cdb there: $(Test-Path $cdb)" | Out-File "$out\stacks.txt"
+            while ($true) {
+              $q = Get-Process Quill -ErrorAction SilentlyContinue | Select-Object -First 1
+              if (!$q) { Start-Sleep 1; continue }
+              "#### $(Get-Date -Format HH:mm:ss.f)" | Out-File "$out\stacks.txt" -Append
+              & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c '.lines -d; ~0kc 60; qd' 2>&1 |
+                Select-String '^ ?[0-9a-f]{2} ' | ForEach-Object { $_.Line } | Out-File "$out\stacks.txt" -Append
+              Start-Sleep -Milliseconds 300
+            }
+          }
           ./artifacts/stress/Quill.StressTests.exe @testArgs
-          exit $LASTEXITCODE
+          $code = $LASTEXITCODE
+          Stop-Job $sampler; Receive-Job $sampler -ErrorAction SilentlyContinue | Select-Object -Last 5
+          Write-Host '===== stacks'; Get-Content "$env:RESULTS\stacks.txt" | Select-Object -First 14000
+          exit $code
 
       - name: Summary
         if: always()
