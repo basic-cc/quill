@@ -704,13 +704,6 @@ public sealed class Scenarios(StressRun run)
             Ui.Nudge();
             if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out at the left edge.");
             run.Screenshot($"edge-panel-r{run.Round}");
-            // TEMP many pages
-            for (var i = 0; i < 40; i++)
-                File.WriteAllBytes(Path.Combine(run.Session.DataDir, "My Notebook", "Quick Notes", $"Extra {i:00}.quillnote"), Quill.Core.Storage.PageFile.Serialize(new Page { Title = $"Extra {i:00}", SortOrder = 10 + i, Blocks = { new Block { Type = BlockType.Paragraph, Text = "Text" } } }));
-            Thread.Sleep(3500);
-            for (var i = 0; i < 70; i++) { Mouse.Scroll(-1); Thread.Sleep(150); }
-            Thread.Sleep(700);
-            run.Screenshot("edge-panel-many"); // TEMP end
             var before = Title();
             foreach (var notch in new[] { -1, -1, 1, 1 })
             {
