@@ -112,6 +112,9 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Ctrl+A selects the text of the whole page, not just one block.
 - Copy, cut, delete or type over a selection that spans blocks. Ctrl+Z puts the blocks back.
 
+## 2026-12-14 · v1.1.0
+- Version 1.1.0 has everything from here down. Anything above came later.
+
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
 - Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
 - The cursor stays after what you typed when a line turns into a list, instead of jumping to the start.
