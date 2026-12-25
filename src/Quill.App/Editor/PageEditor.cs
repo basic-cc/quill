@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Quill.App.Controls;
 using Quill.App.Ink;
 using Quill.Core.Export;
 using Quill.Core.Ink;
@@ -2279,14 +2280,8 @@ public sealed class PageEditor : Grid, IBlockHost
         await Task.CompletedTask;
     }
 
-    /// <summary>
-    /// The block menus, one per kind of block, made the first time they open and then kept. WinUI can free a used menu's
-    /// parts twice, which closed Quill when fast keys on a grip opened many menus, so none is ever let go.
-    /// </summary>
-    private MenuFlyout? _textBlockMenu, _inkBlockMenu, _otherBlockMenu;
-    /// <summary>The block menu that is opening, open or closing.</summary>
+    /// <summary>The block menu that is opening, open or closing, and the block it belongs to.</summary>
     private MenuFlyout? _blockMenu;
-    /// <summary>The block whose menu opened last: the one the menu's commands act on.</summary>
     private IBlockView? _blockMenuView;
     private bool _blockMenuClosing;
     private long _blockMenuAt;
@@ -2295,7 +2290,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     /// <summary>
     /// Opens a block's menu, one at a time: until a menu has opened, the grip keeps the keyboard focus, so fast keys
-    /// press it again and again, and showing a menu that is still opening or closing also crashed WinUI.
+    /// press it again and again.
     /// </summary>
     public void ShowBlockMenu(IBlockView view, FrameworkElement anchor)
     {
@@ -2308,36 +2303,37 @@ public sealed class PageEditor : Grid, IBlockHost
             return;
         }
         if (anchor.XamlRoot is null || !anchor.IsLoaded) return; // its block is gone
-        _blockMenu = view switch
-        {
-            TextBlockView => _textBlockMenu ??= BuildBlockMenu(text: true, ink: false),
-            InkBlockView => _inkBlockMenu ??= BuildBlockMenu(text: false, ink: true),
-            _ => _otherBlockMenu ??= BuildBlockMenu(text: false, ink: false),
-        };
+        var target = new MenuTarget { View = view };
+        var menu = BuildBlockMenu(target, text: view is TextBlockView, ink: view is InkBlockView);
+        _blockMenu = menu;
         _blockMenuView = view;
         _blockMenuClosing = false;
         _blockMenuAt = Environment.TickCount64;
-        _blockMenu.ShowAt(anchor);
+        menu.Closing += (_, _) => { if (_blockMenu == menu) _blockMenuClosing = true; };
+        menu.Closed += (_, _) =>
+        {
+            // The menu is kept (see KeptMenus), but its block needn't be. Later, in case the click is still to come.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => target.View = null);
+            if (_blockMenu != menu) return;
+            _blockMenu = null;
+            _blockMenuView = null;
+            if (_nextBlockMenu is not { } next) return;
+            _nextBlockMenu = null;
+            DispatcherQueue.TryEnqueue(() => { if (IndexOf(next.View) >= 0) ShowBlockMenu(next.View, next.Anchor); });
+        };
+        menu.ShowAt(anchor);
     }
 
-    private void BlockMenuClosed(MenuFlyout menu)
-    {
-        if (_blockMenu != menu) return;
-        _blockMenu = null;
-        if (_nextBlockMenu is not { } next) return;
-        _nextBlockMenu = null;
-        DispatcherQueue.TryEnqueue(() => { if (IndexOf(next.View) >= 0) ShowBlockMenu(next.View, next.Anchor); });
-    }
+    /// <summary>The block a menu's commands act on.</summary>
+    private sealed class MenuTarget { public IBlockView? View; }
 
-    private MenuFlyout BuildBlockMenu(bool text, bool ink)
+    private MenuFlyout BuildBlockMenu(MenuTarget target, bool text, bool ink)
     {
-        var menu = new MenuFlyout();
-        menu.Closing += (_, _) => _blockMenuClosing = true;
-        menu.Closed += (_, _) => BlockMenuClosed(menu);
+        var menu = KeptMenus.New();
         void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action<IBlockView> a)
         {
             var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            it.Click += (_, _) => { if (_blockMenuView is { } view && IndexOf(view) >= 0) a(view); };
+            it.Click += (_, _) => { if (target.View is { } view && IndexOf(view) >= 0) a(view); };
             if (parent is not null) parent.Items.Add(it);
             else menu.Items.Add(it);
         }
