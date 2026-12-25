@@ -973,15 +973,19 @@ public sealed class MainWindow : Window
             }
         };
         _updateBar.ActionButton = updateNow;
+        // Under the message; the negative margin lines the link's text up with the title.
+        var notes = new HyperlinkButton { Content = "See what's new", Margin = new Thickness(-12, 0, 0, 8) };
+        _updateBar.Content = notes;
 
         async void Check()
         {
             var latest = await UpdateChecker.CheckAsync();
             if (latest is null) return;
-            downloadUrl = latest.Url;
+            downloadUrl = latest.NotesUrl;
+            notes.NavigateUri = new Uri(latest.NotesUrl);
             _updateBar.Message = release
                 ? $"{latest.Title} is out. Download the installer and run it; your notes stay as they are."
-                : $"A newer build of Quill is ready: {latest.Title}";
+                : $"{latest.Title} is ready.";
             _updateBar.IsOpen = true;
         }
 
