@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · See what's new before you update
+- The "Update available" bar has a **See what's new** link that opens the release notes on GitHub, instead of a description that got cut off.
+
 ## 2026-12-24 · Steadier with lots of input
 - Handwriting is read in the background, one line at a time, and only the lines you changed. Reading it is the likely cause of a crash while writing with the pen.
 - Fixed Quill freezing for good when you deleted a blank line right below a drawing, picture or divider (with the Delete key or the block's menu).
