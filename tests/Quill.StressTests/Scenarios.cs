@@ -564,7 +564,9 @@ public sealed class Scenarios(StressRun run)
             string Title() => run.Session.Find(cf => cf.ByAutomationId("PageTitle")) is { } t ? Ui.GetText(t) : "";
             var window = run.Session.Window.BoundingRectangle;
             var before = Title();
-            Mouse.Position = new Point(Math.Max(window.Left, 0) + 6, window.Top + window.Height / 2);
+            Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, window.Top + window.Height / 2);
+            Thread.Sleep(600); // the wheel shows itself first
+            run.Screenshot($"wheel-hover-r{run.Round}");
             foreach (var notch in new[] { -1, -1, 1, 1 }) // the next page, or the previous one from the last page
             {
                 if (Title() != before) break;
