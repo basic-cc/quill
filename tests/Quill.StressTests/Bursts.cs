@@ -48,9 +48,17 @@ public sealed class Bursts(StressRun run)
         run.Step(name, () =>
         {
             if (_behind) { run.Close(); run.Launch(); _behind = false; } // so one burst's backlog doesn't fail the next
-            var result = burst();
-            run.Session.EnsureAlive(name);
-            var behind = CatchUp();
+            _lastKeys.Clear();
+            string result;
+            long? behind;
+            try
+            {
+                result = burst();
+                run.Session.EnsureAlive(name);
+                behind = CatchUp();
+                run.Session.EnsureAlive(name);
+            }
+            finally { if (run.Session.HasExited) Console.WriteLine($"  {name}: the last keys were {string.Join(" ", _lastKeys)}"); }
             Console.WriteLine($"  {name}: {result}, {(behind is { } ms ? $"caught up {ms} ms after" : "still busy a minute after")}, {Usage()}");
             _behind = behind is null or > 10_000;
             if (_behind) throw new StressFailure($"Quill was still working through the burst {(behind is { } b ? $"{b / 1000} s" : "a minute")} after it ended (its window doesn't redraw meanwhile).");
@@ -202,8 +210,15 @@ public sealed class Bursts(StressRun run)
         Thread.Sleep(2700);
     }
 
+    /// <summary>What was pressed last, with the time since the key before it (ms), for when Quill closes during a burst.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<string> _lastKeys = new();
+    private static readonly Stopwatch _sinceKey = Stopwatch.StartNew();
+
     private static void Tap(VirtualKeyShort key)
     {
+        _lastKeys.Enqueue($"{key}+{_sinceKey.ElapsedMilliseconds}");
+        _sinceKey.Restart();
+        if (_lastKeys.Count > 80) _lastKeys.TryDequeue(out _);
         Native.Key((ushort)key, up: false);
         Native.Key((ushort)key, up: true);
     }

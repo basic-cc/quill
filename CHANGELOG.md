@@ -9,6 +9,9 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Switching never moves your text or ink.
 - In a PDF export, a heading no longer ends a page on its own: it moves to the next page with the text below it. The page breaks in Page view and the page dividers follow.
 
+## 2026-12-25 · Fewer crashes when typing fast
+- Fixed a crash when a burst of keys opened a block's menu (the grip beside a line) many times in a row.
+
 ## 2026-12-25 · Page number and zoom in one place
 - "Page 2 out of 5" moved from the title bar to the bottom right, in the same pill as the zoom level.
 - The zoom level shows while you scroll or zoom. When you stop, it hides and the pill turns more see-through, with the page number still there.
