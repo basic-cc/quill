@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · Fewer crashes when typing fast
+- Fixed a crash when a burst of keys opened a block's menu (the grip beside a line) many times in a row.
+
 ## 2026-12-25 · Page number and zoom in one place
 - "Page 2 out of 5" moved from the title bar to the bottom right, in the same pill as the zoom level.
 - The zoom level shows while you scroll or zoom. When you stop, it hides and the pill turns more see-through, with the page number still there.
