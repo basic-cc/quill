@@ -47,6 +47,7 @@ Scripted scenarios, each round:
 | `undo-redo` | Bursts of Ctrl+Z and Ctrl+Y |
 | `slash-menu` | `/` commands and a `$$` equation |
 | `delete-blank-line` | Delete on a blank line below a divider (used to freeze Quill for good) |
+| `undo-after-typing` | Undoing a stroke after typing above the drawing changes only the drawing |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
 | `export-markdown` | Export the page as Markdown through the folder picker |

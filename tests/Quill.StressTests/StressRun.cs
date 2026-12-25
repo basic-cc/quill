@@ -135,6 +135,7 @@ public sealed class StressRun : IDisposable
             message = ex is StressFailure ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
             outcome = _session is null || _session.HasExited ? Outcome.Crashed
                 : message.Contains("stopped responding") || IsUiTimeout(ex) ? Outcome.Hung : Outcome.Failed;
+            if (_session is { HasExited: true } gone && !message.Contains("exit code")) message += $" {gone.ExitDescription}.";
             Log($"!!! {name}: {message}");
             if (outcome is Outcome.Hung) SaveHangEvidence(name);
             if (ex is not StressFailure) Log(ex.ToString());

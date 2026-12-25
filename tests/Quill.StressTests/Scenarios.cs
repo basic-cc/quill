@@ -11,7 +11,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// navigate, export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// undo-after-typing, navigate, export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -34,6 +34,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("undo-redo", UndoRedo);
         run.Step("slash-menu", SlashMenu);
         run.Step("delete-blank-line", DeleteBlankLine);
+        run.Step("undo-after-typing", UndoAfterTyping);
         run.Step("navigate", Navigate);
         run.Step("export-pdf", ExportPdf);
         run.Step("export-markdown", ExportMarkdown);
@@ -523,6 +524,40 @@ public sealed class Scenarios(StressRun run)
         var text = page is null ? "" : LibraryProbe.AllText(page);
         if (!text.Contains("Above typed next") || !text.Contains("Straight Below"))
             throw new StressFailure($"After deleting blank lines the caret wasn't in the nearest text. The page reads: \"{text.Replace("\n", " | ")}\".");
+    }
+
+    /// <summary>
+    /// Ink that makes a drawing area grow upwards, then lines typed above it, then undo: only the ink may change.
+    /// </summary>
+    private void UndoAfterTyping()
+    {
+        var title = $"Undo {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Ui.NewPage(run, title);
+        QuillSession.TypeText("Top line");
+        QuillSession.NewLine();
+        QuillSession.TypeText("Second line");
+        Thread.Sleep(500);
+        var text = Ui.LastTextBlock(run).BoundingRectangle;
+        var y = text.Bottom + 90;
+        run.Pen.Stroke(Strokes.Line(new Point(text.Left + 40, y), new Point(text.Left + 160, y + 10))); // a new drawing area
+        Thread.Sleep(700);
+        run.Pen.Stroke(Strokes.Line(new Point(text.Left + 260, y), new Point(text.Left + 270, text.Bottom - 6))); // up past its top edge
+        Thread.Sleep(700);
+        var drawn = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) == 2, SaveWait);
+        if (drawn is null || LibraryProbe.InkStrokes(drawn) != 2) throw new StressFailure("The two strokes weren't saved.");
+
+        Ui.FocusEnd(run.Session.VisibleTextBlocks()[0]);
+        foreach (var line in new[] { "Kept one", "Kept two" }) { QuillSession.NewLine(); QuillSession.TypeText(line); }
+        Thread.Sleep(500);
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarUndo"), TimeSpan.FromSeconds(10), "the toolbar's Undo button"));
+
+        const string expected = "Top line|Kept one|Kept two|Second line";
+        static string Lines(Page p) => string.Join("|", p.Blocks.Where(b => b.Type != BlockType.Ink && b.Text.Length > 0).Select(b => b.Text));
+        bool Right(Page p) => LibraryProbe.InkStrokes(p) == 1 && p.Blocks.Count(b => b.Type == BlockType.Ink) == 1 && Lines(p) == expected;
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, Right, SaveWait);
+        if (page is null || !Right(page))
+            throw new StressFailure($"Undoing a stroke changed other blocks. Expected 1 drawing with 1 stroke and \"{expected}\"; the page has " +
+                (page is null ? "gone." : $"{page.Blocks.Count(b => b.Type == BlockType.Ink)} drawing(s) with {LibraryProbe.InkStrokes(page)} stroke(s) and \"{Lines(page)}\"."));
     }
 
     private void Navigate()

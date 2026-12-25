@@ -124,6 +124,7 @@ public sealed class InkToolbar : UserControl
         {
             row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout()));
             _undoButton = PlainButton(IconPaths.Undo, ToolShortcuts.Tip("Undo", "Ctrl+Z"), (_, _) => _undo.Undo());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_undoButton, "ToolbarUndo"); // for the UI stress tests
             _redoButton = PlainButton(IconPaths.Redo, ToolShortcuts.Tip("Redo", "Ctrl+Y"), (_, _) => _undo.Redo());
             row.Children.Add(_undoButton);
             row.Children.Add(_redoButton);
