@@ -362,7 +362,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _scroll.ViewChanged += (_, e) =>
         {
             PageInfoChanged?.Invoke();
-            WakePagePill();
+            WakePagePill(settled: !e.IsIntermediate);
             FitDividersToWindow();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
@@ -490,7 +490,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
         var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         _pillTimer = dq.CreateTimer();
-        _pillTimer.Interval = TimeSpan.FromSeconds(2);
         _pillTimer.IsRepeating = false;
         _pillTimer.Tick += (_, _) => RestPagePill();
 
@@ -575,7 +574,9 @@ public sealed class PageEditor : Grid, IBlockHost
     private TextBlock _pillPage = null!;
     private StackPanel _pillZoom = null!; // the zoom level and the line after it
     private Button _pillZoomButton = null!;
+    private static readonly TimeSpan PillIdle = TimeSpan.FromSeconds(2);
     private (double H, double V, float Zoom) _pillView = (0, 0, 1);
+    private long _pillMovedAt, _pillZoomTextAt;
 
     /// <summary>
     /// The pill at the bottom right: "Page 2 out of 5" all the time, with the zoom level before it while scrolling or
@@ -666,24 +667,38 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Scrolled or zoomed: shows the zoom level and a solid background until things have been still for a moment.</summary>
-    private void WakePagePill()
+    private void WakePagePill(bool settled)
     {
         // ViewChanged also comes when only the page's length changed, such as while typing.
         var view = (_scroll.HorizontalOffset, _scroll.VerticalOffset, _scroll.ZoomFactor);
-        if (view == _pillView) return;
-        _pillView = view;
+        var now = Environment.TickCount64;
+        if (view != _pillView)
+        {
+            _pillView = view;
+            _pillMovedAt = now;
+            _pillZoom.Visibility = Visibility.Visible;
+            _pillBackground.Opacity = 1;
+            if (!_pillTimer.IsRunning) { _pillTimer.Interval = PillIdle; _pillTimer.Start(); }
+        }
+        // New text lays out the window again, which is too much work for every frame of a fast zoom.
+        if (!settled && now - _pillZoomTextAt < 150) return;
         var zoom = $"{Math.Round(_scroll.ZoomFactor * 100)}%";
-        if (_pillZoomButton.Content as string != zoom) _pillZoomButton.Content = zoom;
-        _pillZoom.Visibility = Visibility.Visible;
-        _pillBackground.Opacity = 1;
-        _pillTimer.Stop();
-        _pillTimer.Start();
+        if (_pillZoomButton.Content as string == zoom) return;
+        _pillZoomTextAt = now;
+        _pillZoomButton.Content = zoom;
     }
 
     private void RestPagePill()
     {
-        // Not while the zoom button is about to be used.
-        if (_pillZoomButton.IsPointerOver || _pillZoomButton.FocusState == FocusState.Keyboard) { _pillTimer.Start(); return; }
+        // It moved since the timer started: wait for the rest. And not while the zoom button is about to be used.
+        var left = PillIdle - TimeSpan.FromMilliseconds(Environment.TickCount64 - _pillMovedAt);
+        var inUse = _pillZoomButton.IsPointerOver || _pillZoomButton.FocusState == FocusState.Keyboard;
+        if (inUse || left > TimeSpan.FromMilliseconds(20))
+        {
+            _pillTimer.Interval = inUse ? PillIdle : left;
+            _pillTimer.Start();
+            return;
+        }
         _pillZoom.Visibility = Visibility.Collapsed;
         _pillBackground.Opacity = PillRestingOpacity;
     }
