@@ -830,16 +830,20 @@ public sealed class Scenarios(StressRun run)
 
         // Narrower, like half a screen: the formatting bar makes room.
         var window = run.Session.Window;
-        var was = window.BoundingRectangle;
-        if (window.Patterns.Transform.TryGetPattern(out var transform) && transform.CanResize.ValueOrDefault)
+        var frame = window.Patterns.Window.Pattern; // starts maximized, which can't be resized
+        frame.SetWindowVisualState(WindowVisualState.Normal);
+        Thread.Sleep(600);
+        var size = window.BoundingRectangle.Size;
+        foreach (var width in new[] { 1200, 900 })
         {
-            transform.Resize(1200, was.Height);
+            window.Patterns.Transform.Pattern.Resize(width, size.Height);
             Thread.Sleep(800);
-            run.Screenshot($"title-in-corner-narrow-r{run.Round}");
-            Expect(true, "In a narrow window");
-            transform.Resize(was.Width, was.Height);
-            Thread.Sleep(500);
+            run.Screenshot($"title-in-corner-{width}-r{run.Round}");
+            Expect(true, $"In a window {width} wide");
         }
+        window.Patterns.Transform.Pattern.Resize(size.Width, size.Height);
+        frame.SetWindowVisualState(WindowVisualState.Maximized);
+        Thread.Sleep(600);
 
         // As the default: new pages follow it.
         Default(true);
