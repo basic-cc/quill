@@ -1250,10 +1250,14 @@ public sealed class Scenarios(StressRun run)
         var (end, start) = Gap();
         if (Draw(title, new Point(left + 60, end + 66), new Point(left + 260, end + 66), "between") is not null)
             throw new StressFailure("A stroke between two sheets of paper was saved.");
+        // The first line of text on sheet 2, which ink on sheet 1 mustn't push away.
+        string TopOfSheet2(int y) => run.Session.VisibleTextBlocks().Where(b => Math.Abs(b.BoundingRectangle.Top - y) < 25).Select(Ui.GetText).FirstOrDefault() ?? "(no text)";
         (end, start) = Gap();
+        var topText = TopOfSheet2(start);
         var down = Must(title, new Point(left + 80, end - 25), new Point(left + 80, start + 120), "down");
         if (Tall(down.Stroke) > 40) throw new StressFailure($"A stroke on sheet 1 went on past its end ({Tall(down.Stroke):0} long, with 25 left).");
         (end, start) = Gap();
+        if (TopOfSheet2(start) != topText) throw new StressFailure($"After writing at the end of sheet 1, sheet 2 starts with \"{TopOfSheet2(start)}\" instead of \"{topText}\".");
         var up = Must(title, new Point(left + 300, start + 60), new Point(left + 300, end - 60), "up");
         if (Tall(up.Stroke) > 75) throw new StressFailure($"A stroke on sheet 2 went up onto sheet 1 ({Tall(up.Stroke):0} long, with 60 above it).");
         if (down.Block >= up.Block) throw new StressFailure($"Ink on sheet 1 is in block {down.Block}, ink on sheet 2 in block {up.Block}.");

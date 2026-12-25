@@ -264,7 +264,7 @@ public sealed class PdfExporter
             WriteWrapped(page.DisplayTitle, _paged ? PagedTitle : Title, XBrushes.Black, Margin, ContentW, 1.2);
             G.DrawString(page.UpdatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy"), Small, XBrushes.Gray,
                 new XRect(Margin, _y, ContentW, 12), XStringFormats.TopLeft);
-            _y += 22;
+            _y += _paged ? 18 : 22;
 
             int number = 0;
             var blocksStart = Distance;
@@ -416,7 +416,9 @@ public sealed class PdfExporter
             }
             if (b.IsList) left += 26 + Math.Clamp(b.Indent, 0, 6) * 24;
             var spacing = b.Type == BlockType.Code || b.LineSpacing <= 0 ? 1 : b.LineSpacing;
-            return (font, above * InkScale, below * InkScale, left * InkScale, font.Height * spacing);
+            // Segoe UI's and Consolas' own line heights, which the editor uses (PDFsharp's are a bit taller).
+            var line = font.Size * (b.Type == BlockType.Code ? 1.17 : 1.33);
+            return (font, above * InkScale, below * InkScale, left * InkScale, line * spacing);
         }
 
         private double PagedHeight(Block b)
@@ -464,15 +466,32 @@ public sealed class PdfExporter
         }
 
         /// <summary>
-        /// How much of a drawing goes on this page in page view: up to the page's end, or less if that would cut
-        /// through writing with clear space not too far above. Heights are in points from the top of the drawing.
+        /// How far into the bottom margin a drawing may go in page view. The screen and the PDF don't agree to the last
+        /// line on how much text fits above it, and writing at the end of a sheet mustn't jump to the next one for that.
+        /// </summary>
+        private const double IntoMargin = 30;
+
+        /// <summary>
+        /// How much of a drawing goes on this page in page view: up to the page's end, a little more if the writing
+        /// there ends just past it, or less if that would cut through writing with clear space not too far above.
+        /// Heights are in points from the top of the drawing.
         /// </summary>
         private static double CutBetweenStrokes(Block b, double from, double to, double scale)
         {
+            // A drawing that all but fits isn't cut at all, nor is it for the empty room at its end.
+            if (PageLayout.InkHeight(b) * scale <= to + IntoMargin) return PageLayout.InkHeight(b) * scale;
             // A stroke that only just touches the page's end (the pen stops there in page view) stays on this page.
             const double touch = 3;
             var spans = b.Strokes.Where(s => s.Points.Count > 0)
                 .Select(s => (Top: (s.Points.Min(p => p.Y) - s.Width) * scale, Bottom: (s.Points.Max(p => p.Y) - touch) * scale)).ToList();
+            var past = to;
+            for (var moved = true; moved;)
+            {
+                moved = false;
+                foreach (var (top, bottom) in spans)
+                    if (top < past && bottom > past) { past = bottom + touch * scale; moved = true; }
+            }
+            if (past <= to + IntoMargin) return past;
             var cut = to;
             for (var moved = true; moved;)
             {
@@ -645,8 +664,8 @@ public sealed class PdfExporter
                 var cut = false;
                 if (_paged && bgH <= 0 && slice < totalPt - offsetPt - 0.5)
                 {
-                    slice = CutBetweenStrokes(b, offsetPt, offsetPt + slice, scale) - offsetPt;
-                    cut = true;
+                    slice = Math.Min(totalPt, CutBetweenStrokes(b, offsetPt, offsetPt + slice, scale)) - offsetPt;
+                    cut = slice < totalPt - offsetPt - 0.5;
                 }
                 var state = G.Save();
                 G.IntersectClip(new XRect(left, _y, PageLayout.ContentWidth * scale, slice));

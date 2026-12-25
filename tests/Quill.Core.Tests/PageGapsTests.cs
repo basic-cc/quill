@@ -81,6 +81,22 @@ public class PageGapsTests
     }
 
     [Fact]
+    public void WritingJustPastThePagesEndStaysOnThePage()
+    {
+        using var t = new TempLibrary();
+        // Find how much of a drawing fits on page 1, then end the writing just below that.
+        var tall = new Block { Type = BlockType.Ink, Height = 2000 };
+        var fits = new PdfExporter(t.Library).PageBreaks(Paged(tall))[0].InkY;
+        var ink = new Block { Type = BlockType.Ink, Height = fits + 300, Strokes = { Line((float)fits - 100, (float)fits + 25) } };
+        var b = Assert.Single(new PdfExporter(t.Library).PageBreaks(Paged(ink)));
+        Assert.InRange(b.InkY, fits + 25, fits + 48);
+        // A whole drawing that's barely too tall isn't cut, and what follows it starts page 2.
+        var page = Paged(new Block { Type = BlockType.Ink, Height = fits + 30 }, Text("After it"));
+        Assert.Equal([new PdfBreak(1, 0, 0)], new PdfExporter(t.Library).PageBreaks(page));
+        Assert.Equal(2, ExportedPages(t, page));
+    }
+
+    [Fact]
     public void ADrawingWithNoClearSpaceIsCutAtThePagesEnd()
     {
         using var t = new TempLibrary();
