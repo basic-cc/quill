@@ -6,7 +6,7 @@
 <title>Quill: stylus and text notes for Windows</title>
 <meta name="description" content="Type and handwrite on the same page. Quill is a free, open source notetaking app for Windows, and your notes stay on your PC as files.">
 <link rel="canonical" href="https://basic-cc.github.io/quill/">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbf7ee">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0b11">
 <link rel="icon" href="assets/icon-96.png">
 <link rel="apple-touch-icon" href="assets/icon.png">
@@ -29,7 +29,7 @@
 /* VOICE cold, confident, minimal. Few words, no hype.
    IDEA the page is a Quill note: set type, and blue ink written over it.
    PICTURE a live Quill window where a paragraph is typed, then the pen writes inline; every feature gets its own small working demo.
-   COLOUR white or near-black ground, ink text, the icon's blue as the only colour, a full blue band to close.
+   COLOUR warm paper white or near-black ground, ink text, the icon's blue as the only colour, a full blue band to close.
    TYPE Inter Tight 800 display + Inter text, Caveat for handwriting, JetBrains Mono for code.
    LAYOUT headline across the top, window full width beneath; features in a two-column grid; one column on phones. */
 /* built by scripts/build-site-fonts.py, which also sets these weights */
@@ -39,7 +39,7 @@
 @font-face{font-family:"Inter Tight";src:url(assets/fonts/inter-tight.woff2) format("woff2");font-weight:600 700;font-display:swap}
 @font-face{font-family:"Inter";src:url(assets/fonts/inter.woff2) format("woff2");font-weight:400 600;font-display:swap}
 @font-face{font-family:"JetBrains Mono";src:url(assets/fonts/jetbrains-mono.woff2) format("woff2");font-weight:500;font-display:swap}
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0b11);--ink:light-dark(#0b0d17,#eef0f8);--mute:light-dark(#5b6075,#9ba1b9);--line:light-dark(#e4e7f0,#22263a);--panel:light-dark(#f5f6fa,#10121b);--paper:light-dark(#ffffff,#161925);--rule:light-dark(#eceef5,#232738);--blue:#4a5ef0;--bink:light-dark(#3347e2,#8ca3ff);--sel:light-dark(#e7ebff,#1d2448);--code:light-dark(#f2f4fa,#0e1018)}
+:root{color-scheme:light dark;--doo:light-dark(#0b0d1738,#eef0f81e);--doob:light-dark(#3347e26b,#8ca3ff36);--bg:light-dark(#fbf7ee,#0a0b11);--ink:light-dark(#0b0d17,#eef0f8);--mute:light-dark(#5b6075,#9ba1b9);--line:light-dark(#e6dfcf,#22263a);--panel:light-dark(#f5f6fa,#10121b);--paper:light-dark(#ffffff,#161925);--rule:light-dark(#eceef5,#232738);--blue:#4a5ef0;--bink:light-dark(#3347e2,#8ca3ff);--sel:light-dark(#e7ebff,#1d2448);--code:light-dark(#f2f4fa,#0e1018)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 main:focus{outline:none}
@@ -70,10 +70,13 @@ nav .links .btn{color:#fff;min-height:38px;padding:0 16px;font-size:14px}
 .hero>.wrap{position:relative;z-index:1}
 .doo{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;contain:strict}
 .doo svg{width:100%;height:100%;display:block}
-.doo text{font:600 44px Caveat,cursive;fill:var(--ink);opacity:.11}
-.doo text.b{fill:var(--bink);opacity:.2}
-.doo path{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:.12;stroke-dasharray:1 1.2;stroke-dashoffset:0}
-.doo path.b{stroke:var(--bink);opacity:.22}
+.doo text{font:600 44px Caveat,cursive;fill:var(--doo)}
+.doo text.b{fill:var(--doob)}
+.doo path{fill:none;stroke:var(--doo);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1 1.2;stroke-dashoffset:0}
+.doo path.b{stroke:var(--doob)}
+/* clears the doodles right around text that sits on them */
+h1,.lede,.rel,.head,.txt{text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 6px var(--bg),0 0 6px var(--bg)}
+.btn{text-shadow:none}
 .doo .fl{animation:float 9s ease-in-out infinite alternate;will-change:transform}
 .doo .dw{animation:doodle 14s ease-in-out infinite}
 @keyframes float{from{transform:translateY(-7px) rotate(-2deg)}to{transform:translateY(7px) rotate(2deg)}}
