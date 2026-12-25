@@ -618,33 +618,39 @@ public sealed class Scenarios(StressRun run)
         Wait(p => Pdf(p)[beta].Strokes.Count == 1, "Writing on an imported PDF page didn't land on it.");
         run.Screenshot("pdf-pages");
 
-        // Resize all of Beta's pages: the corner is dragged, then a press elsewhere gives the others the same size.
+        // Resize a Beta page by its corner, then apply that to all of Beta's pages.
         List<Block> Betas(Page p) => Pdf(p).Where(b => b.PdfName!.StartsWith("Beta")).ToList();
         string Widths() => string.Join(", ", Pdf(LibraryProbe.FindPage(data, first)!).Select(b => $"{b.DisplayWidth:0.#}"));
-        void Resize(string which, string shot)
+        void Resize(string which, string shot, bool pen = false)
         {
             Ui.Invoke(run.Session.FindAll(cf => cf.ByAutomationId("PageResize"))[beta]);
-            var choice = run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(which)), TimeSpan.FromSeconds(5), $"\"{which}\"");
-            run.Screenshot(shot + "-choices");
-            Ui.Invoke(choice);
             var r = run.Session.WaitForAnywhere(cf => cf.ByAutomationId("PageSizeHandle"), TimeSpan.FromSeconds(5), "the corner button").BoundingRectangle;
             var from = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
             run.Log($"drag the corner button from {from}");
-            Native.MouseMove(from);
-            Thread.Sleep(100);
-            Mouse.Down(MouseButton.Left);
-            for (var i = 1; i <= 25; i++) { Native.MouseMove(new Point(from.X - 100 * i / 25, from.Y)); Thread.Sleep(20); }
-            Mouse.Up(MouseButton.Left);
+            if (pen) run.Pen.Stroke(Strokes.Line(from, new Point(from.X - 100, from.Y)));
+            else
+            {
+                Native.MouseMove(from);
+                Thread.Sleep(100);
+                Mouse.Down(MouseButton.Left);
+                for (var i = 1; i <= 25; i++) { Native.MouseMove(new Point(from.X - 100 * i / 25, from.Y)); Thread.Sleep(20); }
+                Mouse.Up(MouseButton.Left);
+            }
             Thread.Sleep(400);
             run.Screenshot(shot + "-dragged");
-            if (run.Session.FindAnywhere(cf => cf.ByAutomationId("PageSizeHandle")) is null) throw new StressFailure("The corner button went away before pressing somewhere else.");
-            var area = run.Session.PageArea;
-            Mouse.Click(new Point(area.Left + 60, area.Top + area.Height / 2));
+            var apply = run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(which)), TimeSpan.FromSeconds(5), $"\"{which}\"");
+            if (pen)
+            {
+                var a = apply.BoundingRectangle;
+                run.Pen.Stroke([new Point(a.Left + a.Width / 2, a.Top + a.Height / 2), new Point(a.Left + a.Width / 2 + 1, a.Top + a.Height / 2)]);
+                Thread.Sleep(200);
+            }
+            else Ui.Invoke(apply);
             Thread.Sleep(400);
-            if (run.Session.FindAnywhere(cf => cf.ByAutomationId("PageSizeHandle")) is not null) throw new StressFailure("Pressing somewhere else didn't end the resizing.");
+            if (run.Session.FindAnywhere(cf => cf.ByAutomationId("PageSizeHandle")) is not null) throw new StressFailure($"\"{which}\" didn't end the resizing.");
         }
         var inkX = Betas(LibraryProbe.FindPage(data, first)!)[0].Strokes[0].Points[0].X;
-        Resize("All pages in this PDF", "pdf-resize-all");
+        Resize("Apply to all pages", "pdf-resize-all");
         page = LibraryProbe.WaitForPage(data, first, p => Betas(p).All(b => b.DisplayWidth is > 500 and < 700), SaveWait)!;
         if (Betas(page).Select(b => Math.Round(b.DisplayWidth)).Distinct().Count() != 1 || Betas(page)[0].DisplayWidth is <= 500 or >= 700 || Pdf(page).Any(b => b.PdfName!.StartsWith("Alpha") && b.DisplayWidth != 0))
             throw new StressFailure($"Resizing all pages of one PDF should change only its 3 pages. Widths: {Widths()}.");
@@ -653,8 +659,8 @@ public sealed class Scenarios(StressRun run)
         run.Screenshot("pdf-resize-all-done");
         QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
         Wait(p => Pdf(p).All(b => b.DisplayWidth == 0), "Ctrl+Z didn't undo the resizing in one step.");
-        Resize("This page only", "pdf-resize-one");
-        Wait(p => Betas(p)[0].DisplayWidth is > 500 and < 700 && Pdf(p).Count(b => b.DisplayWidth != 0) == 1, $"\"This page only\" didn't resize just that page. Widths: {Widths()}.");
+        Resize("Apply to this page only", "pdf-resize-one", run.Pen.Synthetic);
+        Wait(p => Betas(p)[0].DisplayWidth is > 500 and < 700 && Pdf(p).Count(b => b.DisplayWidth != 0) == 1 && Betas(p)[0].Strokes.Count == 1, $"\"Apply to this page only\" didn't resize just that page. Widths: {Widths()}.");
 
         // The + adds a blank page below, which belongs with the same PDF.
         Ui.Invoke(run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Add page below")))[beta]);
