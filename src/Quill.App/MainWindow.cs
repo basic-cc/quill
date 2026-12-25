@@ -51,8 +51,8 @@ public sealed class MainWindow : Window
     private const double EdgeStripWidth = 28;
     /// <summary>How wide the strip gets for a mouse or touchpad, as far as the page's empty margin allows.</summary>
     private const double EdgeStripReach = 90;
-    /// <summary>Scroll movement per pixel dragged with a finger: 60 pixels flip a page.</summary>
-    private const double EdgeDragScale = PageFlip.PageStep / 60.0;
+    /// <summary>Scroll movement per pixel dragged with a finger: 45 pixels flip a page.</summary>
+    private const double EdgeDragScale = PageFlip.PageStep / 45.0;
     /// <summary>How much wider the sidebar gets while the mouse is over it.</summary>
     private const double SidebarHint = 14;
     /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
@@ -315,6 +315,7 @@ public sealed class MainWindow : Window
 
         // The sidebar floats over the content, which runs to the window's edge underneath and keeps clear of it.
         _sidebarHost = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), Children = { _sidebar } };
+        _sidebarSlide = new EdgeSlide(_sidebarHost);
         _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
         _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
         _sidebarHost.PointerEntered += (_, _) => _peekEnd.Stop();
@@ -501,7 +502,6 @@ public sealed class MainWindow : Window
         _sidebarPeek = false;
         if (remember) App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
         UpdateSidebarLayout();
-        if (open) Animate(_sidebarHost, fromX: -48, fromY: 0);
     }
 
     /// <summary>
@@ -515,18 +515,37 @@ public sealed class MainWindow : Window
         var strip = !open && (_view is View.Editor or View.Home);
         _sidebarPeek &= strip;
         var showing = open || _sidebarPeek;
-        _sidebarHost.Visibility = showing ? Visibility.Visible : Visibility.Collapsed;
+        var inset = full || (open && SidebarCoversPage) ? 0 : open ? OpenSidebarInset : strip ? EdgeStripWidth : 0;
+        ShowSidebar(showing, slide: !full);
         // While it is only out for a moment, scrolling goes through the pages (see OnEdgeWheel) instead of moving the list.
         // A pen bar docked on the left moves over to the sidebar's right side, where it is when the sidebar is open.
-        _editor.ShiftLeftBar(_sidebarPeek ? OpenSidebarInset - EdgeStripWidth : 0);
+        _editor.ShiftLeftBar(_sidebarPeek ? OpenSidebarInset - EdgeStripWidth : 0, slide: inset == _leftInset);
         _treeScroll.VerticalScrollMode = _sidebarPeek ? ScrollMode.Disabled : ScrollMode.Auto;
         if (!showing) HintSidebar(false);
         if (!strip) { _wheel.Dismiss(); _edgeHover.Stop(); }
         _edgeStrip.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 
-        var inset = full || (open && SidebarCoversPage) ? 0 : open ? OpenSidebarInset : strip ? EdgeStripWidth : 0;
+        _leftInset = inset;
         _editor.SetLeftInset(inset);
         _home.Padding = _settings.Padding = _bars.Padding = new Thickness(inset, 0, 0, 0);
+    }
+
+    private double _leftInset;
+    private bool? _sidebarShown; // null until the first layout
+    private readonly EdgeSlide _sidebarSlide;
+
+    /// <summary>Slides the sidebar in from the window's edge or out past it, in step with a pen bar that moves aside for it.</summary>
+    private void ShowSidebar(bool show, bool slide)
+    {
+        if (_sidebarShown == show && (slide || show)) return;
+        slide &= _sidebarShown is not null;
+        _sidebarShown = show;
+        _sidebarHost.IsHitTestVisible = show;
+        if (show || !slide) _sidebarHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var x = show ? 0 : -OpenSidebarInset;
+        if (!slide) _sidebarSlide.Jump(x);
+        else if (show) _sidebarSlide.To(x);
+        else _sidebarSlide.To(x, leaving: true, done: () => _sidebarHost.Visibility = Visibility.Collapsed);
     }
 
     /// <summary>
@@ -617,7 +636,6 @@ public sealed class MainWindow : Window
         {
             _sidebarPeek = true;
             UpdateSidebarLayout();
-            Animate(_sidebarHost, fromX: -48, fromY: 0);
         }
         if (!_sidebarHinted) KeepPeekFor(1500); // the pointer isn't on it yet, or it is a finger
     }
@@ -717,7 +735,7 @@ public sealed class MainWindow : Window
         OpenPage(pageId);
         if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
         if (_view != View.Editor) ShowView(View.Editor, animate: false);
-        if (offset != 0) Animate(_editor, fromX: 0, fromY: offset > 0 ? 24 : -24);
+        if (offset != 0) Animate(_editor.PageView, fromX: 0, fromY: offset > 0 ? 24 : -24);
         if (EdgeShowsPanel)
         {
             PeekSidebar();

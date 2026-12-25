@@ -1096,7 +1096,10 @@ public sealed class PageEditor : Grid, IBlockHost
     public bool IsPointerOnBar { get; private set; }
 
     /// <summary>Moves a pen bar docked on the left aside, without moving the page.</summary>
-    public void ShiftLeftBar(double shift) => _toolbar.ShiftFromLeft(shift);
+    public void ShiftLeftBar(double shift, bool slide) => _toolbar.ShiftFromLeft(shift, slide);
+
+    /// <summary>The page itself, without the bars around it, which stay put when another page slides in.</summary>
+    public FrameworkElement PageView => _scroll;
 
     /// <summary>
     /// Keeps the page clear of what floats over the window's left edge. The paper and the formatting bar's band still

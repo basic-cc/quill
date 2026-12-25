@@ -5,13 +5,12 @@ namespace Quill.Core.Tests;
 public class PageFlipTests
 {
     [Fact]
-    public void APageTakesTwoNotchesAndAFolderSix()
+    public void APageTakesOneNotchAndAFolderThree()
     {
         var f = new PageFlip();
-        Assert.False(f.Scroll(120, false, 0));
-        Assert.True(f.Scroll(120, false, 100));
-        for (var i = 0; i < 5; i++) Assert.False(f.Scroll(120, true, 1000 + i * 100));
-        Assert.True(f.Scroll(120, true, 1500));
+        Assert.True(f.Scroll(120, false, 0));
+        for (var i = 0; i < 2; i++) Assert.False(f.Scroll(120, true, 1000 + i * 100));
+        Assert.True(f.Scroll(120, true, 1200));
     }
 
     [Fact]
@@ -19,18 +18,18 @@ public class PageFlipTests
     {
         var f = new PageFlip();
         var flips = Enumerable.Range(0, 100).Count(i => f.Scroll(120, false, i * 10)); // 100 notches in a second
-        Assert.InRange(flips, 2, 5);
+        Assert.InRange(flips, 4, 7);
     }
 
     [Fact]
     public void PausingOrTurningBackStartsAgain()
     {
         var f = new PageFlip();
-        Assert.False(f.Scroll(120, false, 0));
-        Assert.False(f.Scroll(-120, false, 100));
-        Assert.True(f.Scroll(-120, false, 200));
-        Assert.False(f.Scroll(120, false, 1000));
-        Assert.False(f.Scroll(120, false, 1000 + PageFlip.ForgetMs + 1));
+        Assert.False(f.Scroll(60, false, 0));
+        Assert.False(f.Scroll(-60, false, 100));
+        Assert.True(f.Scroll(-60, false, 200));
+        Assert.False(f.Scroll(60, false, 1000));
+        Assert.False(f.Scroll(60, false, 1000 + PageFlip.ForgetMs + 1));
     }
 
     [Fact]
@@ -68,11 +67,11 @@ public class PageFlipTests
     public void ProgressFollowsTheScrollAndItsResistance()
     {
         var f = new PageFlip();
-        f.Scroll(120, false, 0);
+        f.Scroll(60, false, 0);
         Assert.Equal(0.5, f.Progress);
-        f.Scroll(120, false, 100);
+        f.Scroll(60, false, 100);
         Assert.Equal(0, f.Progress);
-        f.Scroll(-180, true, 1000);
+        f.Scroll(-90, true, 1000);
         Assert.Equal(-0.25, f.Progress);
     }
 }

@@ -139,7 +139,14 @@ public sealed class Icon : UserControl
         _ => null,
     };
 
-    public void SetData(string data) => _path.Data = Parse(data);
+    public void SetData(string data)
+    {
+        if (_data == data) return; // the same shape made again would flicker
+        _path.Data = Parse(data);
+        _data = data;
+    }
+
+    private string? _data;
 
     /// <summary>
     /// Builds the geometry from SVG-style path data (the subset used in <see cref="IconPaths"/>: M L H V C A Z,
