@@ -4236,7 +4236,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         if (_pageBreaks is null || _dividersQueued) return;
         _dividersQueued = true;
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => { _dividersQueued = false; PlacePageDividers(); });
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _dividersQueued = false; PlacePageDividers(); });
     }
 
     private void PlacePageDividers()
