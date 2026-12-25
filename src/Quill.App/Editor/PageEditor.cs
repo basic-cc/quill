@@ -166,6 +166,9 @@ public sealed class PageEditor : Grid, IBlockHost
     public bool IsDirty => _dirty;
 
     public event Action<Page>? TitleChanged;
+
+    /// <summary>Another page was opened (or closed), or <see cref="PagePosition"/> may have changed.</summary>
+    public event Action? PageInfoChanged;
     /// <summary>The formatting bar's image button: the window shows a file picker and calls <see cref="InsertImageFileAsync"/>.</summary>
     public event Action<string, InfoBarSeverity>? Message;
 
@@ -308,7 +311,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
-        _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
@@ -338,6 +341,7 @@ public sealed class PageEditor : Grid, IBlockHost
         AutomationProperties.SetAutomationId(_scroll, "PageScroll");
         _scroll.ViewChanged += (_, e) =>
         {
+            PageInfoChanged?.Invoke();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
         _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
@@ -804,6 +808,23 @@ public sealed class PageEditor : Grid, IBlockHost
         _loading = false;
         _overlay.Invalidate();
         _formatBar.Update(null);
+        PageInfoChanged?.Invoke();
+        // Again once the new blocks have been laid out, for the page count.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PageInfoChanged?.Invoke());
+    }
+
+    /// <summary>The page of the note that is on screen and how many there are (see <see cref="PageLayout.PageAt"/>).</summary>
+    public (int Page, int Count) PagePosition
+    {
+        get
+        {
+            var top = _blocksPanel.ActualOffset.Y;
+            var blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
+                v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            var zoom = Math.Max(0.01, _scroll.ZoomFactor);
+            var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
+            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled);
+        }
     }
 
     /// <summary>A new, untitled page opens with its title ready to type into.</summary>

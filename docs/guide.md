@@ -22,7 +22,7 @@ Drag a widget by its header to move it; the others make room, and Quill remember
 
 ## Sidebar
 
-- **Title bar.** The left button shows or hides the sidebar.
+- **Title bar.** The left button shows or hides the sidebar. Next to Quill is the open page's name, and at the right is where you are in it ("Page 2 out of 5"): PDF pages for an imported PDF, US Letter pages for other notes.
 - **Expand** (the arrow right of search) pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
 - **Home** opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
