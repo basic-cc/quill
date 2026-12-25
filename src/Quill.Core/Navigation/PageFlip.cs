@@ -52,23 +52,32 @@ public sealed class PageFlip
         var slices = new List<Slice>();
         if (store.GetPageHeader(pageId) is not { } open || store.GetSection(open.SectionId) is not { } here) return slices;
         var notebook = store.GetNotebooks().Find(n => n.Id == here.NotebookId)?.Title ?? "";
-        void Add(int offset, string id, Section folder)
+        // Runs for every bit of scrolling, so each folder's pages are asked for once at most.
+        var folders = store.GetSections(here.NotebookId);
+        var listed = new List<Page>?[folders.Count];
+        List<Page> Pages(int f) => listed[f] ??= store.GetPages(folders[f].Id);
+        (int F, int I)? Next((int F, int I) at, int step)
         {
-            var pages = store.GetPages(folder.Id);
-            var i = pages.FindIndex(p => p.Id == id);
-            if (i < 0) return;
-            slices.Add(new Slice(offset, id, pages[i].DisplayTitle, folder.Id, folder.Title, i + 1, pages.Count, notebook,
-                First: i == 0 && Neighbour(store, id, false) is null, Last: i == pages.Count - 1 && Neighbour(store, id, true) is null));
+            var i = at.I + step;
+            if (i >= 0 && i < Pages(at.F).Count) return (at.F, i);
+            for (var f = at.F + step; f >= 0 && f < folders.Count; f += step)
+                if (Pages(f).Count > 0) return (f, step > 0 ? 0 : Pages(f).Count - 1);
+            return null;
         }
-        Add(0, pageId, here);
-        foreach (var forward in new[] { true, false })
+        void Add(int offset, (int F, int I) at)
         {
-            var at = pageId;
-            for (var i = 1; i <= reach && Neighbour(store, at, forward) is { } next; i++)
-            {
-                Add(forward ? i : -i, next.Page.Id, next.Folder);
-                at = next.Page.Id;
-            }
+            var (folder, page) = (folders[at.F], Pages(at.F)[at.I]);
+            slices.Add(new Slice(offset, page.Id, page.DisplayTitle, folder.Id, folder.Title, at.I + 1, Pages(at.F).Count, notebook,
+                First: at.I == 0 && Next(at, -1) is null, Last: at.I == Pages(at.F).Count - 1 && Next(at, 1) is null));
+        }
+        var start = folders.FindIndex(f => f.Id == here.Id);
+        var index = start < 0 ? -1 : Pages(start).FindIndex(p => p.Id == pageId);
+        if (index < 0) return slices;
+        Add(0, (start, index));
+        foreach (var step in new[] { 1, -1 })
+        {
+            var at = (start, index);
+            for (var i = 1; i <= reach && Next(at, step) is { } next; i++) Add(i * step, at = next);
         }
         return slices.OrderBy(s => s.Offset).ToList();
     }
