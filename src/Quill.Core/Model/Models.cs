@@ -40,6 +40,12 @@ public sealed class Page
     public List<Block> Blocks { get; set; } = new();
 
     /// <summary>
+    /// Page layout chosen for this page from its … menu: true shows it on sheets of paper with page breaks, false
+    /// pageless (one continuous canvas). Null follows the default in Settings.
+    /// </summary>
+    public bool? Paged { get; set; }
+
+    /// <summary>
     /// PNG picture of the top of the page, stored in the file for File Explorer thumbnails. Written on save
     /// (see <see cref="Export.PagePreview"/>); null when the file has none.
     /// </summary>

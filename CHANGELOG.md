@@ -7,6 +7,13 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Quill shows you around the first time you open it: eight quick stops with small animations, each pointing at the real button. It covers writing next to and over text, dragging ink with its text, the buttons in writing areas, Markdown and slash commands, PDFs and flipping through pages.
 - **Skip** or Esc ends it at any point. To see it again, open **⚙ Settings → Tour**.
 
+## 2026-12-25 · Page view
+- A note can now sit on separate sheets of paper, like Google Docs, numbered at the bottom with gaps between them. A paragraph that doesn't fit at the bottom of a sheet moves to the top of the next one, and a drawing goes on there, split between two lines of writing where it can be. Pageless, one continuous canvas, is still the default.
+- Pen strokes stay on one sheet: a stroke stops at the edge of the sheet it started on.
+- A note in page view exports to PDF with the same pages you see. Its text has the size it has on screen, a little smaller than in a pageless note's PDF.
+- Pick it for one note from its **…** menu in the sidebar (**Switch to paged (This document only)**), or for every note in **Settings → General → Page layout**.
+- In a PDF export, a heading no longer ends a page on its own: it moves to the next page with the text below it. The page dividers follow.
+
 ## 2026-12-25 · Undo a deleted page in one press
 - After you select everything on a page and delete, cut or type over it, Ctrl+Z brings every line back together with the first one. Before, only the first line came back at first, and the rest took more presses.
 - Bringing back a long page is about four times faster.

@@ -920,6 +920,9 @@ public sealed class MainWindow : Window
                 new[] { "Page wheel", "Sidebar panel" },
                 () => EdgeShowsPanel ? 1 : 0,
                 i => store.SetSetting(EdgePickerSetting, i == 1 ? "panel" : "wheel"), "\uE7C3"),
+            SettingsView.Choice("Page layout", null, new[] { "Pageless", "Page" },
+                () => PageEditor.DefaultPaged ? 1 : 0,
+                i => _editor.SetDefaultPaged(i == 1), "\uE8A5"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
                 i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "\uE790"),
@@ -1194,6 +1197,8 @@ public sealed class MainWindow : Window
                 AddItem(menu, "Rename", "", async () => await RenameAsync(item));
                 AddItem(menu, "Open file location", "", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
+                AddLayoutItem(menu, item);
+                menu.Items.Add(new MenuFlyoutSeparator());
                 AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
                 AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
@@ -1202,6 +1207,27 @@ public sealed class MainWindow : Window
         }
         if (position is { } pt) menu.ShowAt(anchor, new FlyoutShowOptions { Position = pt });
         else menu.ShowAt(anchor);
+    }
+
+    /// <summary>
+    /// "Switch to paged / pageless (This document only)": this note's own layout, over the default in Settings, so it
+    /// stays as picked when the default changes. Saved in its file.
+    /// </summary>
+    private void AddLayoutItem(MenuFlyout menu, NavItem item)
+    {
+        var store = App.Library.Store;
+        var header = _editor.Page?.Id == item.Id ? _editor.Page : store.GetPageHeader(item.Id);
+        if (header is null) return;
+        var paged = header.Paged ?? PageEditor.DefaultPaged;
+        AddItem(menu, paged ? "Switch to pageless (This document only)" : "Switch to paged (This document only)",
+            paged ? "\uE8A4" : "\uE8A5", () =>
+            {
+                var choice = !paged;
+                if (_editor.Page?.Id == item.Id) { _editor.SetPagePaged(choice); return; }
+                if (store.LoadPage(item.Id) is not { } page) return;
+                page.Paged = choice;
+                store.SavePage(page, touch: false);
+            });
     }
 
     // =====================================================================================  create / rename / delete

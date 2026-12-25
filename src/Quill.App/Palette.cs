@@ -87,6 +87,10 @@ public static class Palette
         Def("WindowBackground", Chrome, 0x00000000);
         Def("PageBackground", Page, 0x00000000);
         Def("ChromeBackground", Chrome, 0x00000000);
+        // Page layout: sheets of paper on a slightly darker desk.
+        Def("PageDesk", 0xFFE9ECF1, 0x00000000);
+        Def("PageSheet", Page, 0x0FFFFFFF);
+        Def("PageSheetStroke", Stroke, 0x19FFFFFF);
     }
 
     private static void Def(string key, uint light, uint dark) =>
