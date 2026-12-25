@@ -832,7 +832,7 @@ public sealed class MainWindow : Window
         var store = App.Library.Store;
 
         SettingsView.Register("General", 0, () => SettingsView.Group(
-            SettingsView.Choice("When Quill opens", "Show Home (your statistics, recent notes and what's new), or pick up where you left off.",
+            SettingsView.Choice("When Quill opens", null,
                 new[] { "Home", "Last page I had open" },
                 () => store.GetSetting(LaunchSetting) == "last" ? 1 : 0,
                 i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), "\uE7E8"),
@@ -840,18 +840,16 @@ public sealed class MainWindow : Window
                 new[] { "Page wheel", "Sidebar panel" },
                 () => EdgeShowsPanel ? 1 : 0,
                 i => store.SetSetting(EdgePickerSetting, i == 1 ? "panel" : "wheel"), "\uE7C3"),
-            SettingsView.ActionCard("Home layout", "Drag a widget on Home by its header to move it. Reset puts every widget back in its first place.",
-                "Reset", () => { _home.ResetLayout(); ShowMessage("Home layout reset."); }, "\uE80F"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
                 i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "")));
 
         SettingsView.Register("Pen and ink", 20, () => SettingsView.Group(
-            SettingsView.Toggle("Draw with mouse and touch", "Off: mouse and finger scroll and select, only the pen writes.",
+            SettingsView.Toggle("Draw with mouse and touch", null,
                 () => _editor.Tools.DrawWithMouseAndTouch, v => _editor.Tools.SetDrawWithMouseAndTouch(v), ""),
-            SettingsView.Toggle("Write over text", "Off: putting the pen on text opens a drawing area below it. On: ink goes on top of the text.",
+            SettingsView.Toggle("Write over text", null,
                 () => _editor.Tools.WriteOverText, v => _editor.Tools.SetWriteOverText(v), ""),
-            SettingsView.Choice("Holding the pen button while writing", "Draws a straight line from where the stroke started, or lassoes ink to select it.",
+            SettingsView.Choice("Holding the pen button while writing", null,
                 new[] { "Straight line", "Lasso select" },
                 () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
                 i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
@@ -870,7 +868,7 @@ public sealed class MainWindow : Window
 
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
             NotesFolderCard(),
-            SettingsView.ActionCard("Settings and search index", App.Library.DataPath + "\nNot needed to read your notes; rebuilt if deleted.",
+            SettingsView.ActionCard("Settings and search index", App.Library.DataPath,
                 "Open", () => OpenPath(App.Library.DataPath), "")));
 
         SettingsView.Register("Backups", 60, () =>
@@ -882,7 +880,7 @@ public sealed class MainWindow : Window
                 SettingsView.ActionCard("Automatic backups", $"{interval} to {b.BackupFolder}, keeping {b.KeepCount} ({last}).", "Change…",
                     async () => { await BackupSettingsAsync(); _settings.Refresh(); }, ""),
                 SettingsView.ActionCard("Back up now", null, "Back up", async () => { await BackupNowAsync(); _settings.Refresh(); }, ""),
-                SettingsView.ActionCard("Restore from a backup", "Your current notes are backed up first, so a restore can be undone.", "Restore…",
+                SettingsView.ActionCard("Restore from a backup", null, "Restore…",
                     async () => await RestoreAsync(), ""));
         });
 
@@ -896,11 +894,11 @@ public sealed class MainWindow : Window
                 var count => $"{count} reports, latest {crashes[0].Time:ddd d MMM, h:mm tt}.",
             };
             return SettingsView.Group(
-                SettingsView.ActionCard("Crash logs", summary + " Saved on this PC and never sent anywhere. Copy one into a bug report if something goes wrong.",
+                SettingsView.ActionCard("Crash logs", summary,
                     "View…", async () => { await ShowCrashLogsAsync(); _settings.Refresh(); }, "\uEBE8"),
                 SettingsView.ActionCard("Logs folder", CrashLog.Folder, "Open",
                     () => { Directory.CreateDirectory(CrashLog.Folder); OpenPath(CrashLog.Folder); }, "\uE8B7"),
-                SettingsView.ActionCard("Clear crash logs", "Deletes every saved crash report and the app log.", "Clear…",
+                SettingsView.ActionCard("Clear crash logs", null, "Clear…",
                     async () =>
                     {
                         if (!await _dialogs.ConfirmAsync("Clear crash logs?", "Every saved crash report and the app log will be deleted.", "Clear")) return;
@@ -1715,10 +1713,8 @@ public sealed class MainWindow : Window
         var change = new Button { Content = "Change…", IsEnabled = App.CanChangeNotesFolder };
         change.Click += async (_, _) => await ChangeNotesFolderAsync();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, change } };
-        var note = App.CanChangeNotesFolder
-            ? "Documents by default. Use a Google Drive, OneDrive or Dropbox folder to sync between PCs."
-            : "Set by QUILL_DATA.";
-        return SettingsView.Card("Change notes folder", App.Library.RootPath + "\n" + note, buttons, "\uE8B7");
+        var note = App.CanChangeNotesFolder ? "" : "\nSet by QUILL_DATA."; // why Change is greyed out
+        return SettingsView.Card("Change notes folder", App.Library.RootPath + note, buttons, "\uE8B7");
     }
 
     /// <summary>
