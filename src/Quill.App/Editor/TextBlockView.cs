@@ -63,6 +63,8 @@ public interface IBlockHost
     bool TextSelectionKey(TextBlockView view, VirtualKey key, bool ctrl, bool shift, bool alt);
     /// <summary>Ctrl+Z with nothing left in the block's own undo: brings back blocks joined by deleting a selection across them.</summary>
     bool UndoTextJoin(TextBlockView view);
+    /// <summary>The block's text right after a deletion across blocks joined it, while that can still be undone; otherwise null.</summary>
+    string? JoinedText(TextBlockView view);
 }
 
 /// <summary>What the formatting bar shows for the focused text block.</summary>
@@ -940,6 +942,13 @@ public sealed class TextBlockView : Grid, IBlockView
     private void OnTextChanged(object sender, RoutedEventArgs e)
     {
         if (_updating) return;
+        // When the theme changes, the text box puts its own text colour on everything, colours picked by hand included,
+        // and says so here before the theme change is announced. Put the block's colours back instead of storing that.
+        if (_formatKey is { } shown && shown.Theme != ActualTheme && ReadDocumentText() == _lastText)
+        {
+            ApplyFormatting();
+            return;
+        }
         var before = Block.Text;
         var spansBefore = Block.Spans;
         SyncFromEditor();
@@ -1314,6 +1323,41 @@ public sealed class TextBlockView : Grid, IBlockView
         }
     }
 
+    /// <summary>
+    /// Ctrl+Z after text selected across blocks was deleted or typed over. The editor only knows about its own block, so
+    /// once its undo is back to the text from before the edit, the other blocks come back with the same key press.
+    /// </summary>
+    private bool UndoAcrossBlocks()
+    {
+        if (_host.JoinedText(this) is not { } joined) return false;
+        if (!Doc.CanUndo()) return _host.UndoTextJoin(this);
+        var before = ReadDocumentText();
+        if (before == joined) return false; // only formatting to undo
+        if (Block.IsRich) _sizesFromEditor = true;
+        // Quill's own recolouring (a theme change) and sizing of new text are steps in the editor's undo too. Undoing
+        // one shows nothing, so go on to the next.
+        var look = Look();
+        for (var i = 0; i < 100 && Doc.CanUndo(); i++)
+        {
+            Doc.Undo();
+            if (ReadDocumentText() != before || !Look().SequenceEqual(look)) break;
+        }
+        if (ReadDocumentText() == joined)
+        {
+            _sizesFromEditor = false;
+            _host.UndoTextJoin(this);
+        }
+        return true;
+
+        // The text's formatting as the block would store it, and its size (mixed sizes read as one special value).
+        List<TextSpan> Look()
+        {
+            var all = Doc.GetRange(0, 0);
+            all.Expand(TextRangeUnit.Story);
+            return ReadSpans(ReadDocumentText().Length).Append(new TextSpan(0, 0, new TextStyle { Size = all.CharacterFormat.Size })).ToList();
+        }
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
@@ -1332,7 +1376,7 @@ public sealed class TextBlockView : Grid, IBlockView
         var text = Block.Text;
 
         if (_host.TextSelectionKey(this, e.Key, ctrl, shift, alt)) { e.Handled = true; return; }
-        if (ctrl && !shift && !alt && e.Key == VirtualKey.Z && !Doc.CanUndo() && _host.UndoTextJoin(this)) { e.Handled = true; return; }
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.Z && UndoAcrossBlocks()) { e.Handled = true; return; }
 
         if (_slash?.IsOpen == true)
         {
