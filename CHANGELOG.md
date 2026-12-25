@@ -5,6 +5,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 
 ## 2026-12-25 · Smaller and quicker to start
 - Quill takes up about a quarter less disk space, and its window shows sooner.
+- Scrolling and zooming a long page takes less work, so it's smoother.
 
 ## 2026-12-25 · Page number and zoom in one place
 - "Page 2 out of 5" moved from the title bar to the bottom right, in the same pill as the zoom level.
