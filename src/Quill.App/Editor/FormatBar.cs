@@ -265,6 +265,7 @@ public sealed class FormatBar : UserControl
     /// <summary>Shows the formatting at the caret; null when no text block has the caret (most tools are then disabled).</summary>
     public void Update(FormatState? s)
     {
+        using var prof = Prof.Time("formatbar");
         _state = s;
         var text = s is not null;
         var rich = s?.Rich == true;

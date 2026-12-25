@@ -173,6 +173,7 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.Paste += OnPaste;
         _box.GotFocus += (_, _) =>
         {
+            using var prof = Prof.Time("gotfocus");
             _handle.SetFocused(true);
             _host.BlockFocused(this);
             _host.FormatChanged(this);
@@ -187,6 +188,7 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.SelectionChanged += (_, _) =>
         {
             if (_updating) return;
+            using var prof = Prof.Time("selchanged");
             // Selection changes arrive before the text change while typing, so look at the editor's own text.
             var editorText = ReadDocumentText();
             if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
@@ -209,6 +211,7 @@ public sealed class TextBlockView : Grid, IBlockView
         };
         Loaded += (_, _) =>
         {
+            using var prof = Prof.Time("loaded");
             UpdateCaretColor();
             ApplyFormatting();
             FixDisplayedSizes(); // sizes picked by hand, if loading reset them
@@ -404,6 +407,7 @@ public sealed class TextBlockView : Grid, IBlockView
     /// <summary>Reads the editor's text and formatting back into the block.</summary>
     private void SyncFromEditor()
     {
+        using var prof = Prof.Time("sync");
         var text = ReadDocumentText();
         var oldText = _lastText;
         var oldSpans = Block.Spans;
@@ -775,6 +779,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     public void ApplyStyle(int listNumber = 0)
     {
+        using var prof = Prof.Time("applystyle");
         var b = Block;
         _styledAs = (b.Type, b.Indent, b.Checked, listNumber);
         double top = b.Type switch
@@ -908,6 +913,7 @@ public sealed class TextBlockView : Grid, IBlockView
     /// <summary>Ends <see cref="ShowSelection"/>: an unfocused block drops its part of the selection.</summary>
     public void HideSelection()
     {
+        using var prof = Prof.Time("hidesel");
         if (!_showingSelection) return;
         _showingSelection = false;
         _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
@@ -941,6 +947,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private void OnTextChanged(object sender, RoutedEventArgs e)
     {
+        using var prof = Prof.Time("textchanged");
         if (_updating) return;
         // When the theme changes, the text box puts its own text colour on everything, colours picked by hand included,
         // and says so here before the theme change is announced. Put the block's colours back instead of storing that.
@@ -1329,6 +1336,7 @@ public sealed class TextBlockView : Grid, IBlockView
     /// </summary>
     private bool UndoAcrossBlocks()
     {
+        using var prof = Prof.Time("undoacross");
         if (_host.JoinedText(this) is not { } joined) return false;
         if (!Doc.CanUndo()) return _host.UndoTextJoin(this);
         var before = ReadDocumentText();
@@ -1360,6 +1368,7 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        using var prof = Prof.Time("key " + (IsDown(VirtualKey.Control) ? "ctrl+" : "") + e.Key);
         // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
         // arrive before the block has the last few characters (a fast "word" + Enter). Catch up first, or the split
         // would write the older text back and lose them.

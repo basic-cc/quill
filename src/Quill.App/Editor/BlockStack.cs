@@ -28,6 +28,7 @@ public sealed class BlockStack : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
+        using var prof = Prof.Time("measure");
         double width = 0, height = 0;
         foreach (var child in Children)
         {
@@ -40,6 +41,7 @@ public sealed class BlockStack : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
+        using var prof = Prof.Time("arrange");
         double y = 0;
         foreach (var child in Children)
         {
