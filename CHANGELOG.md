@@ -12,6 +12,12 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The New button is now **New page** and makes a page with a single click.
 - New notebook and New folder moved to the arrow beside it, together with Import PDF and Import Markdown.
 
+## 2026-12-24 · The toolbar stays open while you write
+- The drawing toolbar no longer shrinks by itself while you write, and the setting for it is gone. You can still tap the grip to shrink it yourself.
+
+## 2026-12-21 · Shorter ⋯ menu on the toolbar
+- The toolbar's ⋯ menu now only has settings. The actions at the bottom are gone from it, but each one still has its usual place: select ink for To text and Delete, use + on the toolbar to import a PDF or Markdown into the page, and press `?` or F1 for keyboard shortcuts.
+
 ## 2026-12-15 · Select text across blocks
 - Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
 - Ctrl+A selects the text of the whole page, not just one block.
