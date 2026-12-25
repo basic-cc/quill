@@ -4670,7 +4670,8 @@ public sealed class PageEditor : Grid, IBlockHost
         Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
 
         Header("Page");
-        Choice("Layout", new[] { "Page", "Pageless" }, () => _paged ? 0 : 1, i => SetPagePaged(i == 0));
+        // Refreshes the panel too: "Show page dividers" below follows the layout.
+        Choice("Layout", new[] { "Page", "Pageless" }, () => _paged ? 0 : 1, i => { SetPagePaged(i == 0); foreach (var r in refresh) r(); });
         Toggle("Show page dividers", () => Tools.ShowPageDividers || _paged, Tools.SetShowPageDividers);
         // Page view always shows where pages split, so the switch only matters for pageless notes.
         var dividerSwitch = (ToggleSwitch)((Grid)panel.Children[^1]).Children[1];
