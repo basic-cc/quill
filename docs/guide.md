@@ -63,7 +63,7 @@ Documents\Quill\
 - `%LOCALAPPDATA%\Quill\` holds settings and the search index (`index.db`). It is rebuilt from the files if deleted.
 - Upgrading from a build with `quill.db`: the first launch converts it to folders and files and keeps it as `quill-v1-before-folders.db`. Old backups still restore.
 
-Set the `QUILL_DATA` environment variable to keep notes, settings and index together in another folder.
+Set the `QUILL_DATA` environment variable to keep notes, settings, index and backups together in another folder. Backups go to its hidden `.quill\backups` folder until you pick another in **Settings → Backups**.
 
 ## Syncing with Google Drive, OneDrive or Dropbox
 

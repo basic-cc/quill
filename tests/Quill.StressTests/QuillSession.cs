@@ -23,6 +23,7 @@ public sealed class QuillSession : IDisposable
 {
     private readonly UIA3Automation _automation = new();
     private readonly Application _app;
+    private readonly Microsoft.Win32.SafeHandles.SafeProcessHandle _process;
     private Window _window = null!;
 
     public string DataDir { get; }
@@ -39,6 +40,7 @@ public sealed class QuillSession : IDisposable
     private QuillSession(Application app, string dataDir)
     {
         _app = app;
+        _process = Process.GetProcessById(app.ProcessId).SafeHandle; // held, so the exit code can be read afterwards
         DataDir = dataDir;
     }
 
@@ -65,7 +67,13 @@ public sealed class QuillSession : IDisposable
             session._window = window ?? throw new StressFailure($"Quill's window didn't appear within {timeout.TotalSeconds:0} s.");
             session.Maximize();
             // The sidebar's New button means the window is built.
-            session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(30), "the New button");
+            try { session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(15), "the New button"); }
+            catch (StressFailure) when (!session.HasExited)
+            {
+                // Mashed keys can hide the sidebar, and Quill remembers that.
+                Ui.Invoke(session.WaitFor(cf => cf.ByAutomationId("PART_PaneToggleButton"), TimeSpan.FromSeconds(5), "the sidebar button"));
+                session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(15), "the New button");
+            }
             Current = session;
             return session;
         }
@@ -121,13 +129,9 @@ public sealed class QuillSession : IDisposable
 
     public bool HasExited => _app.HasExited;
 
-    public string ExitDescription => HasExited ? $"Quill closed (exit code {SafeExitCode(_app)})" : "Quill is running";
+    public string ExitDescription => HasExited ? $"Quill closed (exit code {ExitCode()})" : "Quill is running";
 
-    private static string SafeExitCode(Application app)
-    {
-        try { return $"0x{app.ExitCode:X8}"; }
-        catch { return "unknown"; }
-    }
+    private string ExitCode() => Native.GetExitCodeProcess(_process, out var code) ? $"0x{code:X8}" : "unknown";
 
     public void Maximize()
     {

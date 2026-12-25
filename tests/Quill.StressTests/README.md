@@ -48,6 +48,7 @@ Scripted scenarios, each round:
 | `slash-menu` | `/` commands and a `$$` equation |
 | `delete-blank-line` | Delete on a blank line below a divider (used to freeze Quill for good) |
 | `undo-after-typing` | Undoing a stroke after typing above the drawing changes only the drawing |
+| `select-all-undo` | Select everything on a page with lists, formatting and drawings, then delete, cut or type over it: Ctrl+Z brings back every line, looking the same. Also switches Windows between light and dark (and back to light), which must not change the page |
 | `title` | A long title stays on one line after a short one, and the title bar shows the open page's name. The pill at the bottom shows "Page x out of y", with the zoom level only while scrolling or zooming |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `text-size` | Import the same text twice, edit one copy, and check both show at the same size, also after opening the page again |
@@ -57,7 +58,12 @@ Scripted scenarios, each round:
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
+| `kill-while-saving` | Quill killed 8 times just as it saves: nothing already saved is gone |
+| `two-windows` | Two Quill windows typing in the same page: every word ends up in a page |
+| `locked-page` | Typing in a page whose file another app has locked, then switching page or closing: the text is kept |
+| `damaged-pages` | Empty, blanked, cut-off and wrong page files: Quill opens, the other pages work, and the damaged files aren't touched |
 | `burst` | Too much input at once, 12 seconds each: Enter and Backspace held, keys mashed, undo and redo, select-all-and-type, wheel and zoom, then keys, wheel and pen all together. The log shows how long Quill's UI thread took to answer and how long it went on working afterwards; more than 10 seconds fails. Single ones run by name: `burst-hold-enter`, `burst-hold-backspace`, `burst-many-enters`, `burst-mash-keys`, `burst-undo-redo`, `burst-select-type`, `burst-wheel-zoom`, `burst-pen-keys`, `burst-pen-pauses` and `burst-pen-only` (90 seconds each), `burst-pen-wheel`, `burst-everything`, `burst-everything-over-text` |
+| `perf` | Not a test but measurements, only run by name and on its own: install size, startup, memory, and what typing, new lines, scrolling and zooming cost on a short, a long and a hand-written page. Put a branch or commit (in full) in the workflow's `compare` box, or pass `--compare <other Quill.exe>`, to measure two versions in turns on the same machine |
 
 Then `chaos`: random typing, Markdown shortcuts, keys, pen, eraser, lasso (delete, copy, paste, move), tools, write over
 text, zoom, scrolling, undo, dragging, page switching, new pages, slash commands, copy and paste, window resizing.

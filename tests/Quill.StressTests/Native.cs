@@ -213,6 +213,15 @@ internal static partial class Native
         SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetExitCodeProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle process, out uint code);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
+
+    /// <summary>Tells every window that a Windows setting changed (WM_SETTINGCHANGE).</summary>
+    public static void SettingChanged(string what) => SendMessageTimeoutW(0xFFFF, 0x1A, IntPtr.Zero, what, 2, 3000, out _);
+
     [DllImport("dbghelp.dll", SetLastError = true)]
     private static extern bool MiniDumpWriteDump(IntPtr process, int pid, IntPtr file, uint type, IntPtr exception, IntPtr user, IntPtr callback);
 

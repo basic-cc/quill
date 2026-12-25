@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Quill.App.Controls;
 using Quill.App.Ink;
 using Quill.Core.Export;
 using Quill.Core.Ink;
@@ -317,8 +318,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
-        _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
-        _blocksPanel.SizeChanged += (_, _) => QueuePlaceDividers();
+        _blocksPanel.LayoutUpdated += (_, _) =>
+        {
+            if (_blocksMoved) { _blocksMoved = false; _blockPlaces = null; }
+            ReconcileInk();
+        };
+        _blocksPanel.SizeChanged += (_, _) => { _blockPlaces = null; QueuePlaceDividers(); };
         _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
@@ -331,7 +336,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
-        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); PageInfoChanged?.Invoke(); };
+        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); _blockPlaces = null; PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
@@ -946,7 +951,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         _inkLayoutTimer.Stop();
         CancelPageResize();
-        Save();
+        SaveBeforeLeaving();
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
         Undo.Clear();
@@ -1002,14 +1007,26 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         get
         {
-            var top = _blocksPanel.ActualOffset.Y;
-            var blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
-                v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            if (_blockPlaces is not { } blocks)
+            {
+                var top = _blocksPanel.ActualOffset.Y;
+                _blockPlaces = blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
+                    v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            }
             var zoom = Math.Max(0.01, _scroll.ZoomFactor);
             var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
             return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled, _dividerYs);
         }
     }
+
+    /// <summary>
+    /// Where each block is, for <see cref="PagePosition"/>. Asking every block takes milliseconds on a long page, too
+    /// much for every step of a scroll, so it's kept until the blocks' layout changes.
+    /// </summary>
+    private List<(double Top, double Height, bool IsPage)>? _blockPlaces;
+
+    /// <summary>Blocks were added, removed or moved, and haven't been laid out since.</summary>
+    private bool _blocksMoved;
 
     /// <summary>A new, untitled page opens with its title ready to type into.</summary>
     public void FocusTitleIfEmpty()
@@ -1103,6 +1120,25 @@ public sealed class PageEditor : Grid, IBlockHost
             App.Log("Save failed: " + ex);
             Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
         }
+    }
+
+    /// <summary>
+    /// Saves a page that's about to be closed. If that fails (its file is locked by another app), the edits would go with
+    /// it, so they're kept as a page of their own.
+    /// </summary>
+    private void SaveBeforeLeaving()
+    {
+        Save();
+        if (!_dirty || _page is null) return;
+        _dirty = false;
+        try
+        {
+            var kept = App.Library.Store.KeepUnsaved(_page, System.IO.Path.Combine(App.Library.DataPath, "unsaved"));
+            App.Log($"A page couldn't be saved; its latest version was kept in {kept}");
+            Message?.Invoke($"Couldn't save \"{_page.Title}\". Your latest version was kept as \"{System.IO.Path.GetFileNameWithoutExtension(kept)}\", in {System.IO.Path.GetDirectoryName(kept)}.",
+                InfoBarSeverity.Warning);
+        }
+        catch (Exception ex) { App.Log("Unsaved changes couldn't be kept: " + ex); }
     }
 
     /// <summary>
@@ -1257,7 +1293,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         CancelPageResize();
         FocusedText?.CatchUp(); // the last letters, typed just before closing
-        Save();
+        SaveBeforeLeaving();
         FlushPreview();
         foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _reconcileTimer, _inkBorderTimer, _dividerTimer }) t.Stop();
         _recognizeQueue.Clear();
@@ -1721,6 +1757,9 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void Renumber()
     {
+        _blockPlaces = null;
+        _blocksMoved = true;
+        if (_batching) return;
         UpdateCombineBars();
         var counters = new int[8];
         foreach (var v in _views)
@@ -1748,8 +1787,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private sealed record TextSelection(TextBlockView First, int Start, TextBlockView Last, int End);
 
     /// <summary>What deleting a selection across blocks changed, for Ctrl+Z.</summary>
-    private sealed record TextJoin(Block First, string Text, List<Quill.Core.Text.TextSpan> Spans,
-        List<(Block Block, bool JoinNext)> Joins, List<(int Offset, Block Block)> Removed);
+    private sealed record TextJoin(Block First, string Joined, string Text, List<Quill.Core.Text.TextSpan> Spans,
+        List<(Block Block, bool JoinNext)> Joins, List<(int Offset, TextBlockView View)> Removed);
 
     private TextBlockView? _dragText;   // the text box a mouse or pen drag started in
     private int _dragTextAnchor;        // where in it
@@ -1959,22 +1998,24 @@ public sealed class PageEditor : Grid, IBlockHost
         var fb = first.Block;
         var lb = last.Block;
         var joins = _views.Skip(r.Start.Block).Take(r.End.Block - r.Start.Block + 1).Select(v => (v.Block, v.Block.JoinNext)).ToList();
-        var removed = new List<(int Offset, Block Block)>();
+        var removed = new List<(int Offset, TextBlockView View)>();
         for (int i = r.Start.Block + 1; i <= r.End.Block; i++)
-            if (_views[i] is TextBlockView t) removed.Add((i - r.Start.Block, t.Block));
-        var undo = new TextJoin(fb, fb.Text, fb.Spans.ToList(), joins, removed);
-
+            if (_views[i] is TextBlockView t) removed.Add((i - r.Start.Block, t));
         var (text, spans) = Quill.Core.Text.CrossBlockSelection.Join(fb.Text, fb.Spans, fb.IsRich, lb.Text, lb.Spans, lb.IsRich, r.End.Offset);
+        var undo = new TextJoin(fb, text, fb.Text, fb.Spans.ToList(), joins, removed);
         var selStart = r.Start.Offset;
         var selEnd = fb.Text.Length;
         ClearTextSelection();
-        foreach (var (_, b) in removed) if (ViewFor(b) is { } v) RemoveBlock(v);
+        Batch(() => { foreach (var (_, v) in removed) RemoveBlock(v); });
         first.SetText(text, spans);
         _lastJoin = undo;
         first.SelectRange(selStart, selEnd);
         MarkDirty();
         return first;
     }
+
+    public string? JoinedText(TextBlockView view) =>
+        _lastJoin is { } j && ReferenceEquals(view.Block, j.First) ? j.Joined : null;
 
     public bool UndoTextJoin(TextBlockView view)
     {
@@ -1984,7 +2025,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _lastJoin = null;
         ClearTextSelection();
         view.SetText(j.Text, j.Spans);
-        foreach (var (offset, block) in j.Removed) InsertBlockAt(at + offset, block);
+        // The same text boxes go back in: making a new one for every line made undo slow on a long page.
+        Batch(() => { foreach (var (offset, v) in j.Removed) InsertViewAt(at + offset, v); });
         foreach (var (block, joinNext) in j.Joins) block.JoinNext = joinNext;
         MarkDirty();
         view.SelectRange(j.Text.Length, j.Text.Length);
@@ -2001,11 +2043,28 @@ public sealed class PageEditor : Grid, IBlockHost
         index = Math.Clamp(index, 0, _views.Count);
         block.PageId = _page?.Id ?? "";
         var view = CreateView(block);
+        InsertViewAt(index, view);
+        return view;
+    }
+
+    private void InsertViewAt(int index, IBlockView view)
+    {
+        index = Math.Clamp(index, 0, _views.Count);
         _views.Insert(index, view);
         _blocksPanel.Children.Insert(index, view.Element);
         Renumber();
         MarkDirty();
-        return view;
+    }
+
+    private bool _batching;
+
+    /// <summary>Adds or removes many blocks, going over the whole page once at the end instead of after each one.</summary>
+    private void Batch(Action change)
+    {
+        _batching = true;
+        try { change(); }
+        finally { _batching = false; }
+        Renumber();
     }
 
     private void RemoveBlock(IBlockView view)
@@ -2279,51 +2338,102 @@ public sealed class PageEditor : Grid, IBlockHost
         await Task.CompletedTask;
     }
 
+    /// <summary>The block menu that is opening, open or closing, and the block it belongs to.</summary>
+    private MenuFlyout? _blockMenu;
+    private IBlockView? _blockMenuView;
+    private bool _blockMenuClosing;
+    private long _blockMenuAt;
+    /// <summary>A block menu asked for while another was still up. It opens once that one has closed.</summary>
+    private (IBlockView View, FrameworkElement Anchor)? _nextBlockMenu;
+
+    /// <summary>
+    /// Opens a block's menu, one at a time: until a menu has opened, the grip keeps the keyboard focus, so fast keys
+    /// press it again and again.
+    /// </summary>
     public void ShowBlockMenu(IBlockView view, FrameworkElement anchor)
     {
-        var menu = new MenuFlyout();
-        void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action a)
+        // One that isn't open 2 seconds later was dropped without ever opening, so it doesn't count.
+        if (_blockMenu is { } current && (current.IsOpen || Environment.TickCount64 - _blockMenuAt < 2000))
+        {
+            if (view == _blockMenuView && !_blockMenuClosing) return;
+            _nextBlockMenu = (view, anchor);
+            if (!_blockMenuClosing) current.Hide();
+            return;
+        }
+        if (anchor.XamlRoot is null || !anchor.IsLoaded) return; // its block is gone
+        var target = new MenuTarget { View = view };
+        var menu = BuildBlockMenu(target, text: view is TextBlockView, ink: view is InkBlockView);
+        _blockMenu = menu;
+        _blockMenuView = view;
+        _blockMenuClosing = false;
+        _blockMenuAt = Environment.TickCount64;
+        menu.Closing += (_, _) => { if (_blockMenu == menu) _blockMenuClosing = true; };
+        menu.Closed += (_, _) =>
+        {
+            // The menu is kept (see KeptMenus), but its block needn't be. Later, in case the click is still to come.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => target.View = null);
+            if (_blockMenu != menu) return;
+            _blockMenu = null;
+            _blockMenuView = null;
+            if (_nextBlockMenu is not { } next) return;
+            _nextBlockMenu = null;
+            DispatcherQueue.TryEnqueue(() => { if (IndexOf(next.View) >= 0) ShowBlockMenu(next.View, next.Anchor); });
+        };
+        menu.ShowAt(anchor);
+    }
+
+    /// <summary>The block a menu's commands act on.</summary>
+    private sealed class MenuTarget { public IBlockView? View; }
+
+    private MenuFlyout BuildBlockMenu(MenuTarget target, bool text, bool ink)
+    {
+        var menu = KeptMenus.New();
+        void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action<IBlockView> a)
         {
             var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            it.Click += (_, _) => a();
+            it.Click += (_, _) => { if (target.View is { } view && IndexOf(view) >= 0) a(view); };
             if (parent is not null) parent.Items.Add(it);
             else menu.Items.Add(it);
         }
 
-        if (view is TextBlockView t)
+        if (text)
         {
             var turn = new MenuFlyoutSubItem { Text = "Turn into", Icon = new FontIcon { Glyph = "" } };
-            Item(turn, "Text", "", () => ChangeType(t, BlockType.Paragraph));
-            Item(turn, "Title", "", () => ChangeType(t, BlockType.Title));
-            Item(turn, "Subtitle", "", () => ChangeType(t, BlockType.Subtitle));
-            Item(turn, "Heading 1", "", () => ChangeType(t, BlockType.Heading1));
-            Item(turn, "Heading 2", "", () => ChangeType(t, BlockType.Heading2));
-            Item(turn, "Heading 3", "", () => ChangeType(t, BlockType.Heading3));
-            Item(turn, "Bulleted list", "", () => ChangeType(t, BlockType.Bullet));
-            Item(turn, "Numbered list", "", () => ChangeType(t, BlockType.Numbered));
-            Item(turn, "Checklist", "", () => ChangeType(t, BlockType.Checklist));
-            Item(turn, "Quote", "", () => ChangeType(t, BlockType.Quote));
-            Item(turn, "Code", "", () => ChangeType(t, BlockType.Code));
-            Item(turn, "Math equation", "\uE8EF", () => { ChangeType(t, BlockType.Math); t.FocusText(); });
+            Item(turn, "Text", "", v => ChangeType((TextBlockView)v, BlockType.Paragraph));
+            Item(turn, "Title", "", v => ChangeType((TextBlockView)v, BlockType.Title));
+            Item(turn, "Subtitle", "", v => ChangeType((TextBlockView)v, BlockType.Subtitle));
+            Item(turn, "Heading 1", "", v => ChangeType((TextBlockView)v, BlockType.Heading1));
+            Item(turn, "Heading 2", "", v => ChangeType((TextBlockView)v, BlockType.Heading2));
+            Item(turn, "Heading 3", "", v => ChangeType((TextBlockView)v, BlockType.Heading3));
+            Item(turn, "Bulleted list", "", v => ChangeType((TextBlockView)v, BlockType.Bullet));
+            Item(turn, "Numbered list", "", v => ChangeType((TextBlockView)v, BlockType.Numbered));
+            Item(turn, "Checklist", "", v => ChangeType((TextBlockView)v, BlockType.Checklist));
+            Item(turn, "Quote", "", v => ChangeType((TextBlockView)v, BlockType.Quote));
+            Item(turn, "Code", "", v => ChangeType((TextBlockView)v, BlockType.Code));
+            Item(turn, "Math equation", "\uE8EF", v => { ChangeType((TextBlockView)v, BlockType.Math); ((TextBlockView)v).FocusText(); });
             menu.Items.Add(turn);
         }
-        if (view is InkBlockView ink)
+        if (ink)
         {
-            Item(null, "Convert handwriting to text", "", () => _ = ConvertStrokesAsync(ink.Block.Strokes.Select(s => (ink.Block.Strokes, s, (InkBlockView?)ink)).ToList()));
-            Item(null, "Clear ink", "", () => ClearInk(ink));
-            Item(null, "Trim empty space", "\uE7A8", () => TrimInk(ink));
+            Item(null, "Convert handwriting to text", "", v =>
+            {
+                var d = (InkBlockView)v;
+                _ = ConvertStrokesAsync(d.Block.Strokes.Select(s => (d.Block.Strokes, s, (InkBlockView?)d)).ToList());
+            });
+            Item(null, "Clear ink", "", v => ClearInk((InkBlockView)v));
+            Item(null, "Trim empty space", "\uE7A8", v => TrimInk((InkBlockView)v));
         }
-        Item(null, "Add text below", "", () => InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true));
-        Item(null, "Add drawing area below", "", () =>
+        Item(null, "Add text below", "", v => InsertBlockAfter(v, new Block { Type = BlockType.Paragraph }, true));
+        Item(null, "Add drawing area below", "", v =>
         {
-            _focused = view;
+            _focused = v;
             InsertInkBlock();
         });
         menu.Items.Add(new MenuFlyoutSeparator());
-        Item(null, "Move up", "", () => Move(view, -1));
-        Item(null, "Move down", "", () => Move(view, 1));
-        Item(null, "Delete block", "", () => DeleteBlock(view));
-        menu.ShowAt(anchor);
+        Item(null, "Move up", "", v => Move(v, -1));
+        Item(null, "Move down", "", v => Move(v, 1));
+        Item(null, "Delete block", "", v => DeleteBlock(v));
+        return menu;
     }
 
     private void Move(IBlockView view, int dir)
