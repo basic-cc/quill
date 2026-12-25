@@ -42,7 +42,9 @@ public sealed class PageWheel : Canvas
         Visibility = Visibility.Collapsed;
         Opacity = 0;
         OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) };
-        RenderTransform = _scale;
+        // WinUI refuses a RenderTransform beside a transition, so the scaling sits on a canvas inside.
+        var dial = new Canvas { RenderTransform = _scale };
+        Children.Add(dial);
 
         const double back = Outer + 26;
         var disc = new Ellipse
@@ -52,10 +54,10 @@ public sealed class PageWheel : Canvas
         };
         SetLeft(disc, HubX - back);
         SetTop(disc, -back);
-        Children.Add(disc);
+        dial.Children.Add(disc);
         SetLeft(_rotor, HubX);
         _rotor.RenderTransform = _turn;
-        Children.Add(_rotor);
+        dial.Children.Add(_rotor);
 
         _hide = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _hide.IsRepeating = false;
