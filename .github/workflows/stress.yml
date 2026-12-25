@@ -156,22 +156,6 @@ jobs:
             for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host ('B64 ' + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
           }
 
-      - name: Pill screenshots
-        if: always()
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Filter '*pill*.png' | Select-Object -First 4 | ForEach-Object {
-            $img = [System.Drawing.Bitmap]::FromFile($_.FullName)
-            Write-Host "PILL $($_.Name) $($img.Width)x$($img.Height)"
-            $r = New-Object System.Drawing.Rectangle ($img.Width - 1100), ($img.Height - 420), 1100, 380
-            $crop = $img.Clone($r, $img.PixelFormat)
-            $ms = New-Object System.IO.MemoryStream
-            $crop.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-            $b64 = [Convert]::ToBase64String($ms.ToArray())
-            for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host ('P64 ' + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
-          }
-
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
