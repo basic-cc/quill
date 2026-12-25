@@ -49,8 +49,9 @@ public sealed class Bursts(StressRun run)
         {
             if (_behind) { run.Close(); run.Launch(); _behind = false; } // so one burst's backlog doesn't fail the next
             _lastKeys.Clear();
-            var result = burst();
-            if (run.Session.HasExited) Console.WriteLine($"  {name}: the last keys were {string.Join(" ", _lastKeys)}");
+            string result;
+            try { result = burst(); }
+            finally { if (run.Session.HasExited) Console.WriteLine($"  {name}: the last keys were {string.Join(" ", _lastKeys)}"); }
             run.Session.EnsureAlive(name);
             var behind = CatchUp();
             Console.WriteLine($"  {name}: {result}, {(behind is { } ms ? $"caught up {ms} ms after" : "still busy a minute after")}, {Usage()}");
