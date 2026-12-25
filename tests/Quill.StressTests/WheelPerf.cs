@@ -137,9 +137,6 @@ public static partial class Perf
                     using var shot = new Bitmap(500, r.Bottom - r.Top);
                     using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(Math.Max(r.Left, 0), Math.Max(r.Top, 0), 0, 0, shot.Size);
                     shot.Save(Path.Combine(options.Out, $"{build}-{name}.png"));
-                    using var ms = new MemoryStream();
-                    shot.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
-                    Console.WriteLine($"SHOT {build}-{name.Replace(' ', '-')} {Convert.ToBase64String(ms.ToArray())}");
                 }
             }
 
