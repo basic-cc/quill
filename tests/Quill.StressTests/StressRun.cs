@@ -240,7 +240,7 @@ public sealed class StressRun : IDisposable
     internal static bool IsUiTimeout(Exception ex) => ex is System.Runtime.InteropServices.COMException { HResult: unchecked((int)0x80131505) };
 
     /// <summary>What a frozen Quill is doing: whether it's busy or waiting, its .NET stacks, and a dump for the native ones.</summary>
-    private void SaveHangEvidence(string step)
+    internal void SaveHangEvidence(string step)
     {
         if (_session is not { HasExited: false } session) return;
         try
