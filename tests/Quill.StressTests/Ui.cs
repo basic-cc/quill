@@ -154,11 +154,12 @@ public static class Ui
         Mouse.Position = from;
         Nudge();
         mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
-        for (var i = 1; i <= 25; i++)
+        for (var i = 0; i < 600; i++)
         {
-            Mouse.Position = new Point(from.X + (to.X - from.X) * i / 25, from.Y + (to.Y - from.Y) * i / 25);
-            mouse_event(1, i % 2 == 0 ? 1 : -1, 0, 0, 0);
-            Thread.Sleep(20);
+            int dx = to.X - Mouse.Position.X, dy = to.Y - Mouse.Position.Y;
+            if (Math.Abs(dx) + Math.Abs(dy) < 8) break;
+            mouse_event(1 /* MOUSEEVENTF_MOVE */, Math.Clamp(dx, -5, 5), Math.Clamp(dy, -5, 5), 0, 0);
+            Thread.Sleep(10);
         }
         mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
     }
