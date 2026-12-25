@@ -1,3 +1,4 @@
+using Quill.Core.Ink;
 using Quill.Core.Model;
 using Quill.Core.Text;
 using SkiaSharp;
@@ -255,7 +256,7 @@ public static class PagePreview
                 if (b.ImagePath is not null && LoadImage(b.ImagePath) is { } img)
                 {
                     bg = img;
-                    bgH = (float)PageLayout.ContentWidth * img.Height / Math.Max(1, img.Width);
+                    bgH = (float)PdfPageSize.Width(b) * img.Height / Math.Max(1, img.Width);
                     blockH = Math.Max(blockH, bgH);
                 }
                 var h = blockH * InkScale;
@@ -264,7 +265,7 @@ public static class PagePreview
                 _c.Translate(Margin, _y);
                 _c.Scale(InkScale);
                 if (bg is not null)
-                    _c.DrawImage(bg, SKRect.Create(0, 0, (float)PageLayout.ContentWidth, bgH), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+                    _c.DrawImage(bg, SKRect.Create((float)PdfPageSize.Left(b), 0, (float)PdfPageSize.Width(b), bgH), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
                 foreach (var s in b.Strokes) Stroke(_c, s);
                 _c.Restore();
                 _y += h + 6;

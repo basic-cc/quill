@@ -47,7 +47,7 @@ Scripted scenarios, each round:
 | `slash-menu` | `/` commands and a `$$` equation |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
-| `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, export that page and all pages of its PDF from its More menu, then the whole note |
+| `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, resize all its pages and one page, undo, add a blank page, export that page and all pages of its PDF from its More menu, then the whole note |
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |

@@ -279,6 +279,7 @@ public sealed class MainWindow : Window
         Closed += (_, _) =>
         {
             _watcher?.Dispose();
+            _editor.FinishPageResize();
             _editor.Save();
             _editor.FlushPreview();
             App.Library.Dispose();
@@ -1284,6 +1285,7 @@ public sealed class MainWindow : Window
                     $"Your current folder, {current}, is left as it is. Delete it yourself once you've checked everything is there.",
                     "Move and restart"))
                 return;
+            _editor.FinishPageResize();
             _editor.Save();
             _editor.FlushPreview();
             try

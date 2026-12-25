@@ -41,7 +41,7 @@ public static class PdfPagePicker
 
     /// <summary>
     /// Shows the picker for PDF pages already in a note, with <paramref name="current"/> ticked to start with.
-    /// <paramref name="numbers"/> are their 0-based page numbers. Returns positions in <paramref name="pages"/>, or
+    /// <paramref name="numbers"/> are their 0-based page numbers (-1 for a blank page that was added). Returns positions in <paramref name="pages"/>, or
     /// null if cancelled.
     /// </summary>
     public static Task<IReadOnlyList<int>?> PickForExportAsync(string name, IReadOnlyList<Block> pages, IReadOnlyList<int> numbers, int current, XamlRoot root) =>
@@ -90,7 +90,7 @@ public static class PdfPagePicker
             };
             var cell = new StackPanel { Margin = new Thickness(6), Spacing = 4 };
             cell.Children.Add(paper);
-            cell.Children.Add(new TextBlock { Text = (numbers[i] + 1).ToString(), HorizontalAlignment = HorizontalAlignment.Center, Foreground = Palette.TextSecondary, FontSize = 12 });
+            cell.Children.Add(new TextBlock { Text = numbers[i] < 0 ? "Added page" : (numbers[i] + 1).ToString(), HorizontalAlignment = HorizontalAlignment.Center, Foreground = Palette.TextSecondary, FontSize = 12 });
             grid.Items.Add(cell);
         }
 
@@ -137,7 +137,7 @@ public static class PdfPagePicker
         grid.SelectionChanged += (_, _) =>
         {
             Refresh();
-            if (!syncingRange) range.Text = Selected().Count == count ? "" : PageRanges.Format(Selected().Select(i => numbers[i]));
+            if (!syncingRange) range.Text = Selected().Count == count ? "" : PageRanges.Format(Selected().Select(i => numbers[i]).Where(n => n >= 0));
         };
         all.Click += (_, _) => grid.SelectAll();
         none.Click += (_, _) => grid.SelectedItems.Clear();
@@ -166,7 +166,7 @@ public static class PdfPagePicker
             {
                 grid.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(one, 1));
                 grid.ScrollIntoView(grid.Items[one]);
-                if (count > 1) range.Text = PageRanges.Format([numbers[one]]);
+                if (count > 1 && numbers[one] >= 0) range.Text = PageRanges.Format([numbers[one]]);
             }
             else grid.SelectAll();
             syncingRange = false;
