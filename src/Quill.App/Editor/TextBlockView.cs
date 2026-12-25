@@ -741,6 +741,23 @@ public sealed class TextBlockView : Grid, IBlockView
         catch { return new Rect(0, 0, 0, _box.ActualHeight); }
     }
 
+    /// <summary>
+    /// The gap between lines nearest to character <paramref name="index"/>, as a distance from the top of the block:
+    /// above its line, or below it if the character is near the line's end.
+    /// </summary>
+    public double LineGapAt(int index)
+    {
+        if (index <= 0 || Block.Type == BlockType.Math) return 0;
+        var r = CharacterRect(Math.Min(index, Block.Text.Length));
+        if (r.Height <= 0) return 0;
+        try
+        {
+            var y = r.X > _box.ActualWidth / 2 ? r.Bottom : r.Top;
+            return _box.TransformToVisual(this).TransformPoint(new Windows.Foundation.Point(0, y)).Y;
+        }
+        catch { return 0; }
+    }
+
     // =====================================================================================  block style
 
     private (BlockType Type, int Indent, bool Checked, int Number)? _styledAs;
