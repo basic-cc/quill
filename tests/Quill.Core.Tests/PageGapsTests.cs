@@ -131,4 +131,28 @@ public class PageGapsTests
         page.Paged = true;
         Assert.Equal(paged, new PdfExporter(t.Library).PageBreaks(page));
     }
+
+    [Fact]
+    public void WritingRightAtTheEndOfAPageStaysOnIt()
+    {
+        using var t = new TempLibrary();
+        var exporter = new PdfExporter(t.Library);
+        var tested = 0;
+        // Push a drawing with one short line of writing at its top down a little at a time, past the end of page 1.
+        for (var n = 30; n < 90; n++)
+        {
+            var blocks = Enumerable.Range(0, n).Select(i => Text("Line " + i)).ToList();
+            var ink = new Block { Type = BlockType.Ink, Height = 300, Strokes = { Line(4, 14) } };
+            blocks.Add(ink);
+            blocks.Add(Text("After the drawing"));
+            var page = Paged(blocks.ToArray());
+            var breaks = exporter.PageBreaks(page);
+            if (breaks.Count == 0) continue;
+            // Never a break at the very top of the drawing: its line of writing stays at the end of page 1, as on screen.
+            Assert.DoesNotContain(breaks, b => b.Block == n && b.InkY == 0);
+            if (breaks[0].Block == n + 1) tested++;
+            Assert.Equal(ExportedPages(t, page), breaks.Count + 1);
+        }
+        Assert.True(tested > 0, "The drawing never ended up last on page 1, so the test doesn't test anything.");
+    }
 }
