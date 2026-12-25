@@ -50,10 +50,15 @@ public sealed class Bursts(StressRun run)
             if (_behind) { run.Close(); run.Launch(); _behind = false; } // so one burst's backlog doesn't fail the next
             _lastKeys.Clear();
             string result;
-            try { result = burst(); }
+            long? behind;
+            try
+            {
+                result = burst();
+                run.Session.EnsureAlive(name);
+                behind = CatchUp();
+                run.Session.EnsureAlive(name);
+            }
             finally { if (run.Session.HasExited) Console.WriteLine($"  {name}: the last keys were {string.Join(" ", _lastKeys)}"); }
-            run.Session.EnsureAlive(name);
-            var behind = CatchUp();
             Console.WriteLine($"  {name}: {result}, {(behind is { } ms ? $"caught up {ms} ms after" : "still busy a minute after")}, {Usage()}");
             _behind = behind is null or > 10_000;
             if (_behind) throw new StressFailure($"Quill was still working through the burst {(behind is { } b ? $"{b / 1000} s" : "a minute")} after it ended (its window doesn't redraw meanwhile).");
