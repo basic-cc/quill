@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · v1.2.0
+- Version 1.2.0 has everything from here down to v1.1.0.
+
 ## 2026-12-25 · Write over text stands out
 - The pen bar's write-over-text button is now orange on an orange background while it's on, so you can tell at a glance that the pen will write on top of text. It looks the same as before when you write only in drawing areas.
 
