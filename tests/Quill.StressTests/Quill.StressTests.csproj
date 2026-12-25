@@ -24,4 +24,8 @@
     <!-- To check the notes Quill saved (open every page, export everything) after each run. -->
     <ProjectReference Include="..\..\src\Quill.Core\Quill.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Quill's own handwriting reader, to run thousands of readings without the app around it (RecognitionStress.cs). -->
+    <Compile Include="..\..\src\Quill.App\Ink\Handwriting.cs" Link="Handwriting.cs" />
+  </ItemGroup>
 </Project>
