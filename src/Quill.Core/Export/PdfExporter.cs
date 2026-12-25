@@ -655,10 +655,18 @@ public sealed class PdfExporter
             // Move to a fresh page if it fits there but not here.
             if (bgH <= 0 && !_paged && _y + totalPt > Bottom && totalPt <= Bottom - Margin) NewPage();
 
+            // Page view: a drawing area that starts at the very end of a page would move to the next one whole. If its
+            // writing still fits (into the margin a little, as on screen, where the text above can come out a line
+            // shorter), it stays, without the empty room under the writing.
+            var inkBottom = b.Strokes.Where(s => s.Points.Count > 0).Select(s => s.Points.Max(p => p.Y) + s.Width).DefaultIfEmpty(0).Max() * scale;
+            var stay = _paged && bgH <= 0 && _y >= Bottom - 20 && _y > Margin + 1 && _y + inkBottom <= Bottom + IntoMargin;
+            if (stay) totalPt = Math.Max(0, Math.Min(totalPt, Math.Max(inkBottom, Bottom - _y)));
+
             double offsetPt = 0;
             while (offsetPt < totalPt - 0.5)
             {
                 _at = _at with { InkY = offsetPt / scale };
+                if (stay) { DrawInkSlice(b, bgH, left, scale, offsetPt, totalPt - offsetPt); _y += totalPt - offsetPt; break; }
                 if (_y >= Bottom - 20) NewPage();
                 var slice = Math.Min(totalPt - offsetPt, Bottom - _y);
                 var cut = false;
@@ -667,13 +675,7 @@ public sealed class PdfExporter
                     slice = Math.Min(totalPt, CutBetweenStrokes(b, offsetPt, offsetPt + slice, scale)) - offsetPt;
                     cut = slice < totalPt - offsetPt - 0.5;
                 }
-                var state = G.Save();
-                G.IntersectClip(new XRect(left, _y, PageLayout.ContentWidth * scale, slice));
-                G.TranslateTransform(left, _y - offsetPt);
-                G.ScaleTransform(scale);
-                if (!_layoutOnly && bgH > 0 && offsetPt < bgH * scale - 0.5) _source.Draw(G, b, new XRect(PdfPageSize.Left(b), 0, PdfPageSize.Width(b), bgH));
-                if (!_layoutOnly) foreach (var s in b.Strokes) DrawStroke(G, s);
-                G.Restore(state);
+                DrawInkSlice(b, bgH, left, scale, offsetPt, slice);
                 offsetPt += slice;
                 _y += slice;
                 if (cut)
@@ -683,6 +685,18 @@ public sealed class PdfExporter
                 }
             }
             _y += 6;
+        }
+
+        /// <summary>Draws the part of a drawing area from <paramref name="offsetPt"/> down, <paramref name="slice"/> tall, at the current line.</summary>
+        private void DrawInkSlice(Block b, double bgH, double left, double scale, double offsetPt, double slice)
+        {
+            var state = G.Save();
+            G.IntersectClip(new XRect(left, _y, PageLayout.ContentWidth * scale, slice));
+            G.TranslateTransform(left, _y - offsetPt);
+            G.ScaleTransform(scale);
+            if (!_layoutOnly && bgH > 0 && offsetPt < bgH * scale - 0.5) _source.Draw(G, b, new XRect(PdfPageSize.Left(b), 0, PdfPageSize.Width(b), bgH));
+            if (!_layoutOnly) foreach (var s in b.Strokes) DrawStroke(G, s);
+            G.Restore(state);
         }
 
         private void WriteMath(Block b)
