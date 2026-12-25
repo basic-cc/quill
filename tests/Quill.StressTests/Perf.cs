@@ -16,7 +16,7 @@ namespace Quill.StressTests;
 /// A cloud machine's clock time varies a lot, so the main figure is the processor time of Quill's UI thread, the thread
 /// that has to finish before the screen can change. UI Automation is kept out of it: answering it is work for that thread.
 /// </summary>
-public static class Perf
+public static partial class Perf
 {
     private sealed record Row(string Build, string Name, double Value);
 
@@ -29,6 +29,18 @@ public static class Perf
         if (options.Compare is { } other) builds.Insert(0, ("other", other));
         foreach (var (name, exe) in builds) Size(name, Path.GetDirectoryName(exe)!);
 
+        if (options.Only!.Contains("perf-wheel")) RunWheel(options, builds);
+        else RunPages(options, builds);
+
+        var table = Table(builds.Select(b => b.Name).ToList());
+        Console.WriteLine(table);
+        Directory.CreateDirectory(options.Out);
+        File.WriteAllText(Path.Combine(options.Out, "results.md"), table);
+        return failures > 0 ? 1 : 0;
+    }
+
+    private static void RunPages(Options options, List<(string Name, string Exe)> builds)
+    {
         var pages = Seed(options.Data!);
         for (var round = 0; round < Math.Max(1, options.Rounds); round++)
             foreach (var (name, exe) in round % 2 == 0 ? builds : Enumerable.Reverse(builds))
@@ -38,12 +50,6 @@ public static class Perf
                     try { Measure(options, name, exe, page, id); }
                     catch (Exception ex) { Console.WriteLine($"  failed: {ex}"); failures++; }
                 }
-
-        var table = Table(builds.Select(b => b.Name).ToList());
-        Console.WriteLine(table);
-        Directory.CreateDirectory(options.Out);
-        File.WriteAllText(Path.Combine(options.Out, "results.md"), table);
-        return failures > 0 ? 1 : 0;
     }
 
     private static int failures;
