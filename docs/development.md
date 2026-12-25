@@ -81,21 +81,20 @@ If Windows still shows an old or blank icon after an update, that's its icon cac
 
 ## Cutting a release
 
+1. Write `.github/release-notes/<tag>.md`. The website shows the first six `**Bold title**` lines under `## What's new`, each with
+   the first sentence of its first bullet.
+2. Add a `## date · v1.2.0` entry above the version's changes in `CHANGELOG.md`, and put new features in the README's highlights.
+3. In `docs/index.html`, update the built-in release section and its `data-version`. It shows when GitHub can't be reached, and
+   while the new release is still being built.
+4. Merge that, then tag it straight away:
+
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
-Then move the README's "Coming in the next version" list into its highlights, add the version's entry to `CHANGELOG.md`, and
-replace the "Coming next" cards in `docs/index.html`. The website hides those cards by itself once a release newer than the
-one in their `data-after` is out.
-
-The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
-
-The website (`docs/index.html`) follows the newest release by itself: its download buttons use the same links, and the release
-section reads the version, date and highlights from GitHub each time the page loads. The highlights come from the
-`## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines. The text written in the
-page is only a fallback for when GitHub can't be reached.
+The download links in the README and on the website point at `releases/latest/download/...`, so they always resolve to the
+newest release. The website also reads the version, date and highlights from GitHub each time it loads.
 
 The website's fonts are in `docs/assets/fonts`, cut down by `scripts/build-site-fonts.py` to the weights the page uses. To use
 another weight, change it in the script and in the `@font-face` rules. `docs/assets/social-card.jpg` (1200 × 630) is the picture

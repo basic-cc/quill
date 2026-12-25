@@ -28,21 +28,12 @@ No installer wanted? Unzip [Quill-x64.zip](https://github.com/basic-cc/quill/rel
 - **Text and ink on the same page.** Type by default. When the pen touches the page, it writes: below a block, between blocks or over text.
 - **Full pen support.** Pressure, eraser end, barrel button for straight lines. Fingers scroll, they don't scribble.
 - **Searchable handwriting.** Lasso ink to convert it to text.
-- **Rich blocks.** Headings, lists, checklists, code, LaTeX math and images, from the formatting bar, `/` or Markdown shortcuts.
-- **PDF and Markdown.** Import either, write on PDF pages, export both.
+- **Rich blocks.** Headings, lists, checklists, code, LaTeX math and images, from the formatting bar, `/` or Markdown shortcuts. Drag to select across blocks.
+- **PDF and Markdown.** Import either and export both. Write on PDF pages, resize them, add blank ones, and export just the pages you pick. Page dividers show where each exported page will start.
+- **Quick to get around.** A floating sidebar opens your notebooks across the whole window, with a picture of every page. Or point at the left edge and scroll to flip through your pages.
+- **Light.** Starts quickly and stays smooth on long pages.
 - **Your notes are files.** Real folders in `Documents\Quill`, with daily backups. No account, no telemetry.
 - **Sync your way.** Put the notes folder in Google Drive, OneDrive or Dropbox. Edits made on two PCs at once are both kept.
-
-### Coming in the next version
-
-Already built, not in the 1.1.0 download yet.
-
-- **Floating sidebar.** Open your notebooks across the whole window, with a picture of every page.
-- **Page wheel.** Point at the left edge and scroll to flip through your pages.
-- **More for PDFs.** Export just the pages you pick with your writing on them, resize pages, and add blank ones.
-- **Select across blocks.** Drag over several blocks or press `Ctrl+A`, then copy, delete or type over them.
-- **Page dividers.** See where each page of a PDF export will start.
-- **Smaller, faster and safer.** About a quarter less disk space, a quicker start, and fixes for crashes and lost notes.
 
 Pen actions, keyboard shortcuts, sync and backups are in the [guide](docs/guide.md).
 

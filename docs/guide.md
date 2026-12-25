@@ -1,7 +1,5 @@
 # Guide
 
-This guide follows the newest code. Anything marked *new since 1.1.0* is only in a [release](https://github.com/basic-cc/quill/releases/latest) newer than 1.1.0; if there isn't one yet, it's still on the way.
-
 ## Structure
 
 Notebooks → Folders (sections) → Pages → Blocks. Blocks are text, headings, lists, checklists, quotes, code, dividers, images and drawing areas.
@@ -49,7 +47,7 @@ Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, lin
 | `Enter` | New block |
 | `Tab` / `Shift+Tab` | Indent / outdent list item |
 | `Ctrl+Enter` | Toggle checklist item |
-| `Ctrl+A` | Select the text of every block on the page (drag across blocks to select part of it). New since 1.1.0 |
+| `Ctrl+A` | Select the text of every block on the page (drag across blocks to select part of it). |
 | `Ctrl+Alt+1` `2` `3` | Heading 1 / 2 / 3 |
 | `Ctrl+Alt+0` | Body text |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / italic / underline |
@@ -86,8 +84,6 @@ Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter a
 
 ## Sidebar
 
-*New since 1.1.0: the floating panel, flipping through pages, thumbnails, the page name and number, and one-click New page.*
-
 The sidebar is a panel floating over the left edge of the window. In a narrow window it covers the page, and closes when you pick one.
 
 - **Title bar.** The button at the top left shows or hides the sidebar. Next to Quill is the open page's name.
@@ -104,8 +100,8 @@ The sidebar is a panel floating over the left edge of the window. In a narrow wi
 
 Right-click any notebook, folder or page, or use its **⋯** button.
 
-- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. To see where the PDF's pages will start and end, turn on **… → Show page dividers** in the pen toolbar (*new since 1.1.0*). Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Embed drawings in the .md** for a single file (GitHub and some sites block those pictures). Drawings over text become separate pictures below that text (*new since 1.1.0*); PDF keeps them in place. Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
-- **Import** Markdown files, or a PDF to annotate (the arrow next to **New page**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink. *New since 1.1.0:* the **…** menu on such a page exports it as a PDF with your ink, or lets you pick from the pages imported with it. The resize button makes one page or the whole PDF smaller, and **Add page below** adds a blank one.
+- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. To see where the PDF's pages will start and end, turn on **… → Show page dividers** in the pen toolbar. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Embed drawings in the .md** for a single file (GitHub and some sites block those pictures). Drawings over text become separate pictures below that text; PDF keeps them in place. Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
+- **Import** Markdown files, or a PDF to annotate (the arrow next to **New page**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink. The **…** menu on such a page exports it as a PDF with your ink, or lets you pick from the pages imported with it. The resize button makes one page or the whole PDF smaller, and **Add page below** adds a blank one.
 - **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in **⚙ Settings → Backups**.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.
 
