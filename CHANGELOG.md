@@ -3,6 +3,13 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · Undo a deleted page in one press
+- After you select everything on a page and delete, cut or type over it, Ctrl+Z brings every line back together with the first one. Before, only the first line came back at first, and the rest took more presses.
+- Bringing back a long page is about four times faster.
+
+## 2026-12-25 · Text colours survive a switch between light and dark
+- Switching between light and dark with a page open turned coloured text on it back to plain, and saved it that way. Colours now stay.
+
 ## 2026-12-25 · Safer notes
 - If a page can't be saved because another app has its file locked, and you switch pages or close Quill, your changes are kept as a separate page called "(unsaved changes)". Before, they were lost.
 - A damaged page file no longer stops Quill from opening.
