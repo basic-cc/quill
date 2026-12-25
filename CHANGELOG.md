@@ -7,7 +7,17 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The sidebar is now a floating panel. The button at the top left still hides it and brings it back.
 - Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page. Press Esc to go back.
 - With the sidebar hidden, turn the mouse wheel at the far left edge to flip through the folder's pages on a page wheel that turns into view. The next page fills with colour as you get closer to it. Keep going to reach the notebook's other folders, whose names show between their pages.
-- Picking a search result or importing a file from Home now takes you straight to the page.
+
+## 2026-12-24 · Export imported PDF pages, with your writing
+- The … menu on an imported PDF page now has **Export this page as PDF** and **Export PDF pages**, which lets you tick the pages you want. It only lists the pages that came in with that one, even if the note has other PDFs in it.
+- Your handwriting is included, and pages keep their original size.
+- Text in imported PDFs can still be selected and searched in PDFs you export, both single pages and whole notes. This works for PDFs you import from now on; import an older one again to get it.
+- When you export a whole note, each PDF page stays on one page instead of being cut across two.
+- Resize PDF pages: press the resize button on a page and drag its corner, then choose **Apply to this page only** or **Apply to all pages**. The page stays centered and your writing scales with it. It takes the place of Trim, which is still in the right-click menu.
+- **Add page below** on a PDF page adds a blank page of the same size, for more notes. It exports along with the PDF.
+- Writing near the end of a PDF page no longer adds empty space below it.
+- The buttons on a PDF page are easy to see in dark mode too.
+- Importing a file or picking a search result while on Home now opens the note, instead of leaving you on Home.
 
 ## 2026-12-24 · Page name and number in the title bar
 - The open page's name shows next to Quill at the top left.
