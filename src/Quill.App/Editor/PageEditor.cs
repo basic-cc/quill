@@ -3338,7 +3338,7 @@ public sealed class PageEditor : Grid, IBlockHost
         after.AddRange(before.Where(b => b.Type != BlockType.Ink));
         var snapBefore = SnapshotInk(areas.Select(a => a.Block));
 
-        ReplaceBlocks(plan.Lead, before.Count, after);
+        ReplaceBlocks(plan.Lead, before, after);
         _blocksPanel.UpdateLayout();
         if (ViewFor(target) is not InkBlockView view) return;
         var top = (float)BoundsInColumn(view).Top;
@@ -3368,8 +3368,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var snapAfter = SnapshotInk(new[] { target });
 
         var lead = plan.Lead;
-        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after.Count, before); },
-                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before.Count, after); });
+        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after, before); },
+                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before, after); });
         QueueRecognition(target);
         MarkDirty();
     }
@@ -3386,11 +3386,18 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
-    /// <summary>Swaps the <paramref name="count"/> blocks at <paramref name="at"/> for <paramref name="blocks"/> (fresh views).</summary>
-    private void ReplaceBlocks(int at, int count, List<Block> blocks)
+    /// <summary>
+    /// Swaps <paramref name="from"/> for <paramref name="to"/> (fresh views), wherever those blocks are now. Typing isn't
+    /// in this undo history, so by the time of an undo, lines added or removed above can have moved them: going by
+    /// position replaced the wrong blocks. Text deleted since stays deleted. <paramref name="at"/> is where the blocks
+    /// go if none of <paramref name="from"/> is left.
+    /// </summary>
+    private void ReplaceBlocks(int at, List<Block> from, List<Block> to)
     {
-        var old = _views.Skip(at).Take(count).ToList();
-        for (int i = 0; i < blocks.Count; i++) InsertBlockAt(at + i, blocks[i]);
+        var old = from.Select(ViewFor).OfType<IBlockView>().ToList();
+        if (old.Count > 0) at = old.Min(IndexOf);
+        at = Math.Clamp(at, 0, _views.Count);
+        foreach (var b in to.Where(b => b.Type == BlockType.Ink || old.Any(v => v.Block == b)).ToList()) InsertBlockAt(at++, b);
         foreach (var v in old) RemoveBlock(v);
     }
 
