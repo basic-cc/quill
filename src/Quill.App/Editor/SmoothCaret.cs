@@ -40,13 +40,23 @@ internal sealed class SmoothCaret
         _fontSize = fontSize;
         _bar.Width = CaretWidth();
         _layer.Children.Add(_bar);
-        _box.GotFocus += (_, _) => { _active = true; HideSystemCaret(); _glide.Reset(); Update(); };
-        _box.LostFocus += (_, _) => { _active = false; Hide(); };
-        _box.SelectionChanged += (_, _) => Update();
+        _box.GotFocus += (_, _) =>
+        {
+            _active = true;
+            // Only while it has focus: selecting across blocks changes the selection in all of them at once.
+            _box.SelectionChanged -= OnSelectionChanged;
+            _box.SelectionChanged += OnSelectionChanged;
+            HideSystemCaret();
+            _glide.Reset();
+            Update();
+        };
+        _box.LostFocus += (_, _) => { _active = false; _box.SelectionChanged -= OnSelectionChanged; Hide(); };
         _box.TextChanged += (_, _) => Update();
         _box.SizeChanged += (_, _) => Update();
         _box.Unloaded += (_, _) => { _active = false; Hide(); };
     }
+
+    private void OnSelectionChanged(object sender, RoutedEventArgs e) => Update();
 
     /// <summary>The layer to place over the editor (same position and size, on top).</summary>
     public FrameworkElement Layer => _layer;

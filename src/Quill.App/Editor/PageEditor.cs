@@ -2334,8 +2334,6 @@ public sealed class PageEditor : Grid, IBlockHost
         if (ReferenceEquals(view, _focused)) _formatBar.Update(view.GetFormatState());
     }
 
-    public bool IsFocused(TextBlockView view) => ReferenceEquals(view, _focused);
-
     public void EditLinkRequested(TextBlockView view)
     {
         _focused = view;

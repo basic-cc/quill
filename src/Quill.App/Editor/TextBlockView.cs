@@ -52,8 +52,6 @@ public interface IBlockHost
     void LeaveBlock(TextBlockView view);
     /// <summary>The selection or the formatting under the caret changed (the formatting bar shows it).</summary>
     void FormatChanged(TextBlockView view);
-    /// <summary>Whether this is the block the formatting bar shows (the last one that had the caret).</summary>
-    bool IsFocused(TextBlockView view);
     /// <summary>Ctrl+K: open the link editor for the selection.</summary>
     void EditLinkRequested(TextBlockView view);
     /// <summary>A mouse or pen press in the block's text: a drag from here can select on into other blocks.</summary>
@@ -177,6 +175,8 @@ public sealed class TextBlockView : Grid, IBlockView
         {
             using var prof = Prof.Time("gotfocus");
             RestoreHighlight();
+            _box.SelectionChanged -= OnSelectionChanged;
+            _box.SelectionChanged += OnSelectionChanged;
             _handle.SetFocused(true);
             _host.BlockFocused(this);
             _host.FormatChanged(this);
@@ -184,23 +184,10 @@ public sealed class TextBlockView : Grid, IBlockView
         };
         _box.LostFocus += (_, _) =>
         {
+            _box.SelectionChanged -= OnSelectionChanged;
             _handle.SetFocused(false);
             CloseSlashMenu();
             if (Block.Type == BlockType.Math) UpdateMathLayout();
-        };
-        _box.SelectionChanged += (_, _) =>
-        {
-            if (_updating) return;
-            using var prof = Prof.Time("selchanged");
-            // Selecting across blocks changes the selection in every one of them, and only the one with the caret has
-            // anything to update.
-            if (!_hasTypedSize && _slash?.IsOpen != true && !_host.IsFocused(this)) return;
-            // Selection changes arrive before the text change while typing, so look at the editor's own text.
-            var editorText = ReadDocumentText();
-            if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
-            // Moving the caret away (not typing) drops a size picked for the next text.
-            if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
-            _host.FormatChanged(this);
         };
         _box.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) => _host.TextPointerPressed(this, e)), true);
         // Ctrl+click opens a link.
@@ -230,6 +217,22 @@ public sealed class TextBlockView : Grid, IBlockView
         _formatKey = (block.Type, ActualTheme);
         ApplyStyle();
         Render();
+    }
+
+    /// <summary>
+    /// Listened to only while the box has focus: selecting across blocks changes the selection in every block on the
+    /// page, and an event for each of them kept Quill busy long after the keys stopped.
+    /// </summary>
+    private void OnSelectionChanged(object sender, RoutedEventArgs e)
+    {
+        if (_updating) return;
+        using var prof = Prof.Time("selchanged");
+        // Selection changes arrive before the text change while typing, so look at the editor's own text.
+        var editorText = ReadDocumentText();
+        if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
+        // Moving the caret away (not typing) drops a size picked for the next text.
+        if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
+        _host.FormatChanged(this);
     }
 
     // =====================================================================================  text access
