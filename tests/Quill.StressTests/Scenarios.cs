@@ -981,8 +981,13 @@ public sealed class Scenarios(StressRun run)
                     Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, middle);
                     Ui.Nudge();
                     Thread.Sleep(600);
+                    var start = Mouse.Position;
                     attempt();
+                    var end = Mouse.Position;
                     Thread.Sleep(700);
+                    var moved = $"wheel {what}: mouse {start.X},{start.Y} to {end.X},{end.Y}, \"{from}\" to \"{Title()}\"";
+                    run.Log(moved);
+                    Console.WriteLine("  " + moved); // a drag that fails now and then is hard to explain without it
                     run.Screenshot($"wheel-{what}-r{run.Round}");
                     if (Title() != from) return;
                 }
