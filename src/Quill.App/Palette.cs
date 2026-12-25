@@ -65,6 +65,10 @@ public static class Palette
         Def("AccentTextFillColorPrimaryBrush", 0xFF003E92, 0xFF99EBFF);
         Def("AccentSubtleFillBrush", 0x1F005FB8, 0x2960CDFF);
         Def("ToolSelectedFill", 0x1F005FB8, 0x0FFFFFFF); // the pill behind the active pen-bar tool
+        // The write-over-text button while it's on: orange, so it can't be mistaken for the selected tool. The fill is
+        // see-through to let the button's hover show. Icon on fill: about 5:1 in both themes.
+        Def("WriteOverTextIcon", 0xFF9A3000, 0xFFFFD9A0);
+        Def("WriteOverTextFill", 0x70FF9A1F, 0x59FF9A1F);
         Def("GripFill", Grip, 0x4CFFFFFF);
         Def("PageDivider", 0xFF9AA3B0, 0x66FFFFFF); // dashed lines between PDF pages: 2.5:1 on Page, there but quiet
         Def("FooterButtonFill", Field, 0x0FFFFFFF); // buttons under a drawing area

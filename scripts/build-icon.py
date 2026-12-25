@@ -5,7 +5,8 @@ That is the layout Windows' own icons use; every shell, installer and resource p
 
     python scripts/build-icon.py                 # re-encode the frames already in Quill.ico
     python scripts/build-icon.py frames/         # or use frames/Quill-16.png ... Quill-256.png
-Needs Pillow. Also refreshes docs/assets/icon.png (README header) from the 256 frame.
+Needs Pillow. Also refreshes docs/assets/icon.png (README header) from the 256 frame
+and docs/assets/icon-96.png (website) from the 96 frame.
 """
 import io, os, struct, sys
 from PIL import Image
@@ -57,6 +58,7 @@ def main():
     with open(ICO, "wb") as f:
         f.write(out)
     frames[256].save(os.path.join(ROOT, "docs", "assets", "icon.png"), optimize=True)
+    frames[96].save(os.path.join(ROOT, "docs", "assets", "icon-96.png"), optimize=True)
     print(f"Wrote {ICO} ({len(out)} bytes, sizes {SIZES})")
 
 

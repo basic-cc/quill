@@ -7,6 +7,9 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The page wheel turns smoothly while you scroll through your pages. It used to stop for a moment each time a page opened.
 - Scroll quickly past several pages and only the one you stop on is opened, which takes much less work. Its title is on the wheel all the way.
 
+## 2026-12-25 · Write over text stands out
+- The pen bar's write-over-text button is now orange on an orange background while it's on, so you can tell at a glance that the pen will write on top of text. It looks the same as before when you write only in drawing areas.
+
 ## 2026-12-25 · Title and date off the page
 - New switch in **Settings → General**: **Title and date in the top left corner**. It takes the title and date off the page and shows them at the top left, beside the formatting bar. Exports still start with the title.
 - To change it for one page, right-click it in the sidebar, or press its **⋯**, and choose **Move title to the corner (This document only)**.
@@ -112,6 +115,9 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
 - Ctrl+A selects the text of the whole page, not just one block.
 - Copy, cut, delete or type over a selection that spans blocks. Ctrl+Z puts the blocks back.
+
+## 2026-12-14 · v1.1.0
+- Version 1.1.0 has everything from here down. Anything above came later.
 
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
 - Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
