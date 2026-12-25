@@ -1392,6 +1392,10 @@ public sealed class Scenarios(StressRun run)
         Ui.FocusEnd(Ui.LastTextBlock(run)); // the … panel had the keyboard
         QuillSession.TypeLines(lines, delayMs: 2);
         run.Session.EnsureAlive("Fast typing in page view");
+        // Keys sent this fast queue up: let Quill take them all before a click on the pen bar moves the keyboard away
+        // (the rest of the last line went to the toolbar once).
+        if (LibraryProbe.WaitForPage(data, title, p => LibraryProbe.AllText(p).Contains("Middle of the paper stress page"), TimeSpan.FromSeconds(30)) is null)
+            run.Log("page view stress: the last typed line wasn't saved within 30 s");
 
         // Drawings at random places.
         Ui.PickTool(run, "Pen");
