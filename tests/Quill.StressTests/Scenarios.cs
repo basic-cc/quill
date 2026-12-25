@@ -983,12 +983,21 @@ public sealed class Scenarios(StressRun run)
     private AutomationElement SidebarMenuItem(string entryTitle, string item)
     {
         var entry = Ui.SidebarEntry(run.Session, entryTitle) ?? throw new StressFailure($"\"{entryTitle}\" isn't in the sidebar.");
-        entry.RightClick();
-        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(5), $"the menu of \"{entryTitle}\"");
-        Thread.Sleep(200);
-        return run.Session.FindAll(cf => cf.ByControlType(ControlType.MenuItem)).FirstOrDefault(m => m.SafeName().StartsWith(item))
-               ?? run.Session.FindAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(item + "…")))
-               ?? throw new StressFailure($"No \"{item}\" in the menu of \"{entryTitle}\".");
+        AutomationElement? Open()
+        {
+            entry.RightClick();
+            run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(5), $"the menu of \"{entryTitle}\"");
+            Thread.Sleep(200);
+            return run.Session.FindAll(cf => cf.ByControlType(ControlType.MenuItem)).FirstOrDefault(m => m.SafeName().StartsWith(item))
+                   ?? run.Session.FindAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(item + "…")));
+        }
+        if (Open() is { } found) return found;
+        // The sidebar was just redrawn (a save after typing), which closes the menu: once more.
+        run.Log($"no \"{item}\" in the menu of \"{entryTitle}\", opening it again");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(1500);
+        entry = Ui.SidebarEntry(run.Session, entryTitle) ?? throw new StressFailure($"\"{entryTitle}\" isn't in the sidebar.");
+        return Open() ?? throw new StressFailure($"No \"{item}\" in the menu of \"{entryTitle}\".");
     }
 
     private void ExportPdf()
@@ -1238,13 +1247,15 @@ public sealed class Scenarios(StressRun run)
         // 1. Text: about a page and a half.
         var title = $"Paper pen {run.Round}-{run.Rng.Next(1000, 9999)}";
         Ui.NewPage(run, title);
-        QuillSession.TypeLines(Enumerable.Range(1, 30).Select(i => $"Paragraph {i} {Words(run.Rng, 34)}").Append("End of the pen page").ToList());
+        QuillSession.TypeLines(Enumerable.Range(1, 20).Select(i => $"Paragraph {i} {Words(run.Rng, 34)}").Append("End of the pen page").ToList());
         if (LibraryProbe.WaitForPage(data, title, p => LibraryProbe.AllText(p).Contains("End of the pen page"), TimeSpan.FromSeconds(30)) is null)
             throw new StressFailure("The page for the pen in page view was never saved.");
         PickLayout(title, "Page");
         Ui.PickTool(run, "Pen");
         Thread.Sleep(1500);
-        var text = LibraryProbe.AllText(Saved(title));
+        // Typed text only: a drawing's text is what Quill reads in the handwriting.
+        string Typed() => string.Join("\n", Saved(title).Blocks.Where(b => b.Type != BlockType.Ink).Select(b => b.Text));
+        var text = Typed();
         var left = run.Session.VisibleTextBlocks().First().BoundingRectangle.Left;
 
         var (end, start) = Gap();
@@ -1261,7 +1272,7 @@ public sealed class Scenarios(StressRun run)
         var up = Must(title, new Point(left + 300, start + 60), new Point(left + 300, end - 60), "up");
         if (Tall(up.Stroke) > 75) throw new StressFailure($"A stroke on sheet 2 went up onto sheet 1 ({Tall(up.Stroke):0} long, with 60 above it).");
         if (down.Block >= up.Block) throw new StressFailure($"Ink on sheet 1 is in block {down.Block}, ink on sheet 2 in block {up.Block}.");
-        if (LibraryProbe.AllText(Saved(title)) != text) throw new StressFailure("Writing in page view changed the text.");
+        if (Typed() != text) throw new StressFailure("Writing in page view changed the text.");
 
         // 2. A drawing taller than the sheet: made bigger with its own + until it goes on over the page.
         var tall = $"Paper drawing {run.Round}-{run.Rng.Next(1000, 9999)}";
