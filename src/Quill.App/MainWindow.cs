@@ -1074,7 +1074,7 @@ public sealed class MainWindow : Window
 
     private void ShowContextMenu(NavItem item, FrameworkElement anchor, Point? position)
     {
-        var menu = new MenuFlyout();
+        var menu = KeptMenus.New();
         switch (item.Kind)
         {
             case NavKind.Notebook:
@@ -1616,7 +1616,8 @@ public sealed class MainWindow : Window
         try
         {
             _editor.Save();
-            await Task.Run(() => App.Backups.CreateBackup());
+            var info = await Task.Run(() => App.Backups.CreateBackup());
+            if (info.Skipped.Count > 0) ShowMessage(BackedUpWithout(info), InfoBarSeverity.Warning);
         }
         catch (Exception ex)
         {
@@ -1626,6 +1627,9 @@ public sealed class MainWindow : Window
         finally { _backupRunning = false; }
     }
 
+    private static string BackedUpWithout(BackupInfo info) =>
+        $"The backup is missing {info.Skipped.Count} file(s) that another app has open, e.g. {Path.GetFileName(info.Skipped[0])}. Older backups were kept.";
+
     private async Task BackupNowAsync()
     {
         if (_backupRunning) return;
@@ -1634,7 +1638,8 @@ public sealed class MainWindow : Window
         {
             _editor.Save();
             var info = await Task.Run(() => App.Backups.CreateBackup());
-            ShowMessage($"Backed up to {info.Path}");
+            if (info.Skipped.Count > 0) ShowMessage(BackedUpWithout(info), InfoBarSeverity.Warning);
+            else ShowMessage($"Backed up to {info.Path}");
         }
         catch (Exception ex)
         {
