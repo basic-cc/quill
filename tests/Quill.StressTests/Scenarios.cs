@@ -675,6 +675,7 @@ public sealed class Scenarios(StressRun run)
             }
             OnWheel("click", () => ClickAt(110), () => ClickAt(-110));
             OnWheel("drag", () => Ui.DragBy(-200), () => Ui.DragBy(200));
+            PenBarOnTheLeft("wheel");
         }
         ToggleSidebar();
         Thread.Sleep(500);
@@ -716,6 +717,7 @@ public sealed class Scenarios(StressRun run)
             Ui.Nudge();
             Thread.Sleep(1800);
             if (Showing("NewButton")) throw new StressFailure("The slid-out sidebar didn't go away.");
+            PenBarOnTheLeft("panel");
             ToggleSidebar();
             Thread.Sleep(500);
             PickEdge("Page wheel");
@@ -739,6 +741,35 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(700);
         if (!Showing("NewButton")) throw new StressFailure("Escape didn't close the explorer.");
         if (_page is not null) Ui.OpenPage(run, _page);
+    }
+
+    /// <summary>With the pen bar docked on the left, its buttons still take clicks while the page wheel or sidebar panel is out.</summary>
+    private void PenBarOnTheLeft(string picker)
+    {
+        System.Drawing.Rectangle Add() => run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarAdd"), TimeSpan.FromSeconds(5), "the pen bar").BoundingRectangle;
+        var area = run.Session.PageArea;
+        var middle = area.Top + area.Height / 2;
+        var add = Add();
+        Ui.Drag(new Point(add.Left - 14, add.Top + add.Height / 2), new Point(Math.Max(area.Left, 0) + 60, middle));
+        Thread.Sleep(1800);
+        add = Add();
+        if (add.Left > area.Left + 200) throw new StressFailure("The pen bar didn't dock on the left.");
+        Mouse.Position = new Point(Math.Max(area.Left, 0) + 4, middle);
+        Ui.Nudge();
+        Thread.Sleep(900);
+        run.Screenshot($"edge-penbar-{picker}-r{run.Round}");
+        Mouse.Position = new Point(add.Left + add.Width / 2, add.Top + add.Height / 2);
+        Ui.Nudge();
+        Mouse.Click(Mouse.Position);
+        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(3), $"the pen bar's + menu, with the {picker} out");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(400);
+        Mouse.Position = new Point(area.Left + area.Width / 2, middle);
+        Ui.Nudge();
+        Thread.Sleep(2500);
+        add = Add();
+        Ui.Drag(new Point(add.Left + add.Width / 2, add.Top - 11), new Point(area.Left + area.Width / 2, area.Top + 40)); // back to the top
+        Thread.Sleep(800);
     }
 
     private bool Showing(string automationId) =>

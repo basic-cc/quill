@@ -148,6 +148,21 @@ public static class Ui
         mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
     }
 
+    /// <summary>Drags with the left button from one point to another.</summary>
+    public static void Drag(Point from, Point to)
+    {
+        Mouse.Position = from;
+        Nudge();
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        for (var i = 1; i <= 25; i++)
+        {
+            Mouse.Position = new Point(from.X + (to.X - from.X) * i / 25, from.Y + (to.Y - from.Y) * i / 25);
+            mouse_event(1, i % 2 == 0 ? 1 : -1, 0, 0, 0);
+            Thread.Sleep(20);
+        }
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
 

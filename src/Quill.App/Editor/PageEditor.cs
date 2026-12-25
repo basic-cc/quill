@@ -1058,6 +1058,9 @@ public sealed class PageEditor : Grid, IBlockHost
         });
     }
 
+    /// <summary>Room the pen bar takes along the left edge while it is docked there, from the page's inset; otherwise 0.</summary>
+    public double LeftBarWidth => Tools.ToolbarDock == ToolbarDock.Left ? _toolbar.Margin.Left + _toolbar.ActualWidth : 0;
+
     /// <summary>
     /// Keeps the page clear of what floats over the window's left edge. The paper and the formatting bar's band still
     /// run underneath to the edge.
