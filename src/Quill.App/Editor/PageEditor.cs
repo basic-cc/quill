@@ -99,6 +99,13 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>Bumped on every edit, so the cached list of writing areas is worked out again.</summary>
     private int _areaVersion;
     private (int Version, int Ink, int Blocks, List<(int First, int Last)> Areas)? _areaCache;
+    // Dashed dividers where a PDF export of this page starts a new page (see UpdatePageDividers).
+    private readonly Canvas _dividerLayer = new() { IsHitTestVisible = false };
+    private readonly DispatcherQueueTimer _dividerTimer;
+    private List<(IBlockView View, int Char, double InkY)>? _pageBreaks;
+    /// <summary>Where the dividers are (column coordinates), or null while they're off.</summary>
+    private List<double>? _dividerYs;
+    private bool _dividersShown, _dividersRunning, _dividersStale, _dividersQueued;
     private double _wheelTarget = double.NaN;
     /// <summary>Where an animated zoom is heading (NaN when idle), so quick wheel notches build on each other.</summary>
     private double _zoomTarget = double.NaN, _zoomTargetH, _zoomTargetV;
@@ -305,6 +312,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _blocksPanel = new StackPanel { Spacing = 0 };
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
         _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
+        _blocksPanel.SizeChanged += (_, _) => QueuePlaceDividers();
         _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
@@ -384,6 +392,10 @@ public sealed class PageEditor : Grid, IBlockHost
             Margin = new Thickness(-OverlayBleed, 0, -OverlayBleed, 0),
         };
         _overlay.RegionsInvalidated += OnOverlayRegions;
+        // Over the blocks (a divider can cross a drawing area) but under ink written over text.
+        Canvas.SetZIndex(_dividerLayer, 9);
+        _column.Children.Add(_dividerLayer);
+        SetRowSpan(_dividerLayer, 4);
         Canvas.SetZIndex(_overlay, 10);
         _column.Children.Add(_overlay);
         SetRowSpan(_overlay, 4);
@@ -507,6 +519,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
         _recognizeTimer.Tick += async (_, _) => await RecognizeQueuedAsync();
+
+        // Working out the page breaks lays out the whole note, so edits are gathered up for a moment first.
+        _dividerTimer = dq.CreateTimer();
+        _dividerTimer.Interval = TimeSpan.FromMilliseconds(400);
+        _dividerTimer.IsRepeating = false;
+        _dividerTimer.Tick += (_, _) => UpdatePageDividers();
 
         Tools.Changed += OnToolsChanged;
         OnToolsChanged();
@@ -656,6 +674,9 @@ public sealed class PageEditor : Grid, IBlockHost
             ToolbarDock.Right => new Thickness(16, 0, 80, 0),
             _ => new Thickness(16, 0, 16, 0),
         };
+        if (_dividersShown == Tools.ShowPageDividers) return;
+        _dividersShown = Tools.ShowPageDividers;
+        UpdatePageDividers();
     }
 
     /// <summary>Dark mode shows dark ink inverted (stored colours, and so exports, stay as written).</summary>
@@ -816,6 +837,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _loading = false;
         _overlay.Invalidate();
         _formatBar.Update(null);
+        ClearPageDividers();
+        UpdatePageDividers();
         PageInfoChanged?.Invoke();
         // Again once the new blocks have been laid out, for the page count.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PageInfoChanged?.Invoke());
@@ -831,7 +854,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
             var zoom = Math.Max(0.01, _scroll.ZoomFactor);
             var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
-            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled);
+            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled, _dividerYs);
         }
     }
 
@@ -901,6 +924,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _dirty = true;
         _saveTimer.Stop();
         _saveTimer.Start();
+        if (_dividersShown && !_dividerTimer.IsRunning) _dividerTimer.Start();
     }
 
     /// <summary>Writes pending changes to the database now.</summary>
@@ -4148,6 +4172,100 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    // =====================================================================================  page dividers
+
+    private void ClearPageDividers()
+    {
+        _pageBreaks = null;
+        _dividerYs = null;
+        _dividerLayer.Children.Clear();
+    }
+
+    /// <summary>
+    /// Works out where a PDF export would start new pages and moves the dividers there. The layout is the export's own
+    /// (<see cref="PdfExporter.PageBreaks"/>), because text wraps differently in a PDF than on screen, and runs in the
+    /// background on a copy of the page.
+    /// </summary>
+    private void UpdatePageDividers()
+    {
+        _dividerTimer.Stop();
+        if (!_dividersShown || _page is null)
+        {
+            ClearPageDividers();
+            PageInfoChanged?.Invoke();
+            return;
+        }
+        if (_dividersRunning) { _dividersStale = true; return; }
+        _dividersRunning = true;
+        var page = _page;
+        var views = _views.ToList();
+        // Only what the layout needs: strokes are left out, as an area's height already covers them.
+        var copy = new Page
+        {
+            Id = page.Id, SectionId = page.SectionId, Title = page.Title, UpdatedAt = page.UpdatedAt,
+            Blocks = views.Select(v => v.Block).Select(b => new Block
+            {
+                Type = b.Type, Text = b.Text, Checked = b.Checked, Indent = b.Indent,
+                Height = b.Type == BlockType.Ink ? PageLayout.InkHeight(b) : b.Height,
+                ImagePath = b.ImagePath, ImageWidth = b.ImageWidth, ImageHeight = b.ImageHeight,
+                PdfPath = b.PdfPath, PdfPage = b.PdfPage, PdfBlank = b.PdfBlank, DisplayWidth = b.DisplayWidth,
+            }).ToList(),
+        };
+        _ = Task.Run(() =>
+        {
+            IReadOnlyList<PdfBreak>? breaks = null;
+            try { breaks = new PdfExporter(App.Library).PageBreaks(copy); }
+            catch (Exception ex) { App.Log("Page dividers not updated: " + ex.Message); }
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                _dividersRunning = false;
+                var stale = _dividersStale;
+                _dividersStale = false;
+                if (_dividersShown && _page == page && breaks is not null)
+                {
+                    _pageBreaks = breaks.Where(b => b.Block >= 0).Select(b => (views[b.Block], b.Char, b.InkY)).ToList();
+                    PlacePageDividers();
+                }
+                if (stale) UpdatePageDividers();
+            });
+        });
+    }
+
+    /// <summary>Places the dividers again once the layout that just changed has settled.</summary>
+    private void QueuePlaceDividers()
+    {
+        if (_pageBreaks is null || _dividersQueued) return;
+        _dividersQueued = true;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => { _dividersQueued = false; PlacePageDividers(); });
+    }
+
+    private void PlacePageDividers()
+    {
+        if (_pageBreaks is null) return;
+        var ys = new List<double>(_pageBreaks.Count);
+        var top = _blocksPanel.ActualOffset.Y;
+        var present = _views.ToHashSet();
+        foreach (var (view, index, inkY) in _pageBreaks)
+        {
+            if (!present.Contains(view)) continue; // just deleted: the next update sorts it out
+            var into = view is TextBlockView text ? text.LineGapAt(index) : inkY;
+            // Between two blocks, the line goes in the middle of the space between them.
+            if (into <= 0) into = -view.Element.Margin.Top / 2;
+            ys.Add(top + view.Element.ActualOffset.Y + into);
+        }
+        _dividerYs = ys;
+        var lines = _dividerLayer.Children;
+        while (lines.Count > ys.Count) lines.RemoveAt(lines.Count - 1);
+        while (lines.Count < ys.Count)
+            lines.Add(new Microsoft.UI.Xaml.Shapes.Line
+            {
+                X2 = PageLayout.ContentWidth, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 6, 5 },
+                Stroke = Palette.Get("PageDivider"),
+            });
+        for (var i = 0; i < ys.Count; i++) Canvas.SetTop(lines[i], ys[i] - _column.Padding.Top);
+        PageInfoChanged?.Invoke();
+    }
+
     // =====================================================================================  menus
 
     /// <summary>
@@ -4181,6 +4299,7 @@ public sealed class PageEditor : Grid, IBlockHost
         void Toggle(string text, Func<bool> get, Action<bool> set)
         {
             var ts = new ToggleSwitch { IsOn = get(), OnContent = "", OffContent = "", MinWidth = 0, Width = 52 };
+            AutomationProperties.SetName(ts, text);
             ts.Toggled += (_, _) => { if (ts.IsOn != get()) set(ts.IsOn); };
             refresh.Add(() => ts.IsOn = get());
             Row(text, ts);
@@ -4197,6 +4316,9 @@ public sealed class PageEditor : Grid, IBlockHost
         Header("Writing");
         Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
         Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
+
+        Header("Page");
+        Toggle("Show page dividers", () => Tools.ShowPageDividers, Tools.SetShowPageDividers);
 
         Header("Pen button");
         Choice("Hold while writing", new[] { "Straight line", "Lasso select" },
