@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -26,8 +27,8 @@ public static class Ui
         // A new page puts the caret in its title.
         if (!titleBox.Properties.HasKeyboardFocus.ValueOrDefault) titleBox.Focus();
         QuillSession.TypeText(title);
-        Thread.Sleep(150);
-        var typed = GetText(titleBox);
+        var typed = "";
+        for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < 5000 && typed != title;) { Thread.Sleep(150); typed = GetText(titleBox); }
         if (typed != title) throw new StressFailure($"The new page's title reads \"{typed}\", expected \"{title}\".");
         QuillSession.Press(VirtualKeyShort.RETURN); // on to the first block
         if (!QuillSession.WaitForTextFocus(null, 3000))
@@ -334,15 +335,24 @@ public static class Ui
     public static void DismissStrays(StressRun run)
     {
         var s = run.Session;
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 6; i++)
         {
             var dialog = s.FindDialog("Open", "Save As", "Select Folder", "Save", "Insert");
             if (dialog is null) break;
+            // A message on top of it ("File not found") has to go first.
+            while (dialog.FindFirstChild(cf => cf.ByControlType(ControlType.Window)) is { } message) dialog = message.AsWindow();
             run.Log($"closing stray dialog: {dialog.SafeName()}");
             var cancel = dialog.FindFirstDescendant(cf => cf.ByAutomationId("2").And(cf.ByControlType(ControlType.Button)));
             if (cancel is not null) Invoke(cancel);
             else { dialog.Focus(); QuillSession.Press(VirtualKeyShort.ESCAPE); }
             Thread.Sleep(400);
+        }
+        // "Select an app to open this file" (mashed keys can press a page's Open file location button). Its window has no
+        // title to find it by.
+        foreach (var p in Process.GetProcessesByName("OpenWith"))
+        {
+            run.Log("closing Windows' app picker");
+            try { p.Kill(); } catch { /* already gone */ }
         }
         // Quill's own dialogs (rename, Markdown options, restore...) have a Cancel button. Never "Close": that's
         // also the window's own close button.

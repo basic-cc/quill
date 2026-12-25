@@ -1074,7 +1074,7 @@ public sealed class MainWindow : Window
 
     private void ShowContextMenu(NavItem item, FrameworkElement anchor, Point? position)
     {
-        var menu = new MenuFlyout();
+        var menu = KeptMenus.New();
         switch (item.Kind)
         {
             case NavKind.Notebook:
