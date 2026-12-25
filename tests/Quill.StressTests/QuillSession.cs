@@ -67,7 +67,13 @@ public sealed class QuillSession : IDisposable
             session._window = window ?? throw new StressFailure($"Quill's window didn't appear within {timeout.TotalSeconds:0} s.");
             session.Maximize();
             // The sidebar's New button means the window is built.
-            session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(30), "the New button");
+            try { session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(15), "the New button"); }
+            catch (StressFailure) when (!session.HasExited)
+            {
+                // Mashed keys can hide the sidebar, and Quill remembers that.
+                Ui.Invoke(session.WaitFor(cf => cf.ByAutomationId("PART_PaneToggleButton"), TimeSpan.FromSeconds(5), "the sidebar button"));
+                session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(15), "the New button");
+            }
             Current = session;
             return session;
         }
