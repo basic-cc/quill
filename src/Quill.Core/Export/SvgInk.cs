@@ -75,6 +75,9 @@ public static class PageLayout
     /// <summary>Page view: the desk showing between two sheets, and around them.</summary>
     public const double SheetGap = 20;
 
+    /// <summary>Settings key for the layout of notes that haven't picked one themselves: "page" or "pageless".</summary>
+    public const string PagedSetting = "page.layout";
+
     /// <summary>Width of the sheet of paper in page view: the column plus its side margins.</summary>
     public const double SheetWidth = ContentWidth + 2 * SheetMarginX;
 
