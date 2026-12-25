@@ -1072,56 +1072,45 @@ public sealed class MainWindow : Window
         _editor.LoadPage(null);
     }
 
-    /// <summary>The sidebar's right-click menus, one per kind of item, reused for the same reason as the block menus (see PageEditor).</summary>
-    private readonly Dictionary<NavKind, MenuFlyout> _contextMenus = [];
-    private NavItem _contextItem = null!;
-
     private void ShowContextMenu(NavItem item, FrameworkElement anchor, Point? position)
     {
-        _contextItem = item;
-        if (!_contextMenus.TryGetValue(item.Kind, out var menu)) menu = _contextMenus[item.Kind] = BuildContextMenu(item.Kind);
-        if (position is { } pt) menu.ShowAt(anchor, new FlyoutShowOptions { Position = pt });
-        else menu.ShowAt(anchor);
-    }
-
-    private MenuFlyout BuildContextMenu(NavKind kind)
-    {
         var menu = new MenuFlyout();
-        switch (kind)
+        switch (item.Kind)
         {
             case NavKind.Notebook:
-                AddItem(menu, "New folder", "", async () => await NewSectionAsync(_contextItem.Id));
-                AddItem(menu, "Rename", "", async () => await RenameAsync(_contextItem));
-                AddItem(menu, "Open file location", "", () => OpenLocation(_contextItem));
+                AddItem(menu, "New folder", "", async () => await NewSectionAsync(item.Id));
+                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Export notebook as PDF…", "", async () => await ExportPdfAsync(_contextItem));
-                AddItem(menu, "Export notebook as Markdown…", "", async () => await ExportMarkdownAsync(_contextItem));
+                AddItem(menu, "Export notebook as PDF…", "", async () => await ExportPdfAsync(item));
+                AddItem(menu, "Export notebook as Markdown…", "", async () => await ExportMarkdownAsync(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Delete notebook", "", async () => await DeleteAsync(_contextItem));
+                AddItem(menu, "Delete notebook", "", async () => await DeleteAsync(item));
                 break;
             case NavKind.Section:
-                AddItem(menu, "New page", "", async () => { _currentSectionId = _contextItem.Id; await NewPageAsync(); });
-                AddItem(menu, "Rename", "", async () => await RenameAsync(_contextItem));
-                AddItem(menu, "Open file location", "", () => OpenLocation(_contextItem));
+                AddItem(menu, "New page", "", async () => { _currentSectionId = item.Id; await NewPageAsync(); });
+                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Import Markdown here…", "", async () => { _currentSectionId = _contextItem.Id; await ImportMarkdownAsync(); });
-                AddItem(menu, "Import PDF here…", "", async () => { _currentSectionId = _contextItem.Id; await ImportPdfAsync(); });
-                AddItem(menu, "Export folder as PDF…", "", async () => await ExportPdfAsync(_contextItem));
-                AddItem(menu, "Export folder as Markdown…", "", async () => await ExportMarkdownAsync(_contextItem));
+                AddItem(menu, "Import Markdown here…", "", async () => { _currentSectionId = item.Id; await ImportMarkdownAsync(); });
+                AddItem(menu, "Import PDF here…", "", async () => { _currentSectionId = item.Id; await ImportPdfAsync(); });
+                AddItem(menu, "Export folder as PDF…", "", async () => await ExportPdfAsync(item));
+                AddItem(menu, "Export folder as Markdown…", "", async () => await ExportMarkdownAsync(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Delete folder", "", async () => await DeleteAsync(_contextItem));
+                AddItem(menu, "Delete folder", "", async () => await DeleteAsync(item));
                 break;
             default:
-                AddItem(menu, "Rename", "", async () => await RenameAsync(_contextItem));
-                AddItem(menu, "Open file location", "", () => OpenLocation(_contextItem));
+                AddItem(menu, "Rename", "", async () => await RenameAsync(item));
+                AddItem(menu, "Open file location", "", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(_contextItem));
-                AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(_contextItem));
+                AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
+                AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem(menu, "Delete page", "", async () => await DeleteAsync(_contextItem));
+                AddItem(menu, "Delete page", "", async () => await DeleteAsync(item));
                 break;
         }
-        return menu;
+        if (position is { } pt) menu.ShowAt(anchor, new FlyoutShowOptions { Position = pt });
+        else menu.ShowAt(anchor);
     }
 
     // =====================================================================================  create / rename / delete
