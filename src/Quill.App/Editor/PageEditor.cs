@@ -317,8 +317,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
-        _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
-        _blocksPanel.SizeChanged += (_, _) => QueuePlaceDividers();
+        _blocksPanel.LayoutUpdated += (_, _) =>
+        {
+            if (_blocksMoved) { _blocksMoved = false; _blockPlaces = null; }
+            ReconcileInk();
+        };
+        _blocksPanel.SizeChanged += (_, _) => { _blockPlaces = null; QueuePlaceDividers(); };
         _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
@@ -331,7 +335,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
-        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); PageInfoChanged?.Invoke(); };
+        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); _blockPlaces = null; PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
@@ -1002,14 +1006,26 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         get
         {
-            var top = _blocksPanel.ActualOffset.Y;
-            var blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
-                v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            if (_blockPlaces is not { } blocks)
+            {
+                var top = _blocksPanel.ActualOffset.Y;
+                _blockPlaces = blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
+                    v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            }
             var zoom = Math.Max(0.01, _scroll.ZoomFactor);
             var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
             return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled, _dividerYs);
         }
     }
+
+    /// <summary>
+    /// Where each block is, for <see cref="PagePosition"/>. Asking every block takes milliseconds on a long page, too
+    /// much for every step of a scroll, so it's kept until the blocks' layout changes.
+    /// </summary>
+    private List<(double Top, double Height, bool IsPage)>? _blockPlaces;
+
+    /// <summary>Blocks were added, removed or moved, and haven't been laid out since.</summary>
+    private bool _blocksMoved;
 
     /// <summary>A new, untitled page opens with its title ready to type into.</summary>
     public void FocusTitleIfEmpty()
@@ -1721,6 +1737,8 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void Renumber()
     {
+        _blockPlaces = null;
+        _blocksMoved = true;
         UpdateCombineBars();
         var counters = new int[8];
         foreach (var v in _views)
