@@ -149,6 +149,15 @@ public static class Ui
         mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
     }
 
+    /// <summary>Like <see cref="DragBy"/>, but all in one movement, with no time between pressing and letting go.</summary>
+    public static void Flick(int dy)
+    {
+        var (x, y) = (Mouse.Position.X, Mouse.Position.Y);
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        Native.MouseMove(new Point(x, y + dy));
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
     /// <summary>Drags with the left button from one point to another.</summary>
     public static void Drag(Point from, Point to)
     {
