@@ -48,6 +48,7 @@ Scripted scenarios, each round:
 | `slash-menu` | `/` commands and a `$$` equation |
 | `delete-blank-line` | Delete on a blank line below a divider (used to freeze Quill for good) |
 | `undo-after-typing` | Undoing a stroke after typing above the drawing changes only the drawing |
+| `select-all-undo` | Select everything on a page with lists, formatting and drawings, then delete, cut or type over it: Ctrl+Z brings back every line, looking the same. Also switches Windows between light and dark (and back to light), which must not change the page |
 | `title` | A long title stays on one line after a short one, and the title bar shows the open page's name. The pill at the bottom shows "Page x out of y", with the zoom level only while scrolling or zooming |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `text-size` | Import the same text twice, edit one copy, and check both show at the same size, also after opening the page again |
