@@ -140,14 +140,59 @@ public class OverTextInkTests
     }
 
     [Fact]
-    public void MarkdownExportNotesThatInkOverTextIsLeftOut()
+    public void MarkdownSavesInkOverTextAsAPictureBelowItsText()
     {
         using var t = new TempLibrary();
+        var page = Paragraphs(4);
+        page.Annotations.Add(Line(-20)); // above the first block: over the title
+        page.Annotations.Add(Line(143)); // paragraph 1
+        page.Annotations.Add(new Stroke { Color = Red, Width = 3, Points = { new(-40, 165), new(900, 215) } }); // 2 and 3, wider than the column
+        var before = page.Annotations.Select(s => s.Points.ToList()).ToList();
+        var drawn = new List<Block>();
+        var md = new MarkdownExporter(t.Library, new MarkdownExportOptions { RenderInkPng = b => { drawn.Add(b); return new byte[] { 1 }; } });
+
+        var file = md.ExportPage(page, Path.Combine(t.Root, "out"));
+        Assert.Equal(
+            "# Notes\n\n![drawing over text](images/notes-over-text-1.png)\n\nParagraph 0\n\nParagraph 1\n\n" +
+            "![drawing over text](images/notes-over-text-2.png)\n\nParagraph 2\n\nParagraph 3\n\n" +
+            "![drawing over text](images/notes-over-text-3.png)\n",
+            File.ReadAllText(file).Replace("\r", ""));
+        Assert.Equal(3, Directory.GetFiles(Path.Combine(Path.GetDirectoryName(file)!, "images")).Length);
+        // Nothing is cut off at the picture's edges, and the page's own ink stays where it was.
+        Assert.All(drawn.SelectMany(b => b.Strokes).SelectMany(s => s.Points), p => Assert.True(p.X >= 0 && p.Y >= 0));
+        Assert.Equal(before, page.Annotations.Select(s => s.Points.ToList()));
+    }
+
+    [Fact]
+    public void MarkdownPutsInkOverTextAtTheEndWhenTheLayoutIsUnknown()
+    {
+        using var t = new TempLibrary();
+        var page = Paragraphs(2, withLayout: false);
+        page.Annotations.Add(Line(110));
+        page.Annotations.Add(Line(400));
+        var text = new MarkdownExporter(t.Library, new MarkdownExportOptions { Images = MarkdownImageMode.Embedded }).ToMarkdown(page);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, "!\\[drawing over text\\]"));
+        Assert.True(text.IndexOf("![", StringComparison.Ordinal) > text.IndexOf("Paragraph 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MarkdownExportFindsInkOverTextInANotebook()
+    {
+        using var t = new TempLibrary();
+        var nb = t.Library.Store.CreateNotebook("School");
+        var plain = t.Library.Store.CreateSection(nb.Id, "Plain");
+        t.Library.Store.CreatePage(plain.Id, "Nothing");
+        var physics = t.Library.Store.CreateSection(nb.Id, "Physics");
         var md = new MarkdownExporter(t.Library);
-        var page = Paragraphs(2);
-        Assert.DoesNotContain(MarkdownExporter.InkOverTextNote, md.ToMarkdown(page));
+        Assert.False(md.HasInkOverText(nb));
+
+        var page = t.Library.Store.CreatePage(physics.Id, "Inked");
+        page.Blocks.Add(new Block { Type = BlockType.Paragraph, Text = "Velocity" });
         page.Annotations.Add(Line(120));
-        Assert.Contains(MarkdownExporter.InkOverTextNote, md.ToMarkdown(page));
+        t.Library.Store.SavePage(page);
+        Assert.True(md.HasInkOverText(nb));
+        Assert.True(md.HasInkOverText(physics));
+        Assert.False(md.HasInkOverText(plain));
     }
 
     /// <summary>True if the content sets a pure red stroke colour ("1 0 0 RG").</summary>
