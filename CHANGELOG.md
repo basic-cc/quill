@@ -4,9 +4,9 @@ What's new in Quill, newest first. This file is built into the app and shown in 
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
 ## 2026-12-25 · Page view
-- A note can now sit on separate sheets of paper, like Google Docs, numbered at the bottom with gaps between them. Something that doesn't fit at the bottom of a sheet moves to the top of the next one. Pageless, one continuous canvas, is still the default.
-- Pen strokes stay on one sheet: a stroke stops at the bottom of its sheet, and a drawing area doesn't grow past it. A drawing taller than a sheet is cut into one drawing area per sheet (Ctrl+Z puts it back whole).
-- A PDF export of a note in page view starts its pages where the sheets do.
+- A note can now sit on separate sheets of paper, like Google Docs, numbered at the bottom with gaps between them. A paragraph that doesn't fit at the bottom of a sheet moves to the top of the next one, and a drawing goes on there, split between two lines of writing where it can be. Pageless, one continuous canvas, is still the default.
+- Pen strokes stay on one sheet: a stroke stops at the edge of the sheet it started on.
+- A note in page view exports to PDF with the same pages you see. Its text has the size it has on screen, a little smaller than in a pageless note's PDF.
 - Pick it for one note from its **…** menu in the sidebar (**Switch to paged (This document only)**), or for every note in **Settings → General → Page layout**.
 - In a PDF export, a heading no longer ends a page on its own: it moves to the next page with the text below it. The page dividers follow.
 
