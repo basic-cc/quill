@@ -33,12 +33,15 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge, PageSize }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
+    /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
+    private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private const double TitleFontSize = 34;
     private readonly Button _titleEditButton;
     private readonly Icon _titleEditIcon;
     private bool _editingTitle;
@@ -76,7 +79,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextInkAnchors _inkAnchors = new();
     /// <summary>Blocks being deleted on purpose: their write-over ink leaves with them (and comes back on undo).</summary>
     private readonly HashSet<string> _deletingBlocks = new();
-    private bool _reconcileQueued;
+    private readonly DispatcherQueueTimer _reconcileTimer;
+    private bool _reconcileForce;
     /// <summary>The run of blocks (indices) outlined while writing over text, or null.</summary>
     private (int First, int Last)? _inkBorder;
     private readonly DispatcherQueueTimer _inkBorderTimer;
@@ -166,6 +170,9 @@ public sealed class PageEditor : Grid, IBlockHost
     public bool IsDirty => _dirty;
 
     public event Action<Page>? TitleChanged;
+
+    /// <summary>Another page was opened (or closed), or <see cref="PagePosition"/> may have changed.</summary>
+    public event Action? PageInfoChanged;
     /// <summary>The formatting bar's image button: the window shows a file picker and calls <see cref="InsertImageFileAsync"/>.</summary>
     public event Action<string, InfoBarSeverity>? Message;
 
@@ -223,7 +230,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _title = new TextBox
         {
             PlaceholderText = "Untitled page",
-            FontSize = 34,
+            FontSize = TitleFontSize,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
@@ -232,6 +239,9 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
         AutomationProperties.SetAutomationId(_title, "PageTitle");
+        _titleSizer.FontFamily = _title.FontFamily;
+        _title.TextChanging += (_, _) => FitTitleWidth();
+        FitTitleWidth();
         _title.TextChanged += (_, _) =>
         {
             if (_loading || _page is null) return;
@@ -296,7 +306,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _blocksPanel = new StackPanel { Spacing = 0 };
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
         _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
-        _bottomSpacer = new Border { Height = 420, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
         _column = new Grid { Width = PageLayout.ContentWidth, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(0, 12, 0, 0) };
@@ -308,7 +318,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
-        _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
@@ -338,6 +348,7 @@ public sealed class PageEditor : Grid, IBlockHost
         AutomationProperties.SetAutomationId(_scroll, "PageScroll");
         _scroll.ViewChanged += (_, e) =>
         {
+            PageInfoChanged?.Invoke();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
         _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
@@ -493,6 +504,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _inkBorderTimer.IsRepeating = false;
         _inkBorderTimer.Tick += (_, _) => { if (_dragGroup is null && _gesture == Gesture.None) SetInkBorder(null); };
 
+        _reconcileTimer = dq.CreateTimer();
+        _reconcileTimer.Interval = TimeSpan.FromMilliseconds(30);
+        _reconcileTimer.IsRepeating = false;
+        _reconcileTimer.Tick += (_, _) => { var force = _reconcileForce; _reconcileForce = false; ReconcileInk(force); };
+
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
@@ -504,10 +520,11 @@ public sealed class PageEditor : Grid, IBlockHost
         Loaded += (_, _) => ApplyInkTheme();
 
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => Undo.Undo());
+        Undo.Unfinished = CancelPageResize;
         AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => Undo.Redo());
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => Undo.Redo());
         AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, DeleteSelection, onlyWithSelection: true);
-        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, ClearSelection, onlyWithSelection: true);
+        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (_pageResize is not null) CancelPageResize(); else ClearSelection(); }, onlyWithSelection: true);
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, CopySelection, onlyWithSelection: true);
         AddAccelerator(VirtualKey.X, VirtualKeyModifiers.Control, () => { CopySelection(); DeleteSelection(); }, onlyWithSelection: true);
         AddAccelerator(VirtualKey.V, VirtualKeyModifiers.Control, () => _ = PasteAsync());
@@ -518,6 +535,13 @@ public sealed class PageEditor : Grid, IBlockHost
         AddZoomAccelerator(VirtualKey.Number0, () => ZoomTo(1));
         AddZoomAccelerator(VirtualKey.NumberPad0, () => ZoomTo(1));
         AddToolShortcuts();
+
+        // Text selected across blocks: a drag that started in a text box goes on into the blocks it reaches, and
+        // any other press drops the selection. Handled events too: the text boxes handle the pointer themselves.
+        AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) => ContinueTextDrag(e)), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndTextDrag()), true);
+        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndTextDrag()), true);
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => { if (_dragText is null) ClearTextSelection(); }), true);
 
         Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
     }
@@ -655,7 +679,7 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             // Let text boxes keep their own undo/copy/paste.
             if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or RichEditBox) { args.Handled = false; return; }
-            if (onlyWithSelection && _selection.Count == 0) { args.Handled = false; return; }
+            if (onlyWithSelection && _selection.Count == 0 && !(key == VirtualKey.Escape && _pageResize is not null)) { args.Handled = false; return; }
             action();
             args.Handled = true;
         };
@@ -742,7 +766,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 XamlRoot = XamlRoot,
                 RequestedTheme = ActualTheme,
             };
-            await dlg.ShowAsync();
+            await Services.Dialogs.ShowOneAsync(dlg);
         }
         catch (Exception ex) { App.Log("Shortcuts dialog failed: " + ex.Message); }
         finally { _shortcutsOpen = false; }
@@ -753,10 +777,14 @@ public sealed class PageEditor : Grid, IBlockHost
     public void LoadPage(Page? page)
     {
         _inkLayoutTimer.Stop();
+        CancelPageResize();
         Save();
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
         Undo.Clear();
+        ClearTextSelection();
+        _dragText = null;
+        _lastJoin = null;
         _page = page;
         // The page's write-over ink matches the layout it was saved with; once this page is laid out, any difference
         // (text that wraps differently now, a block that changed size) moves the ink with its block.
@@ -794,6 +822,23 @@ public sealed class PageEditor : Grid, IBlockHost
         _loading = false;
         _overlay.Invalidate();
         _formatBar.Update(null);
+        PageInfoChanged?.Invoke();
+        // Again once the new blocks have been laid out, for the page count.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PageInfoChanged?.Invoke());
+    }
+
+    /// <summary>The page of the note that is on screen and how many there are (see <see cref="PageLayout.PageAt"/>).</summary>
+    public (int Page, int Count) PagePosition
+    {
+        get
+        {
+            var top = _blocksPanel.ActualOffset.Y;
+            var blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
+                v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            var zoom = Math.Max(0.01, _scroll.ZoomFactor);
+            var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
+            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled);
+        }
     }
 
     /// <summary>A new, untitled page opens with its title ready to type into.</summary>
@@ -830,6 +875,18 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!_editingTitle || _title.FocusState != FocusState.Unfocused) return;
         if (_title.ContextFlyout?.IsOpen == true || _title.SelectionFlyout?.IsOpen == true) return;
         EndTitleEdit(true);
+    }
+
+    /// <summary>
+    /// Makes the title box as wide as its text, so the pencil sits right after it. Left to size itself, a wrapping text
+    /// box can keep the width of the title before it, squeezing a longer title into a narrow column.
+    /// </summary>
+    private void FitTitleWidth()
+    {
+        _titleSizer.Text = _title.Text.Length > 0 ? _title.Text : _title.PlaceholderText;
+        _titleSizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        // A little over: a text box sets its text slightly wider than a TextBlock (3% was seen), and needs room for the caret.
+        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width * 1.05) + _title.Padding.Left + _title.Padding.Right + 12);
     }
 
     private void SetTitleLocked(bool locked)
@@ -963,12 +1020,10 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         if (CurrentSlots() is not { } slots)
         {
-            // Some block isn't laid out yet (just inserted): try again once it is.
-            if (!_reconcileQueued)
-            {
-                _reconcileQueued = true;
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _reconcileQueued = false; ReconcileInk(force); });
-            }
+            // Some block isn't laid out yet (just inserted): try again once it is. After a moment, not straight away:
+            // asking over and over kept the UI thread busy, and layout had to wait for it.
+            _reconcileForce |= force;
+            if (!_reconcileTimer.IsRunning) _reconcileTimer.Start();
             return;
         }
         var layoutChanged = !TextInkAnchors.SameLayout(_inkAnchors.Layout, slots);
@@ -1000,6 +1055,17 @@ public sealed class PageEditor : Grid, IBlockHost
             catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
             finally { Volatile.Write(ref _previewRunning, 0); }
         });
+    }
+
+    /// <summary>For closing the app: saves, then stops everything that would touch the library later.</summary>
+    public void Shutdown()
+    {
+        CancelPageResize();
+        FocusedText?.CatchUp(); // the last letters, typed just before closing
+        Save();
+        FlushPreview();
+        foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _reconcileTimer, _inkBorderTimer }) t.Stop();
+        _recognizeQueue.Clear();
     }
 
     /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>
@@ -1034,6 +1100,10 @@ public sealed class PageEditor : Grid, IBlockHost
         v.SelectAllRequested += SelectAllIn;
         v.CombineRequested += CombineWithAbove;
         v.ExpandRequested += ExpandInk;
+        v.AddPageRequested += AddPdfPage;
+        v.ResizeRequested += BeginPageResize;
+        v.ResizeEnded += (_, pages) => { if (pages is { } all) ApplyPageResize(all); else CancelPageResize(); };
+        v.ExportPdfRequested += (view, choose) => _ = ExportPdfPagesAsync(view, choose);
         v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
         return v;
     }
@@ -1113,6 +1183,207 @@ public sealed class PageEditor : Grid, IBlockHost
         Set(newH);
         Undo.Push(() => Set(oldH), () => Set(newH));
         FocusInk();
+    }
+
+    /// <summary>
+    /// Saves the PDF page behind a drawing area as a PDF with the writing on it; with <paramref name="choose"/>, you
+    /// first pick which of the pages that were imported together with it.
+    /// </summary>
+    private async Task ExportPdfPagesAsync(InkBlockView ink, bool choose)
+    {
+        if (_page is not { } page || App.Window is null) return;
+        try
+        {
+            SaveInkLayout();
+            // A copy, so writing on while the file is being made can't get in its way.
+            var copy = new Page
+            {
+                Id = page.Id, Title = page.Title,
+                Blocks = _views.Select(v => v.Block.Clone(newId: false)).ToList(),
+                Annotations = page.Annotations.Select(s => s.Clone()).ToList(),
+            };
+            var clicked = copy.Blocks.First(b => b.Id == ink.Block.Id);
+            var group = Core.Import.PdfGroups.SameImport(copy.Blocks, clicked);
+            var source = string.IsNullOrWhiteSpace(clicked.PdfName) ? page.DisplayTitle : clicked.PdfName;
+            // The PDF's own page numbers, or 1, 2, 3… for pages imported before those were kept.
+            // Blank pages added in between have none (-1).
+            var legacy = 0;
+            var numbers = group.Select(b => b.PdfBlank ? -1 : b.PdfPath is null ? legacy++ : b.PdfPage).ToList();
+            IReadOnlyList<int> picked = [group.IndexOf(clicked)];
+            if (choose)
+            {
+                if (await Services.PdfPagePicker.PickForExportAsync(source, group, numbers, picked[0], XamlRoot) is not { } chosen) return;
+                picked = chosen;
+            }
+            var which = Core.Import.PageRanges.Format(picked.Select(i => numbers[i]).Where(n => n >= 0));
+            var name = which.Length == 0 ? $"{source} added page" : picked.Count == 1 ? $"{source} page {which}" : which.Length <= 40 ? $"{source} pages {which}" : $"{source} pages";
+            var file = await new Services.Dialogs(App.Window).PickSaveFileAsync(MarkdownExporter.SafeFileName(name), "PDF document", ".pdf");
+            if (file is null) return;
+            Message?.Invoke("Exporting PDF…", InfoBarSeverity.Informational);
+            await Task.Run(() => new PdfExporter(App.Library).ExportPdfPages(copy, picked.Select(i => group[i]).ToList(), file, name));
+            Message?.Invoke($"Saved {Path.GetFileName(file)}.", InfoBarSeverity.Success);
+            // UI tests (QUILL_UI_TEST=1) check the file instead: a PDF viewer opening would take the focus.
+            if (Environment.GetEnvironmentVariable("QUILL_UI_TEST") != "1")
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = file, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            App.Log("PDF page export failed: " + ex);
+            Message?.Invoke("PDF export failed: " + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    // =====================================================================================  resizing and adding PDF pages
+
+    private const double SpacerHeight = 420;
+
+    /// <summary>The PDF page showing its corner button. Its new size isn't final until one of the Apply buttons is pressed.</summary>
+    private PdfPageResize? _pageResize;
+    /// <summary>Where the corner button was grabbed, and the page's width and height then.</summary>
+    private (Point From, double Width, double Height)? _pageSizeDrag;
+
+    private void BeginPageResize(InkBlockView view)
+    {
+        CancelPageResize();
+        ClearSelection();
+        if (NewPageResize(view.Block) is not { } resize) return;
+        _pageResize = resize;
+        view.BeginResizeMode(PdfPagesWith(view.Block).Count > 1);
+        FocusInk();
+    }
+
+    /// <summary>The blocks of the PDF pages that came in with this one (itself included).</summary>
+    private List<Block> PdfPagesWith(Block block) => Core.Import.PdfGroups.SameImport(_views.Select(v => v.Block).ToList(), block);
+
+    private bool OnPageSizeHandle(Point p) =>
+        _pageResize is { } m && ViewFor(m.Block) is InkBlockView { SizeHandle: { ActualWidth: > 0 } h } && BoundsInColumn(h).Contains(p);
+
+    /// <summary>
+    /// A drawing area's top left corner in the column, by the layout the write-over ink matches now: the blocks may not
+    /// have been laid out again yet after the last change.
+    /// </summary>
+    private (float X, float Y) AreaOrigin(InkBlockView view)
+    {
+        foreach (var a in _inkAnchors.Layout ?? [])
+            if (a.Id == view.Block.Id) return ((float)view.Margin.Left, (float)(a.Slot.Top + view.Margin.Top));
+        var r = BoundsInColumn(view);
+        return ((float)r.Left, (float)r.Top);
+    }
+
+    /// <summary>Takes note of a PDF page's size and the ink on it, ready to resize.</summary>
+    private PdfPageResize? NewPageResize(Block block)
+    {
+        if (_page is null || ViewFor(block) is not InkBlockView view || PdfPageSize.Height(block) <= 0) return null;
+        ReconcileInk();
+        var (x, y) = AreaOrigin(view);
+        var paper = new RectF(x + (float)PdfPageSize.Left(block), y, (float)PdfPageSize.Width(block), (float)PdfPageSize.Height(block));
+        return new PdfPageResize(block, _page.Annotations.Where(s => InkGeometry.IsMostlyInside(s, paper)), x, y);
+    }
+
+    /// <summary>Shows a PDF page <paramref name="width"/> DIPs wide, or as it was before the resize when null.</summary>
+    private void SetPageWidth(PdfPageResize resize, double? width)
+    {
+        if (ViewFor(resize.Block) is not InkBlockView view) return;
+        ReconcileInk();
+        var (x, y) = AreaOrigin(view);
+        if (width is { } w) resize.Apply(w, x, y);
+        else resize.Revert(x, y);
+        view.ApplyPageSize();
+        _overlay.Invalidate();
+    }
+
+    public void BeginPageSizeDrag(PointerRoutedEventArgs e) => BeginPageSizeDrag(e.GetCurrentPoint(_column).Position);
+
+    private void BeginPageSizeDrag(Point at)
+    {
+        if (_pageResize is { } m) _pageSizeDrag = (at, PdfPageSize.Width(m.Block), PdfPageSize.Height(m.Block));
+    }
+
+    public void ContinuePageSizeDrag(PointerRoutedEventArgs e) => ContinuePageSizeDrag(e.GetCurrentPoint(_column).Position);
+
+    private void ContinuePageSizeDrag(Point at)
+    {
+        if (_pageResize is not { } m || _pageSizeDrag is not { } d) return;
+        // The page stays centered, so its corner moves half as far sideways as its width changes. The proportions stay
+        // too: follow whichever direction the pointer went furthest in.
+        double dx = 2 * (at.X - d.From.X) / d.Width, dy = (at.Y - d.From.Y) / d.Height;
+        SetPageWidth(m, d.Width * (1 + (Math.Abs(dx) >= Math.Abs(dy) ? dx : dy)));
+        // Keep the note as long as it was while the page shrinks: near its end it would otherwise scroll up under the
+        // pointer, which would shrink the page further.
+        _bottomSpacer.Height = SpacerHeight + Math.Max(0, d.Height - PdfPageSize.Height(m.Block));
+    }
+
+    public void EndPageSizeDrag()
+    {
+        if (_pageSizeDrag is null) return;
+        _pageSizeDrag = null;
+        _bottomSpacer.Height = SpacerHeight;
+    }
+
+    /// <summary>Keeps the new size, on this page or on every page of its PDF. One undo step.</summary>
+    private void ApplyPageResize(bool all)
+    {
+        if (EndPageResizeMode() is not { } resize) return;
+        var width = PdfPageSize.Width(resize.Block);
+        var pages = new List<PdfPageResize>();
+        if (Math.Abs(width - resize.StartWidth) >= 0.5) pages.Add(resize);
+        else SetPageWidth(resize, null);
+        if (all)
+            pages.AddRange(PdfPagesWith(resize.Block)
+                .Where(b => b.Id != resize.Block.Id && Math.Abs(PdfPageSize.Width(b) - width) >= 0.5)
+                .Select(NewPageResize).OfType<PdfPageResize>());
+        if (pages.Count == 0) return;
+        void Set(bool apply)
+        {
+            ClearSelection();
+            foreach (var p in pages) SetPageWidth(p, apply ? width : null);
+            MarkDirty();
+        }
+        Set(true);
+        Undo.Push(() => Set(false), () => Set(true));
+    }
+
+    /// <summary>Drops a resize that hasn't been applied: back to the size the page had. False if there's none.</summary>
+    public bool CancelPageResize()
+    {
+        if (EndPageResizeMode() is not { } resize) return false;
+        SetPageWidth(resize, null);
+        MarkDirty();
+        return true;
+    }
+
+    private PdfPageResize? EndPageResizeMode()
+    {
+        if (_pageResize is not { } resize) return null;
+        _pageResize = null;
+        _pageSizeDrag = null;
+        _bottomSpacer.Height = SpacerHeight;
+        (ViewFor(resize.Block) as InkBlockView)?.EndResizeMode();
+        return resize;
+    }
+
+    /// <summary>The + on a PDF page: a blank page of the same size below it.</summary>
+    private void AddPdfPage(InkBlockView above)
+    {
+        var at = IndexOf(above) + 1;
+        if (at <= 0) return;
+        ClearSelection();
+        Block page;
+        try { page = Core.Import.PdfGroups.NewBlankPage(App.Library, above.Block); }
+        catch (Exception ex)
+        {
+            App.Log("Adding a page failed: " + ex);
+            Message?.Invoke("Couldn't add a page: " + ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        var view = (InkBlockView)InsertBlockAt(at, page);
+        Undo.Push(() => { if (ViewFor(page) is { } v) DeleteBlockWithInk(v); },
+                  () => InsertBlockAt(Math.Min(at, _views.Count), page));
+        FocusInk();
+        // Bring the top of it into view, so it's clear that something was added.
+        _blocksPanel.UpdateLayout();
+        var top = view.TransformToVisual(_scroll).TransformPoint(new Point(0, 0)).Y;
+        if (top > _scroll.ViewportHeight * 0.6) _scroll.ChangeView(null, _scroll.VerticalOffset + top - _scroll.ViewportHeight * 0.4, null);
     }
 
     /// <summary>Saves a drawing area as an image (ink in its real colours, cropped to the drawing).</summary>
@@ -1266,14 +1537,263 @@ public sealed class PageEditor : Grid, IBlockHost
                 var lvl = Math.Clamp(b.Indent, 0, 7);
                 counters[lvl]++;
                 for (int i = lvl + 1; i < counters.Length; i++) counters[i] = 0;
-                t.ApplyStyle(counters[lvl]);
+                t.UpdateStyle(counters[lvl]);
             }
             else
             {
                 if (!b.IsList) Array.Clear(counters);
-                t.ApplyStyle();
+                t.UpdateStyle();
             }
         }
+    }
+
+    // =====================================================================================  text selected across blocks
+
+    /// <summary>Text selected from <c>First</c> at <c>Start</c> to <c>Last</c> at <c>End</c> (two different text blocks, in page order).</summary>
+    private sealed record TextSelection(TextBlockView First, int Start, TextBlockView Last, int End);
+
+    /// <summary>What deleting a selection across blocks changed, for Ctrl+Z.</summary>
+    private sealed record TextJoin(Block First, string Text, List<Quill.Core.Text.TextSpan> Spans,
+        List<(Block Block, bool JoinNext)> Joins, List<(int Offset, Block Block)> Removed);
+
+    private TextBlockView? _dragText;   // the text box a mouse or pen drag started in
+    private int _dragTextAnchor;        // where in it
+    private TextSelection? _textSel;
+    private HashSet<TextBlockView> _textSelShown = new();
+    private TextJoin? _lastJoin;
+
+    public void TextPointerPressed(TextBlockView view, PointerRoutedEventArgs e)
+    {
+        ClearTextSelection();
+        _dragText = null;
+        var pp = e.GetCurrentPoint(view.Editor);
+        // Touch scrolls the page, Shift+click extends the box's own selection, other buttons don't select.
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch || e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift)) return;
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pp.Properties.IsLeftButtonPressed) return;
+        _dragText = view;
+        _dragTextAnchor = view.SelectionStart;
+        // The box may only put its caret down once the press is through; read the anchor again then.
+        view.DispatcherQueue.TryEnqueue(() => { if (_dragText == view && _textSel is null) _dragTextAnchor = view.SelectionStart; });
+    }
+
+    private void ContinueTextDrag(PointerRoutedEventArgs e)
+    {
+        if (_dragText is not { } view) return;
+        var pp = e.GetCurrentPoint(_blocksPanel);
+        var down = e.Pointer.PointerDeviceType == PointerDeviceType.Mouse ? pp.Properties.IsLeftButtonPressed : pp.IsInContact;
+        if (!down) { EndTextDrag(); return; }
+        var from = IndexOf(view);
+        if (from < 0) { _dragText = null; return; }
+        var (to, offset) = TextPositionAt(pp.Position);
+        // Back inside the block it started in: that box's own selection is all there is.
+        if (to < 0 || to == from) { ClearTextSelection(); return; }
+        SetTextSelection(new(from, _dragTextAnchor), new(to, offset), dragging: view);
+    }
+
+    private void EndTextDrag()
+    {
+        if (_dragText is null) return;
+        _dragText = null;
+        // The caret goes to the selection's first block, which is the block that stays when it's deleted or typed over.
+        if (_textSel is { } sel && IndexOf(sel.First) is var a and >= 0 && IndexOf(sel.Last) is var b and >= 0)
+        {
+            SetTextSelection(new(a, sel.Start), new(b, sel.End), dragging: null);
+            if (_textSel is { } s2) s2.First.SelectRange(s2.Start, s2.First.Block.Text.Length);
+        }
+    }
+
+    /// <summary>The block under a point of the blocks panel and, for text, the offset under it.</summary>
+    private (int Index, int Offset) TextPositionAt(Point p)
+    {
+        for (int i = 0; i < _views.Count; i++)
+        {
+            var el = _views[i].Element;
+            var bottom = el.TransformToVisual(_blocksPanel).TransformPoint(new Point(0, el.ActualHeight)).Y;
+            if (p.Y < bottom || i == _views.Count - 1) return (i, OffsetIn(i, p));
+        }
+        return (-1, 0);
+    }
+
+    private int OffsetIn(int index, Point p) =>
+        _views[index] is TextBlockView t ? t.OffsetAt(_blocksPanel.TransformToVisual(t.Editor).TransformPoint(p)) : 0;
+
+    private List<string?> BlockTexts() => _views.Select(v => v is TextBlockView t ? t.Block.Text : null).ToList();
+
+    /// <summary>Selects text from <paramref name="a"/> to <paramref name="b"/> (either order) and shows it in every block it covers.</summary>
+    private void SetTextSelection(Quill.Core.Text.BlockPosition a, Quill.Core.Text.BlockPosition b, TextBlockView? dragging)
+    {
+        if (Quill.Core.Text.CrossBlockSelection.Normalize(BlockTexts(), a, b) is not { } r || r.Start.Block == r.End.Block)
+        {
+            ClearTextSelection();
+            return;
+        }
+        var first = (TextBlockView)_views[r.Start.Block];
+        var last = (TextBlockView)_views[r.End.Block];
+        _textSel = new TextSelection(first, r.Start.Offset, last, r.End.Offset);
+        var shown = new HashSet<TextBlockView>();
+        for (int i = r.Start.Block; i <= r.End.Block; i++)
+        {
+            if (_views[i] is not TextBlockView t) continue;
+            var (s, e) = Quill.Core.Text.CrossBlockSelection.RangeIn(r.Start, r.End, i, t.Block.Text.Length);
+            t.ShowSelection(s, e, setRange: !ReferenceEquals(t, dragging));
+            shown.Add(t);
+        }
+        foreach (var t in _textSelShown) if (!shown.Contains(t)) t.HideSelection();
+        _textSelShown = shown;
+    }
+
+    private void ClearTextSelection()
+    {
+        _textSel = null;
+        if (_textSelShown.Count == 0) return;
+        foreach (var t in _textSelShown) t.HideSelection();
+        _textSelShown = new();
+    }
+
+    /// <summary>The selection as page positions, or null (and no selection) if its blocks have gone.</summary>
+    private (Quill.Core.Text.BlockPosition Start, Quill.Core.Text.BlockPosition End)? TextSelectionRange()
+    {
+        if (_textSel is not { } sel) return null;
+        var a = IndexOf(sel.First);
+        var b = IndexOf(sel.Last);
+        if (a < 0 || b <= a) { ClearTextSelection(); return null; }
+        return (new(a, Math.Min(sel.Start, sel.First.Block.Text.Length)), new(b, Math.Min(sel.End, sel.Last.Block.Text.Length)));
+    }
+
+    /// <summary>Ctrl+A: selects the text of every block on the page (false when there's only one text block).</summary>
+    private bool SelectAllText()
+    {
+        var first = _views.FindIndex(v => v is TextBlockView);
+        var last = _views.FindLastIndex(v => v is TextBlockView);
+        if (first < 0 || last <= first) return false;
+        SetTextSelection(new(first, 0), new(last, _views[last].Block.Text.Length), dragging: null);
+        if (_textSel is not { } sel) return false;
+        sel.First.SelectRange(0, sel.First.Block.Text.Length);
+        return true;
+    }
+
+    public bool TextSelectionKey(TextBlockView view, VirtualKey key, bool ctrl, bool shift, bool alt)
+    {
+        if (TextSelectionRange() is not { } r)
+            return ctrl && !shift && !alt && key == VirtualKey.A && SelectAllText();
+
+        switch (key)
+        {
+            case VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
+                or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl
+                or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu
+                or VirtualKey.LeftWindows or VirtualKey.RightWindows or VirtualKey.CapitalLock:
+                return false; // a modifier on its way to a shortcut
+        }
+
+        if (ctrl && !alt)
+        {
+            switch (key)
+            {
+                case VirtualKey.A when !shift: SelectAllText(); return true;
+                case VirtualKey.C or VirtualKey.Insert: CopyText(r); return true;
+                case VirtualKey.X:
+                    CopyText(r);
+                    JoinTextSelection()?.DeleteSelectedText();
+                    return true;
+                case VirtualKey.V:
+                    // Paste replaces the selection: join the blocks, then the first block pastes over what's left of it.
+                    return JoinTextSelection() is not { } pasteInto || !ReferenceEquals(pasteInto, view);
+                default:
+                    // Other shortcuts (formatting, undo...) act on the focused block alone.
+                    ClearTextSelection();
+                    return false;
+            }
+        }
+
+        switch (key)
+        {
+            case VirtualKey.Escape:
+                ClearTextSelection();
+                return true;
+            case VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down
+                or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown or VirtualKey.Tab:
+                ClearTextSelection();
+                return false;
+            case VirtualKey.Back or VirtualKey.Delete:
+            {
+                var into = JoinTextSelection();
+                // Joining already deleted everything when the selection started at the end of the first block.
+                return into is null || !ReferenceEquals(into, view) || into.SelectionLength == 0;
+            }
+            case var k when IsTypingKey(k):
+            {
+                // Typing (or Enter) replaces the selection: join the blocks, then the first block types over the rest.
+                var into = JoinTextSelection();
+                return into is null || !ReferenceEquals(into, view);
+            }
+            default:
+                return false; // function keys and the like leave the selection alone
+        }
+    }
+
+    /// <summary>Keys that type something (letters, digits, punctuation, space) or Enter.</summary>
+    private static bool IsTypingKey(VirtualKey key) =>
+        key is >= VirtualKey.A and <= VirtualKey.Z
+            or >= VirtualKey.Number0 and <= VirtualKey.Number9
+            or >= VirtualKey.NumberPad0 and <= VirtualKey.Divide
+            or VirtualKey.Space or VirtualKey.Enter
+            || (int)key is >= 186 and <= 192 or >= 219 and <= 223 or 226; // OEM punctuation keys
+
+    private void CopyText((Quill.Core.Text.BlockPosition Start, Quill.Core.Text.BlockPosition End) r)
+    {
+        try
+        {
+            var data = new DataPackage();
+            data.SetText(Quill.Core.Text.CrossBlockSelection.Text(BlockTexts(), r.Start, r.End).Replace("\n", "\r\n"));
+            Clipboard.SetContent(data);
+        }
+        catch (Exception ex) { App.Log("Copying text failed: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Deletes the selection's blocks after the first one and brings the last block's remaining text up into the
+    /// first, leaving that block focused with its own selected part still selected (for the key to replace).
+    /// Drawings, images and dividers in between stay. Returns the first block.
+    /// </summary>
+    private TextBlockView? JoinTextSelection()
+    {
+        if (TextSelectionRange() is not { } r) return null;
+        var first = (TextBlockView)_views[r.Start.Block];
+        var last = (TextBlockView)_views[r.End.Block];
+        var fb = first.Block;
+        var lb = last.Block;
+        var joins = _views.Skip(r.Start.Block).Take(r.End.Block - r.Start.Block + 1).Select(v => (v.Block, v.Block.JoinNext)).ToList();
+        var removed = new List<(int Offset, Block Block)>();
+        for (int i = r.Start.Block + 1; i <= r.End.Block; i++)
+            if (_views[i] is TextBlockView t) removed.Add((i - r.Start.Block, t.Block));
+        var undo = new TextJoin(fb, fb.Text, fb.Spans.ToList(), joins, removed);
+
+        var (text, spans) = Quill.Core.Text.CrossBlockSelection.Join(fb.Text, fb.Spans, fb.IsRich, lb.Text, lb.Spans, lb.IsRich, r.End.Offset);
+        var selStart = r.Start.Offset;
+        var selEnd = fb.Text.Length;
+        ClearTextSelection();
+        foreach (var (_, b) in removed) if (ViewFor(b) is { } v) RemoveBlock(v);
+        first.SetText(text, spans);
+        _lastJoin = undo;
+        first.SelectRange(selStart, selEnd);
+        MarkDirty();
+        return first;
+    }
+
+    public bool UndoTextJoin(TextBlockView view)
+    {
+        if (_lastJoin is not { } j || !ReferenceEquals(view.Block, j.First)) return false;
+        var at = IndexOf(view);
+        if (at < 0) return false;
+        _lastJoin = null;
+        ClearTextSelection();
+        view.SetText(j.Text, j.Spans);
+        foreach (var (offset, block) in j.Removed) InsertBlockAt(at + offset, block);
+        foreach (var (block, joinNext) in j.Joins) block.JoinNext = joinNext;
+        MarkDirty();
+        view.SelectRange(j.Text.Length, j.Text.Length);
+        return true;
     }
 
     // =====================================================================================  block structure
@@ -1317,6 +1837,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var touchedSelection = _gesture is Gesture.Resize or Gesture.Rotate or Gesture.MoveSelection
             || Environment.TickCount64 - _selectionTouchedAt < 600;
         if (_selection.Count > 0 && !touchedSelection) ClearSelection();
+        // Text selected across blocks keeps the caret in its first block; the caret anywhere else ends it.
+        if (_textSel is { } ts && !ReferenceEquals(view, ts.First)) ClearTextSelection();
         if (view is not TextBlockView) _formatBar.Update(null);
         else _formatBar.SetHiddenForPen(false);
     }
@@ -1396,8 +1918,10 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    /// <summary>Moves the caret to the nearest text block above (<paramref name="direction"/> -1) or below (1) the view.</summary>
     public void FocusNeighbour(IBlockView? view, int direction, bool caretAtEnd)
     {
+        if (direction is not (1 or -1)) throw new ArgumentOutOfRangeException(nameof(direction)); // 0 would never end
         var i = view is null ? (direction > 0 ? -1 : _views.Count) : IndexOf(view);
         for (int j = i + direction; j >= 0 && j < _views.Count; j += direction)
         {
@@ -1492,8 +2016,12 @@ public sealed class PageEditor : Grid, IBlockHost
         if (block.Type is BlockType.Image or BlockType.Divider || hadInk)
             Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
                       () => { if (ViewFor(block) is { } v) DeleteBlockWithInk(v); });
-        if (i > 0 && i - 1 < _views.Count) FocusNeighbour(_views[i - 1], 0, true);
-        if (i > 0 && i - 1 < _views.Count && _views[i - 1] is TextBlockView t) t.FocusText();
+        if (i == 0 || i > _views.Count) return;
+        // The caret goes to the end of the text above. Below a drawing, picture or divider it goes to the next text
+        // down the page, or else to the nearest above.
+        if (_views[i - 1] is TextBlockView above) above.FocusText();
+        else if (_views.Skip(i).Any(v => v is TextBlockView)) FocusNeighbour(_views[i - 1], 1, false);
+        else FocusNeighbour(_views[i - 1], -1, true);
     }
 
     /// <summary>Removes a block on purpose: write-over ink tied to it is set aside with it (see ReconcileInk).</summary>
@@ -1839,6 +2367,16 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
 
         // Buttons and grips inside the page: the pen lands on this input layer, not on them, so route it by hand.
+        if (_pageResize is not null)
+        {
+            e.Handled = true;
+            // Until the size is applied or dropped, only the buttons take the pen: ink would shift with the page.
+            if (!OnPageSizeHandle(pp.Position)) { FooterActionAt(p)?.Invoke(); return; }
+            Capture(e, pp);
+            _gesture = Gesture.PageSize;
+            BeginPageSizeDrag(pp.Position);
+            return;
+        }
         if (PenAreaEdgeAt(p) is { } edgeTop)
         {
             Capture(e, pp);
@@ -1910,7 +2448,6 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             _shapeStart = p;
             _live.Add(p);
-            _toolbar.CollapseForWriting();
             BeginInkBorder();
         }
         e.Handled = true;
@@ -1928,6 +2465,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
         if (FooterActionAt(p) is not null) return; // their own buttons handle mouse and touch
         if (IsInGrip(e.OriginalSource)) return;   // a block's grip drags the block itself
+        if (_pageResize is not null) return;      // no moving ink around while its page is being resized
 
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
@@ -2296,9 +2834,8 @@ public sealed class PageEditor : Grid, IBlockHost
         if (Tools.WriteOverText) return false;
         foreach (var v in _views.OfType<InkBlockView>())
         {
-            if (v.AdaptiveInk) continue;
             var r = BoundsInColumn(v);
-            if (p.Y >= r.Top && p.Y <= r.Bottom) return true;
+            if (p.Y >= r.Top && p.Y <= r.Bottom) return !v.AdaptsInkAt((float)(p.X - r.Left), (float)(p.Y - r.Top));
         }
         return false;
     }
@@ -2309,6 +2846,11 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_gesture == Gesture.AreaEdge)
         {
             DragAreaEdge(e.GetCurrentPoint(_column).Position.Y);
+            return;
+        }
+        if (_gesture == Gesture.PageSize)
+        {
+            ContinuePageSizeDrag(e.GetCurrentPoint(_column).Position);
             return;
         }
         if (_gesture == Gesture.BlockDrag)
@@ -2819,6 +3361,9 @@ public sealed class PageEditor : Grid, IBlockHost
             case Gesture.AreaEdge:
                 EndAreaEdge();
                 break;
+            case Gesture.PageSize:
+                EndPageSizeDrag();
+                break;
             case Gesture.BlockDrag:
                 if (_penGripMoved) EndBlockDrag();
                 else if (_penGripView is { } tapped && IndexOf(tapped) >= 0) ShowBlockMenu(tapped, tapped.Handle); // a tap on the grip
@@ -3058,7 +3603,7 @@ public sealed class PageEditor : Grid, IBlockHost
         after.AddRange(before.Where(b => b.Type != BlockType.Ink));
         var snapBefore = SnapshotInk(areas.Select(a => a.Block));
 
-        ReplaceBlocks(plan.Lead, before.Count, after);
+        ReplaceBlocks(plan.Lead, before, after);
         _blocksPanel.UpdateLayout();
         if (ViewFor(target) is not InkBlockView view) return;
         var top = (float)BoundsInColumn(view).Top;
@@ -3088,8 +3633,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var snapAfter = SnapshotInk(new[] { target });
 
         var lead = plan.Lead;
-        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after.Count, before); },
-                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before.Count, after); });
+        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after, before); },
+                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before, after); });
         QueueRecognition(target);
         MarkDirty();
     }
@@ -3106,11 +3651,18 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
-    /// <summary>Swaps the <paramref name="count"/> blocks at <paramref name="at"/> for <paramref name="blocks"/> (fresh views).</summary>
-    private void ReplaceBlocks(int at, int count, List<Block> blocks)
+    /// <summary>
+    /// Swaps <paramref name="from"/> for <paramref name="to"/> (fresh views), wherever those blocks are now. Typing isn't
+    /// in this undo history, so by the time of an undo, lines added or removed above can have moved them: going by
+    /// position replaced the wrong blocks. Text deleted since stays deleted. <paramref name="at"/> is where the blocks
+    /// go if none of <paramref name="from"/> is left.
+    /// </summary>
+    private void ReplaceBlocks(int at, List<Block> from, List<Block> to)
     {
-        var old = _views.Skip(at).Take(count).ToList();
-        for (int i = 0; i < blocks.Count; i++) InsertBlockAt(at + i, blocks[i]);
+        var old = from.Select(ViewFor).OfType<IBlockView>().ToList();
+        if (old.Count > 0) at = old.Min(IndexOf);
+        at = Math.Clamp(at, 0, _views.Count);
+        foreach (var b in to.Where(b => b.Type == BlockType.Ink || old.Any(v => v.Block == b)).ToList()) InsertBlockAt(at++, b);
         foreach (var v in old) RemoveBlock(v);
     }
 
@@ -3537,20 +4089,28 @@ public sealed class PageEditor : Grid, IBlockHost
         _recognizeTimer.Start();
     }
 
+    private bool _recognizing;
+
     private async Task RecognizeQueuedAsync()
     {
-        var blocks = _recognizeQueue.ToList();
-        _recognizeQueue.Clear();
-        foreach (var b in blocks)
+        if (_recognizing) { _recognizeTimer.Start(); return; } // the last reading isn't done: wait for the next pause
+        _recognizing = true;
+        try
         {
-            if (_page is null || !_page.Blocks.Contains(b) && ViewFor(b) is null) continue;
-            var text = await Handwriting.RecognizeAsync(b.Strokes.ToList());
-            if (text != b.Text)
+            var blocks = _recognizeQueue.ToList();
+            _recognizeQueue.Clear();
+            foreach (var b in blocks)
             {
+                if (!IsOnPage(b)) continue;
+                var text = await Handwriting.RecognizeAsync(b);
+                if (text == b.Text || !IsOnPage(b)) continue; // another page may have been opened meanwhile
                 b.Text = text; // ink blocks keep recognised text only for search
                 MarkDirty();
             }
         }
+        finally { _recognizing = false; }
+
+        bool IsOnPage(Block b) => _page is not null && (_page.Blocks.Contains(b) || ViewFor(b) is not null);
     }
 
     // =====================================================================================  overlay drawing
@@ -3670,23 +4230,6 @@ public sealed class PageEditor : Grid, IBlockHost
             Row(text, cb);
         }
 
-        void Command(string icon, string text, Action a)
-        {
-            var b = new Button
-            {
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal, Spacing = 12,
-                    Children = { new Icon(icon, 16), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } },
-                },
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
-                Padding = new Thickness(6, 7, 6, 7), CornerRadius = new CornerRadius(6),
-            };
-            b.Click += (_, _) => { flyout.Hide(); a(); };
-            panel.Children.Add(b);
-        }
-
         Header("Writing");
         Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
         Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
@@ -3696,20 +4239,10 @@ public sealed class PageEditor : Grid, IBlockHost
             () => Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
             i => Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine));
 
-        Header("Toolbar and drawing areas");
-        Choice("Toolbar while writing", new[] { "Stay open", "Shrink to tool" },
-            () => Tools.ToolbarAutoCollapse ? 1 : 0,
-            i => { Tools.SetToolbarAutoCollapse(i == 1); if (i == 0) _toolbar.SetCollapsed(false); });
+        Header("Drawing areas");
         Choice("Trim margin", new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
             () => Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
             i => Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }));
-
-        panel.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 4), Background = InkToolbar.Res("DividerStrokeColorDefaultBrush") });
-        Command(IconPaths.Type, "Convert selection to text", () => _ = ConvertSelectionToTextAsync());
-        Command(IconPaths.Trash, "Delete selection", DeleteSelection);
-        Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
-        Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
-        Command(IconPaths.Keyboard, "Keyboard shortcuts  ·  ?", () => _ = ShowShortcutsAsync());
 
         flyout.Content = new ScrollViewer { Content = panel, MaxHeight = 640, Padding = new Thickness(0, 0, 8, 0) };
         flyout.Opening += (_, _) => { foreach (var r in refresh) r(); };

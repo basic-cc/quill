@@ -42,6 +42,10 @@ public interface IBlockHost
     void ContinueBlockDrag(PointerRoutedEventArgs e);
     /// <summary>Drops the dragged block at the marked spot.</summary>
     void EndBlockDrag();
+    /// <summary>The corner button of a PDF page being resized was pressed, dragged and let go (mouse or touch).</summary>
+    void BeginPageSizeDrag(PointerRoutedEventArgs e);
+    void ContinuePageSizeDrag(PointerRoutedEventArgs e);
+    void EndPageSizeDrag();
     /// <summary>Runs a block-level "/" command (turn into, divider, drawing area). The "/query" text is already removed.</summary>
     void ApplySlashCommand(TextBlockView view, SlashCommand command);
     /// <summary>Moves the caret to the start of the next text block, adding a paragraph if there isn't one.</summary>
@@ -50,6 +54,15 @@ public interface IBlockHost
     void FormatChanged(TextBlockView view);
     /// <summary>Ctrl+K: open the link editor for the selection.</summary>
     void EditLinkRequested(TextBlockView view);
+    /// <summary>A mouse or pen press in the block's text: a drag from here can select on into other blocks.</summary>
+    void TextPointerPressed(TextBlockView view, PointerRoutedEventArgs e);
+    /// <summary>
+    /// A key in a text block, before the block acts on it, so text selected across blocks can be copied, deleted
+    /// or typed over (and Ctrl+A can select every block). True when the key is used up.
+    /// </summary>
+    bool TextSelectionKey(TextBlockView view, VirtualKey key, bool ctrl, bool shift, bool alt);
+    /// <summary>Ctrl+Z with nothing left in the block's own undo: brings back blocks joined by deleting a selection across them.</summary>
+    bool UndoTextJoin(TextBlockView view);
 }
 
 /// <summary>What the formatting bar shows for the focused text block.</summary>
@@ -179,6 +192,7 @@ public sealed class TextBlockView : Grid, IBlockView
             if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
             _host.FormatChanged(this);
         };
+        _box.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) => _host.TextPointerPressed(this, e)), true);
         // Ctrl+click opens a link.
         _box.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, e) =>
         {
@@ -724,9 +738,21 @@ public sealed class TextBlockView : Grid, IBlockView
 
     // =====================================================================================  block style
 
+    private (BlockType Type, int Indent, bool Checked, int Number)? _styledAs;
+
+    /// <summary>
+    /// <see cref="ApplyStyle"/>, unless the block already looks like that. Adding or removing a block goes over the whole
+    /// page to renumber lists: restyling every block each time made a long page slower with every line.
+    /// </summary>
+    public void UpdateStyle(int listNumber = 0)
+    {
+        if (_styledAs != (Block.Type, Block.Indent, Block.Checked, listNumber)) ApplyStyle(listNumber);
+    }
+
     public void ApplyStyle(int listNumber = 0)
     {
         var b = Block;
+        _styledAs = (b.Type, b.Indent, b.Checked, listNumber);
         double top = b.Type switch
         {
             BlockType.Title => 16,
@@ -816,6 +842,74 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.Focus(FocusState.Programmatic);
         var pos = Math.Clamp(caret ?? (caretAtEnd ? Block.Text.Length : 0), 0, Block.Text.Length);
         Doc.Selection.SetRange(pos, pos);
+    }
+
+    // =====================================================================================  selection across blocks
+
+    private SolidColorBrush? _unfocusedHighlight;
+    private bool _showingSelection;
+
+    /// <summary>Focuses the block with [<paramref name="start"/>, <paramref name="end"/>) selected.</summary>
+    public void SelectRange(int start, int end)
+    {
+        FocusText(caret: start);
+        var len = Block.Text.Length;
+        Doc.Selection.SetRange(Math.Clamp(start, 0, len), Math.Clamp(end, 0, len));
+    }
+
+    /// <summary>
+    /// Shows part of a selection that runs across blocks. Only the focused text box normally shows its selection,
+    /// so the others get the same highlight while they're unfocused. <paramref name="setRange"/> false leaves the
+    /// range to the box (the one a drag started in, which is still selecting).
+    /// </summary>
+    public void ShowSelection(int start, int end, bool setRange = true)
+    {
+        if (!_showingSelection)
+        {
+            _unfocusedHighlight = _box.SelectionHighlightColorWhenNotFocused;
+            _box.SelectionHighlightColorWhenNotFocused = _box.SelectionHighlightColor
+                ?? Palette.Get("TextControlSelectionHighlightColor") as SolidColorBrush;
+            _showingSelection = true;
+        }
+        if (!setRange) return;
+        var len = Block.Text.Length;
+        _updating = true;
+        try { Doc.Selection.SetRange(Math.Clamp(start, 0, len), Math.Clamp(end, 0, len)); }
+        finally { _updating = false; }
+    }
+
+    /// <summary>Ends <see cref="ShowSelection"/>: an unfocused block drops its part of the selection.</summary>
+    public void HideSelection()
+    {
+        if (!_showingSelection) return;
+        _showingSelection = false;
+        _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
+        if (_box.FocusState != FocusState.Unfocused) return;
+        _updating = true;
+        try { Doc.Selection.SetRange(SelectionStart, SelectionStart); }
+        finally { _updating = false; }
+    }
+
+    /// <summary>Deletes the selected text (Ctrl+X across blocks; the editor's own undo can bring it back).</summary>
+    public void DeleteSelectedText()
+    {
+        if (SelectionLength == 0) return;
+        Doc.Selection.SetText(TextSetOptions.None, "");
+    }
+
+    /// <summary>The character offset under <paramref name="point"/> (in the text box's coordinates); above or below the box is its start or end.</summary>
+    public int OffsetAt(Point point)
+    {
+        var len = Block.Text.Length;
+        if (point.Y < 0) return 0;
+        if (point.Y >= _box.ActualHeight) return len;
+        try
+        {
+            // Client coordinates start inside the box's padding (see SmoothCaret).
+            var client = new Point(Math.Max(0, point.X - _box.Padding.Left), Math.Max(0, point.Y - _box.Padding.Top));
+            return Math.Clamp(Doc.GetRangeFromPoint(client, PointOptions.ClientCoordinates).StartPosition, 0, len);
+        }
+        catch { return point.Y < _box.ActualHeight / 2 ? 0 : len; }
     }
 
     private void OnTextChanged(object sender, RoutedEventArgs e)
@@ -1163,14 +1257,45 @@ public sealed class TextBlockView : Grid, IBlockView
     private static bool IsDown(VirtualKey key) =>
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
+    /// <summary>Takes in characters the text box hasn't raised TextChanged for yet. True if there were any.</summary>
+    public bool CatchUp()
+    {
+        if (_updating || ReadDocumentText() == _lastText) return false;
+        OnTextChanged(_box, new RoutedEventArgs());
+        return true;
+    }
+
+    private static bool _waitingForFrame;
+    private static readonly System.Diagnostics.Stopwatch SinceFrame = new();
+
+    /// <summary>
+    /// Whether to ignore a key that would add or remove a block, because the page hasn't been drawn since the last one
+    /// that did. Windows hands over waiting keys before it draws, so on a long page they could pile up and leave the
+    /// window frozen until every one was done. A held key gets one block per drawn frame. Single presses always count,
+    /// except Enter on a line that's empty anyway once the window has been stuck for a second.
+    /// </summary>
+    private static bool TooFastToDraw(bool held, bool blankLine)
+    {
+        if (_waitingForFrame) return held || (blankLine && SinceFrame.ElapsedMilliseconds > 1000);
+        _waitingForFrame = true;
+        SinceFrame.Restart();
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFrame;
+        return false;
+
+        static void OnFrame(object? sender, object e)
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFrame;
+            _waitingForFrame = false;
+        }
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
         // arrive before the block has the last few characters (a fast "word" + Enter). Catch up first, or the split
         // would write the older text back and lose them.
-        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && !_updating && ReadDocumentText() != _lastText)
+        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && CatchUp())
         {
-            OnTextChanged(_box, new RoutedEventArgs());
             // A shortcut it ran ("---") can replace this block with a new one, which now has the caret.
             if (Parent is null) { e.Handled = true; return; }
         }
@@ -1180,6 +1305,9 @@ public sealed class TextBlockView : Grid, IBlockView
         var alt = IsDown(VirtualKey.Menu);
         var caret = SelectionStart;
         var text = Block.Text;
+
+        if (_host.TextSelectionKey(this, e.Key, ctrl, shift, alt)) { e.Handled = true; return; }
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.Z && !Doc.CanUndo() && _host.UndoTextJoin(this)) { e.Handled = true; return; }
 
         if (_slash?.IsOpen == true)
         {
@@ -1216,6 +1344,15 @@ public sealed class TextBlockView : Grid, IBlockView
                 case 219 when !shift && Block.IsList: Indent(-1); e.Handled = true; return;              // Ctrl+[
             }
         }
+
+        var addsOrRemovesBlock = e.Key switch
+        {
+            VirtualKey.Enter => !shift && !ctrl && Block.Type != BlockType.Code,
+            VirtualKey.Back => caret == 0 && SelectionLength == 0,
+            VirtualKey.Delete => text.Length == 0,
+            _ => false,
+        };
+        if (addsOrRemovesBlock && TooFastToDraw(e.KeyStatus.WasKeyDown, e.Key == VirtualKey.Enter && text.Length == 0)) { e.Handled = true; return; }
 
         switch (e.Key)
         {

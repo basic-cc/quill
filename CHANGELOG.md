@@ -3,8 +3,50 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
-## 2026-12-15 · Smaller default text size
+## 2026-12-25 · Smaller default text size
 - Normal text, lists and quotes now start at size 11 instead of 15. Headings, titles and code keep their sizes.
+
+## 2026-12-25 · See what's new before you update
+- The "Update available" bar has a **See what's new** link that opens the release notes on GitHub, instead of a description that got cut off.
+
+## 2026-12-24 · Steadier with lots of input
+- Handwriting is read in the background, one line at a time, and only the lines you changed. Reading it is the likely cause of a crash while writing with the pen.
+- Fixed Quill freezing for good when you deleted a blank line right below a drawing, picture or divider (with the Delete key or the block's menu).
+- Undoing pen strokes after typing above a drawing no longer replaces the wrong lines, which could lose text or show the drawing twice.
+- Holding Enter or Backspace no longer makes the window freeze while Quill catches up, and adding lines to a long page is faster.
+- Closing Quill saves first and then stops straight away, which fixes a crash on closing. The last letters typed just before closing are kept.
+- Pressing a menu item twice quickly no longer logs an error about two dialogs.
+
+## 2026-12-24 · Export imported PDF pages, with your writing
+- The … menu on an imported PDF page now has **Export this page as PDF** and **Export PDF pages**, which lets you tick the pages you want. It only lists the pages that came in with that one, even if the note has other PDFs in it.
+- Your handwriting is included, and pages keep their original size.
+- Text in imported PDFs can still be selected and searched in PDFs you export, both single pages and whole notes. This works for PDFs you import from now on; import an older one again to get it.
+- When you export a whole note, each PDF page stays on one page instead of being cut across two.
+- Resize PDF pages: press the resize button on a page and drag its corner, then choose **Apply to this page only** or **Apply to all pages**. The page stays centered and your writing scales with it. It takes the place of Trim, which is still in the right-click menu.
+- **Add page below** on a PDF page adds a blank page of the same size, for more notes. It exports along with the PDF.
+- Writing near the end of a PDF page no longer adds empty space below it.
+- The buttons on a PDF page are easy to see in dark mode too.
+- Importing a file or picking a search result while on Home now opens the note, instead of leaving you on Home.
+
+## 2026-12-24 · Page name and number in the title bar
+- The open page's name shows next to Quill at the top left.
+- The top right shows where you are, such as "Page 2 out of 5". Imported PDFs count the PDF's pages; other notes count US Letter pages, the size PDF export uses.
+- A page's title no longer sometimes wraps into a narrow column on the left.
+
+## 2026-12-21 · One click for a new page
+- The New button is now **New page** and makes a page with a single click.
+- New notebook and New folder moved to the arrow beside it, together with Import PDF and Import Markdown.
+
+## 2026-12-24 · The toolbar stays open while you write
+- The drawing toolbar no longer shrinks by itself while you write, and the setting for it is gone. You can still tap the grip to shrink it yourself.
+
+## 2026-12-21 · Shorter ⋯ menu on the toolbar
+- The toolbar's ⋯ menu now only has settings. The actions at the bottom are gone from it, but each one still has its usual place: select ink for To text and Delete, use + on the toolbar to import a PDF or Markdown into the page, and press `?` or F1 for keyboard shortcuts.
+
+## 2026-12-15 · Select text across blocks
+- Drag with the mouse or pen from one block into others to select text across all of them, like in a document.
+- Ctrl+A selects the text of the whole page, not just one block.
+- Copy, cut, delete or type over a selection that spans blocks. Ctrl+Z puts the blocks back.
 
 ## 2026-12-14 · Markdown shortcuts keep up with fast typing
 - Typing `# `, `- `, `[] `, `> ` or three backticks and carrying straight on now always turns the line into a heading, list, checklist, quote or code block. Before, a fast typist could sometimes get past the space before Quill noticed, and the line stayed plain text.
