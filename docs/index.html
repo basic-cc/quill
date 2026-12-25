@@ -797,14 +797,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
   // phones: share the link (mail, messages, AirDrop), or copy it where sharing isn't available
   const link = 'https://basic-cc.github.io/quill/';
-  document.querySelectorAll('[data-send]').forEach(button => button.addEventListener('click', async () => {
-    try {
-      if (navigator.share) return await navigator.share({ title: 'Quill for Windows', url: link });
-      await navigator.clipboard.writeText(link);
-      button.textContent = 'Link copied';
-    } catch (error) {
-      if (error.name !== 'AbortError') button.textContent = 'Type basic-cc.github.io/quill';   // AbortError: the share sheet was closed
-    }
+  const copy = button => navigator.clipboard.writeText(link)
+    .then(() => { button.textContent = 'Link copied'; }, () => { button.textContent = 'Type basic-cc.github.io/quill'; });
+  document.querySelectorAll('[data-send]').forEach(button => button.addEventListener('click', () => {
+    if (!navigator.share) return copy(button);
+    navigator.share({ title: 'Quill for Windows', url: link }).catch(error => { if (error.name !== 'AbortError') copy(button); });   // AbortError: the share sheet was closed
   }));
 
   // scroll focus: a row of cards holds while you push, then hands over to the next row
