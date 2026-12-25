@@ -4,15 +4,15 @@ using Quill.Core.Storage;
 namespace Quill.Core.Navigation;
 
 /// <summary>
-/// Turns mouse wheel movement at the window's left edge into page flips. Deliberately slow: a page takes two notches,
-/// going on into another folder takes six, and a fast spin still flips only a few pages a second.
+/// Turns mouse wheel movement at the window's left edge into page flips. A page takes one notch, going on into another
+/// folder takes three, and a fast spin is held to a pace where each page can still be seen.
 /// </summary>
 public sealed class PageFlip
 {
     /// <summary>Wheel movement needed, where one notch is 120.</summary>
-    public const int PageStep = 240, FolderStep = 720;
+    public const int PageStep = 120, FolderStep = 360;
     /// <summary>After a flip the wheel is ignored this long.</summary>
-    public const int PauseMs = 220;
+    public const int PauseMs = 150;
     /// <summary>A part-way scroll is forgotten after this long without moving.</summary>
     public const int ForgetMs = 1000;
 
