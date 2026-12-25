@@ -1083,6 +1083,7 @@ public sealed class Scenarios(StressRun run)
         Directory.CreateDirectory(dir);
         Ui.Invoke(SidebarMenuItem(title, "Export page as Markdown"));
         var export = run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Export")), TimeSpan.FromSeconds(10), "the Export button of the Markdown options");
+        run.Screenshot("markdown-options");
         Ui.Invoke(export);
         Ui.PickFolder(run, dir);
         var sw = Stopwatch.StartNew();
@@ -1094,12 +1095,34 @@ public sealed class Scenarios(StressRun run)
             {
                 if (md.EndsWith(".md") && !File.ReadAllText(md).Contains(_marker.Length > 0 ? _marker : "Stress"))
                     throw new StressFailure($"The exported Markdown ({Path.GetFileName(md)}) doesn't contain the page's text.");
+                MarkdownOptionsInDark(title);
                 return;
             }
             run.Session.EnsureAlive("Markdown export");
             Thread.Sleep(500);
         }
         throw new StressFailure("Markdown export didn't write a file within 30 s.");
+    }
+
+    /// <summary>The Markdown options in the dark theme, for the screenshot.</summary>
+    private void MarkdownOptionsInDark(string title)
+    {
+        void Relaunch(string theme)
+        {
+            run.Close();
+            LibraryCheck.SetSettings(run.Options.Data!, new Dictionary<string, string> { ["app.theme"] = theme });
+            run.Launch();
+            _writeOverText = false;
+        }
+        Relaunch("dark");
+        Ui.OpenPage(run, title);
+        Thread.Sleep(1500);
+        Ui.Invoke(SidebarMenuItem(title, "Export page as Markdown"));
+        var cancel = run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Cancel")), TimeSpan.FromSeconds(10), "the Cancel button of the Markdown options");
+        run.Screenshot("markdown-options-dark");
+        Ui.Invoke(cancel);
+        Relaunch("light");
+        Ui.OpenPage(run, title);
     }
 
     private void WaitForFile(string file, string header)
