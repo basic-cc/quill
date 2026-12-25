@@ -1001,9 +1001,6 @@ public sealed class Scenarios(StressRun run)
                 Mouse.Click(Mouse.Position);
             }
             OnWheel("click", () => ClickAt(110), () => ClickAt(-110));
-            foreach (var pace in new[] { 5, 12, 16, 20, 30, 45 }) // TEMPORARY
-                try { OnWheel($"drag-at-{pace}-ms", () => Ui.DragBy(-200, pace), () => Ui.DragBy(200, pace)); }
-                catch (StressFailure ex) { Console.WriteLine("  TEMP " + ex.Message); }
             OnWheel("drag", () => Ui.DragBy(-200), () => Ui.DragBy(200));
             PenBarOnTheLeft("wheel");
         }
