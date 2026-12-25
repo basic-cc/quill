@@ -39,6 +39,9 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
+    /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
+    private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private const double TitleFontSize = 34;
     private readonly Button _titleEditButton;
     private readonly Icon _titleEditIcon;
     private bool _editingTitle;
@@ -166,6 +169,9 @@ public sealed class PageEditor : Grid, IBlockHost
     public bool IsDirty => _dirty;
 
     public event Action<Page>? TitleChanged;
+
+    /// <summary>Another page was opened (or closed), or <see cref="PagePosition"/> may have changed.</summary>
+    public event Action? PageInfoChanged;
     /// <summary>The formatting bar's image button: the window shows a file picker and calls <see cref="InsertImageFileAsync"/>.</summary>
     public event Action<string, InfoBarSeverity>? Message;
 
@@ -223,7 +229,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _title = new TextBox
         {
             PlaceholderText = "Untitled page",
-            FontSize = 34,
+            FontSize = TitleFontSize,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
@@ -232,6 +238,9 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
         AutomationProperties.SetAutomationId(_title, "PageTitle");
+        _titleSizer.FontFamily = _title.FontFamily;
+        _title.TextChanging += (_, _) => FitTitleWidth();
+        FitTitleWidth();
         _title.TextChanged += (_, _) =>
         {
             if (_loading || _page is null) return;
@@ -308,7 +317,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
-        _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
@@ -338,6 +347,7 @@ public sealed class PageEditor : Grid, IBlockHost
         AutomationProperties.SetAutomationId(_scroll, "PageScroll");
         _scroll.ViewChanged += (_, e) =>
         {
+            PageInfoChanged?.Invoke();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
         _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
@@ -804,6 +814,23 @@ public sealed class PageEditor : Grid, IBlockHost
         _loading = false;
         _overlay.Invalidate();
         _formatBar.Update(null);
+        PageInfoChanged?.Invoke();
+        // Again once the new blocks have been laid out, for the page count.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PageInfoChanged?.Invoke());
+    }
+
+    /// <summary>The page of the note that is on screen and how many there are (see <see cref="PageLayout.PageAt"/>).</summary>
+    public (int Page, int Count) PagePosition
+    {
+        get
+        {
+            var top = _blocksPanel.ActualOffset.Y;
+            var blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
+                v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            var zoom = Math.Max(0.01, _scroll.ZoomFactor);
+            var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
+            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled);
+        }
     }
 
     /// <summary>A new, untitled page opens with its title ready to type into.</summary>
@@ -840,6 +867,18 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!_editingTitle || _title.FocusState != FocusState.Unfocused) return;
         if (_title.ContextFlyout?.IsOpen == true || _title.SelectionFlyout?.IsOpen == true) return;
         EndTitleEdit(true);
+    }
+
+    /// <summary>
+    /// Makes the title box as wide as its text, so the pencil sits right after it. Left to size itself, a wrapping text
+    /// box can keep the width of the title before it, squeezing a longer title into a narrow column.
+    /// </summary>
+    private void FitTitleWidth()
+    {
+        _titleSizer.Text = _title.Text.Length > 0 ? _title.Text : _title.PlaceholderText;
+        _titleSizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        // A little over: a text box sets its text slightly wider than a TextBlock (3% was seen), and needs room for the caret.
+        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width * 1.05) + _title.Padding.Left + _title.Padding.Right + 12);
     }
 
     private void SetTitleLocked(bool locked)
