@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Quill.Core.Import;
+using Quill.Core.Model;
 using Windows.Data.Pdf;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -10,8 +11,8 @@ using Windows.Storage.Streams;
 namespace Quill.App.Services;
 
 /// <summary>
-/// Before a PDF is imported: a dialog with a thumbnail of every page and a checkbox on each, so you can pick which
-/// pages to bring in. Also takes typed ranges ("1-3, 7").
+/// Picks PDF pages, before a PDF is imported or when pages of one are exported: a dialog with a thumbnail of every
+/// page and a checkbox on each. Also takes typed ranges ("1-3, 7").
 /// </summary>
 public static class PdfPagePicker
 {
@@ -27,7 +28,46 @@ public static class PdfPagePicker
         var pdf = await PdfDocument.LoadFromFileAsync(file);
         var count = (int)pdf.PageCount;
         if (count <= 1) return count == 1 ? new uint[] { 0 } : Array.Empty<uint>();
+        var shapes = new List<double>();
+        for (int i = 0; i < count; i++)
+        {
+            using var pg = pdf.GetPage((uint)i);
+            shapes.Add(pg.Size.Height / Math.Max(1, pg.Size.Width));
+        }
+        var picked = await ShowAsync("Import", Path.GetFileNameWithoutExtension(path), shapes, Enumerable.Range(0, count).ToList(), null, root,
+            (thumbs, ct) => RenderThumbnailsAsync(pdf, thumbs, ct));
+        return picked?.Select(i => (uint)i).ToList();
+    }
 
+    /// <summary>
+    /// Shows the picker for PDF pages already in a note, with <paramref name="current"/> ticked to start with.
+    /// <paramref name="numbers"/> are their 0-based page numbers (-1 for a blank page that was added). Returns positions in <paramref name="pages"/>, or
+    /// null if cancelled.
+    /// </summary>
+    public static Task<IReadOnlyList<int>?> PickForExportAsync(string name, IReadOnlyList<Block> pages, IReadOnlyList<int> numbers, int current, XamlRoot root) =>
+        ShowAsync("Export", name, pages.Select(b => b.ImageWidth > 0 && b.ImageHeight > 0 ? b.ImageHeight / b.ImageWidth : 1.3).ToList(), numbers, current, root,
+            (thumbs, _) =>
+            {
+                for (int i = 0; i < thumbs.Length; i++)
+                {
+                    var path = App.Library.ResolveAttachment(pages[i].ImagePath!);
+                    if (!File.Exists(path)) continue;
+                    // The size has to be set before the picture, or it's decoded at full size.
+                    var bmp = new BitmapImage { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = (int)ThumbWidth };
+                    bmp.UriSource = new Uri(path);
+                    thumbs[i].Source = bmp;
+                }
+                return Task.CompletedTask;
+            });
+
+    /// <summary>
+    /// The dialog itself, for pages of these shapes (height over width) and 0-based numbers. Every page starts ticked
+    /// unless <paramref name="only"/> says which one. Returns the chosen positions in order, or null if cancelled.
+    /// </summary>
+    private static async Task<IReadOnlyList<int>?> ShowAsync(string verb, string name, IReadOnlyList<double> shapes, IReadOnlyList<int> numbers,
+        int? only, XamlRoot root, Func<Image[], CancellationToken, Task> loadThumbnails)
+    {
+        var count = shapes.Count;
         var grid = new GridView
         {
             SelectionMode = ListViewSelectionMode.Multiple,
@@ -38,9 +78,7 @@ public static class PdfPagePicker
         var thumbs = new Image[count];
         for (int i = 0; i < count; i++)
         {
-            Windows.Foundation.Size size;
-            using (var pg = pdf.GetPage((uint)i)) size = pg.Size;
-            var h = ThumbWidth * size.Height / Math.Max(1, size.Width);
+            var h = ThumbWidth * shapes[i];
             thumbs[i] = new Image { Width = ThumbWidth, Height = Math.Min(h, ThumbWidth * 1.6), Stretch = Stretch.Uniform };
             var paper = new Border
             {
@@ -52,7 +90,7 @@ public static class PdfPagePicker
             };
             var cell = new StackPanel { Margin = new Thickness(6), Spacing = 4 };
             cell.Children.Add(paper);
-            cell.Children.Add(new TextBlock { Text = (i + 1).ToString(), HorizontalAlignment = HorizontalAlignment.Center, Foreground = Palette.TextSecondary, FontSize = 12 });
+            cell.Children.Add(new TextBlock { Text = numbers[i] < 0 ? "Added page" : (numbers[i] + 1).ToString(), HorizontalAlignment = HorizontalAlignment.Center, Foreground = Palette.TextSecondary, FontSize = 12 });
             grid.Items.Add(cell);
         }
 
@@ -76,9 +114,9 @@ public static class PdfPagePicker
 
         var dlg = new ContentDialog
         {
-            Title = $"Import “{Path.GetFileNameWithoutExtension(path)}”",
+            Title = $"{verb} “{name}”",
             Content = content,
-            PrimaryButtonText = "Import",
+            PrimaryButtonText = verb,
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = root, RequestedTheme = (root.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default,
@@ -91,7 +129,7 @@ public static class PdfPagePicker
         {
             var n = grid.SelectedItems.Count;
             status.Text = $"{n} of {count} pages selected";
-            dlg.PrimaryButtonText = n == count ? "Import all pages" : n == 1 ? "Import 1 page" : $"Import {n} pages";
+            dlg.PrimaryButtonText = n == count && count > 1 ? $"{verb} all pages" : n == 1 ? $"{verb} 1 page" : $"{verb} {n} pages";
             dlg.IsPrimaryButtonEnabled = n > 0;
         }
         List<int> Selected() => grid.SelectedItems.Select(x => grid.Items.IndexOf(x)).Where(i => i >= 0).OrderBy(i => i).ToList();
@@ -99,20 +137,21 @@ public static class PdfPagePicker
         grid.SelectionChanged += (_, _) =>
         {
             Refresh();
-            if (!syncingRange) range.Text = Selected().Count == count ? "" : PageRanges.Format(Selected());
+            if (!syncingRange) range.Text = Selected().Count == count ? "" : PageRanges.Format(Selected().Select(i => numbers[i]).Where(n => n >= 0));
         };
         all.Click += (_, _) => grid.SelectAll();
         none.Click += (_, _) => grid.SelectedItems.Clear();
         void ApplyRange()
         {
-            var pages = PageRanges.Parse(range.Text, count);
+            var pages = PageRanges.Parse(range.Text, numbers.Max() + 1);
             if (pages is null || range.Text.Trim().Length == 0) return;
             syncingRange = true;
             grid.SelectedItems.Clear();
-            foreach (var p in pages) grid.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(p, 1));
+            var at = Enumerable.Range(0, count).Where(i => pages.Contains(numbers[i])).ToList();
+            foreach (var i in at) grid.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(i, 1));
             syncingRange = false;
             Refresh();
-            if (pages.Count > 0) grid.ScrollIntoView(grid.Items[pages[0]]);
+            if (at.Count > 0) grid.ScrollIntoView(grid.Items[at[0]]);
         }
         range.TextChanged += (_, _) => { if (range.FocusState != FocusState.Unfocused) ApplyRange(); };
         range.KeyDown += (_, e) =>
@@ -123,21 +162,27 @@ public static class PdfPagePicker
         grid.Loaded += (_, _) =>
         {
             syncingRange = true;
-            grid.SelectAll();
+            if (only is { } one)
+            {
+                grid.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(one, 1));
+                grid.ScrollIntoView(grid.Items[one]);
+                if (count > 1 && numbers[one] >= 0) range.Text = PageRanges.Format([numbers[one]]);
+            }
+            else grid.SelectAll();
             syncingRange = false;
             Refresh();
         };
         Refresh();
 
-        // Render thumbnails in the background while the dialog is open.
+        // Load thumbnails in the background while the dialog is open.
         using var cts = new CancellationTokenSource();
-        var renderTask = RenderThumbnailsAsync(pdf, thumbs, cts.Token);
+        var renderTask = loadThumbnails(thumbs, cts.Token);
         var result = await Dialogs.ShowOneAsync(dlg);
         cts.Cancel();
         try { await renderTask; } catch { /* cancelled */ }
 
         if (result != ContentDialogResult.Primary) return null;
-        return Selected().Select(i => (uint)i).ToList();
+        return Selected();
     }
 
     private static async Task RenderThumbnailsAsync(PdfDocument pdf, Image[] thumbs, CancellationToken ct)

@@ -42,6 +42,10 @@ public interface IBlockHost
     void ContinueBlockDrag(PointerRoutedEventArgs e);
     /// <summary>Drops the dragged block at the marked spot.</summary>
     void EndBlockDrag();
+    /// <summary>The corner button of a PDF page being resized was pressed, dragged and let go (mouse or touch).</summary>
+    void BeginPageSizeDrag(PointerRoutedEventArgs e);
+    void ContinuePageSizeDrag(PointerRoutedEventArgs e);
+    void EndPageSizeDrag();
     /// <summary>Runs a block-level "/" command (turn into, divider, drawing area). The "/query" text is already removed.</summary>
     void ApplySlashCommand(TextBlockView view, SlashCommand command);
     /// <summary>Moves the caret to the start of the next text block, adding a paragraph if there isn't one.</summary>

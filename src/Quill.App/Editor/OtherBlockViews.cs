@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Quill.App.Ink;
 using Quill.Core.Export;
+using Quill.Core.Ink;
 using Quill.Core.Model;
 
 namespace Quill.App.Editor;
@@ -21,6 +22,7 @@ public sealed class InkBlockView : Grid, IBlockView
     private bool _canvasReleased;
     private readonly Border _frame;
     private readonly Button _expandButton;
+    private readonly Border _expandPlate;
     private readonly StackPanel _footer;
     private readonly Button _clearButton;
     private readonly Button _trimButton;
@@ -63,11 +65,34 @@ public sealed class InkBlockView : Grid, IBlockView
     /// <summary>The "Combine" bar above this drawing area: merge it into the drawing area just above.</summary>
     public event Action<InkBlockView>? CombineRequested;
 
+    /// <summary>Export the PDF page behind this area with the writing on it, or (true) choose from the pages imported with it.</summary>
+    public event Action<InkBlockView, bool>? ExportPdfRequested;
+
     /// <summary>Export the drawing as an image ("png" or "jpg").</summary>
     public event Action<InkBlockView, string>? ExportRequested;
 
-    /// <summary>Ink on a light background (an imported PDF page) keeps its real colour in dark mode.</summary>
-    public bool AdaptiveInk => _background is null;
+    /// <summary>The + on a PDF page: add a blank page below it.</summary>
+    public event Action<InkBlockView>? AddPageRequested;
+
+    /// <summary>Resize on a PDF page: show the corner button to drag.</summary>
+    public event Action<InkBlockView>? ResizeRequested;
+
+    /// <summary>The new size was accepted, for every page of the PDF (true) or only this one; or dropped (null).</summary>
+    public event Action<InkBlockView, bool?>? ResizeEnded;
+
+    /// <summary>
+    /// Ink on a light background (an imported PDF page) keeps its real colour in dark mode. Ink beside or below the
+    /// page is on the dark card, so it adapts. Takes the point where the ink starts, in block coordinates.
+    /// </summary>
+    public bool AdaptsInkAt(float x, float y) => _background is null || !PdfPageSize.Contains(Block, x, y);
+
+    /// <summary>The corner button to drag while this PDF page is being resized, otherwise null.</summary>
+    public PageSizeHandle? SizeHandle { get; private set; }
+
+    private readonly Button? _resizeButton;
+    private Border? _sizeFrame;
+    private StackPanel? _sizeButtons;
+    private readonly List<(Button Button, Action Press)> _sizeActions = new();
 
     public InkBlockView(Block block, IBlockHost host)
     {
@@ -96,8 +121,9 @@ public sealed class InkBlockView : Grid, IBlockView
                 {
                     Source = new BitmapImage(new Uri(path)),
                     Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Width = PageLayout.ContentWidth,
+                    Width = PdfPageSize.Width(block),
                     IsHitTestVisible = false,
                 };
                 Children.Add(_background);
@@ -107,43 +133,88 @@ public sealed class InkBlockView : Grid, IBlockView
         _canvas = NewCanvas();
         Children.Add(_canvas);
 
-        // A round + at the bottom edge, shown while the pointer or pen is over the area: tap it for more room.
+        // A round + at the bottom edge, shown while the pointer or pen is over the area: tap it for more room. On a PDF
+        // page it's a labelled button that adds a blank page below instead.
         _expandButton = new Button
         {
-            Content = new Icon(IconPaths.Plus, 16),
-            Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 8),
-            BorderThickness = new Thickness(1), BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+            Content = OnPaper
+                ? new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 6,
+                    Children = { new Icon(IconPaths.Plus, 14), new TextBlock { Text = "Add page below", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } },
+                }
+                : new Icon(IconPaths.Plus, 16),
+            Width = OnPaper ? double.NaN : 32, Height = 32, Padding = OnPaper ? new Thickness(12, 0, 14, 0) : new Thickness(0), CornerRadius = new CornerRadius(16),
+            BorderThickness = new Thickness(1), BorderBrush = Palette.Get(OnPaper ? "PaperPillStroke" : "CardStrokeColorDefaultBrush"),
             Background = Palette.Get("FooterButtonFill"),
+        };
+        // The button fills are see-through in dark mode, with white icons. That's lost on a white PDF page, so there the
+        // buttons get a solid plate behind them (this one, and the pill around the footer).
+        _expandPlate = new Border
+        {
+            Child = _expandButton,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(16),
+            Background = OnPaper ? Palette.Get("PaperPillFill") : null,
             Opacity = 0,
         };
-        ToolTipService.SetToolTip(_expandButton, "Make the drawing area bigger");
-        _expandButton.Click += (_, _) => ExpandRequested?.Invoke(this);
-        Children.Add(_expandButton);
+        ToolTipService.SetToolTip(_expandButton, OnPaper ? "Add a blank page below, the same size as this one" : "Make the drawing area bigger");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_expandButton, OnPaper ? "Add page below" : "Make the drawing area bigger");
+        _expandButton.Click += (_, _) => PressPlus();
+        Children.Add(_expandPlate);
 
         // Icons only; the names show as tooltips on hover.
         _selectAllButton = FooterButton(IconPaths.SquareMousePointer, null, "Select all ink in this drawing area", () => SelectAllRequested?.Invoke(this));
         _clearButton = FooterButton(IconPaths.Eraser, null, "Clear: remove all writing in this drawing area", () => ClearRequested?.Invoke(this));
         _trimButton = FooterButton(IconPaths.Trim, null, "Trim: remove the empty space above and below the writing", () => TrimRequested?.Invoke(this));
         _moreMenu = new MenuFlyout();
-        var png = new MenuFlyoutItem { Text = "Export drawing as PNG…" };
-        png.Click += (_, _) => ExportRequested?.Invoke(this, "png");
-        var jpg = new MenuFlyoutItem { Text = "Export drawing as JPEG…" };
-        jpg.Click += (_, _) => ExportRequested?.Invoke(this, "jpg");
-        _moreMenu.Items.Add(png);
-        _moreMenu.Items.Add(jpg);
+        void MoreItem(string text, Action click)
+        {
+            var item = new MenuFlyoutItem { Text = text };
+            item.Click += (_, _) => click();
+            _moreMenu.Items.Add(item);
+        }
+        if (OnPaper)
+        {
+            MoreItem("Export this page as PDF…", () => ExportPdfRequested?.Invoke(this, false));
+            MoreItem("Export PDF pages…", () => ExportPdfRequested?.Invoke(this, true));
+        }
+        else
+        {
+            MoreItem("Export drawing as PNG…", () => ExportRequested?.Invoke(this, "png"));
+            MoreItem("Export drawing as JPEG…", () => ExportRequested?.Invoke(this, "jpg"));
+        }
         _moreButton = FooterButton(IconPaths.More, null, "More", ShowMoreMenu);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_moreButton, "InkMore"); // for the UI stress tests
         (_deleteButton, _deletePill, _deleteLabel) = DeleteButton();
-        ToolTipService.SetToolTip(_moreButton, "More: export as an image");
+        ToolTipService.SetToolTip(_moreButton, OnPaper ? "More: export as PDF" : "More: export as an image");
         _footer = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             // Calm at rest in light mode but still readable (icons about 7:1), full strength on hover and in dark mode.
             Margin = new Thickness(0, 0, 8, 10), Opacity = 0.8,
-            Children = { _selectAllButton, _clearButton, _trimButton, _moreButton, _deleteButton },
+            Children = { _selectAllButton, _clearButton },
         };
+        if (OnPaper)
+        {
+            // Resize takes Trim's place.
+            _resizeButton = FooterButton(IconPaths.Scaling, null, "Resize: make the PDF page smaller or bigger", () => ResizeRequested?.Invoke(this));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_resizeButton, "Resize");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_resizeButton, "PageResize"); // for the UI stress tests
+            _footer.Children.Add(_resizeButton);
+        }
+        else _footer.Children.Add(_trimButton);
+        _footer.Children.Add(_moreButton);
+        _footer.Children.Add(_deleteButton);
+        if (OnPaper)
+        {
+            _footer.Background = Palette.Get("PaperPillFill");
+            _footer.BorderBrush = Palette.Get("PaperPillStroke");
+            _footer.BorderThickness = new Thickness(1);
+            _footer.CornerRadius = new CornerRadius(12);
+            _footer.Padding = new Thickness(4);
+        }
         _footer.PointerEntered += (_, _) => _footer.Opacity = 1;
         _footer.PointerExited += (_, _) => { if (!_deleteArmed) _footer.Opacity = FooterRestOpacity; };
         _footer.ActualThemeChanged += (_, _) => _footer.Opacity = FooterRestOpacity;
@@ -209,7 +280,7 @@ public sealed class InkBlockView : Grid, IBlockView
             catch (Exception ex) { App.Log("DpiScale failed: " + ex.Message); }
             Children.Insert(i, _canvas);
         };
-        ApplyHeight();
+        ApplyPageSize();
     }
 
     private CanvasControl NewCanvas()
@@ -234,7 +305,10 @@ public sealed class InkBlockView : Grid, IBlockView
 
     private const double CombineGap = 28;
     // Dimmed at rest in light mode only; in dark mode the icons stay at full strength so they read clearly on the dark card.
-    private double FooterRestOpacity => _footer.ActualTheme == ElementTheme.Dark ? 1.0 : 0.8;
+    private double FooterRestOpacity => OnPaper || _footer.ActualTheme == ElementTheme.Dark ? 1.0 : 0.8;
+
+    /// <summary>There's a PDF page behind this area.</summary>
+    private bool OnPaper => _background is not null;
 
     /// <summary>Shows the "Combine" bar in a gap above this drawing area.</summary>
     public void ShowCombineBar(bool show)
@@ -316,9 +390,92 @@ public sealed class InkBlockView : Grid, IBlockView
         _footer.Opacity = FooterRestOpacity;
     }
 
-    private static Button FooterButton(string icon, string? text, string tip, Action click)
+    // ---- resizing a PDF page: a corner button to drag, and buttons beside it to accept the size.
+
+    /// <summary>Shows the corner button, an outline around the page, and the Apply buttons.</summary>
+    /// <param name="severalPages">The PDF has more pages in this note, so the size can go to all of them.</param>
+    public void BeginResizeMode(bool severalPages)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { new Icon(icon, 14) } };
+        if (!OnPaper || SizeHandle is not null) return;
+        DisarmDelete();
+        _sizeFrame = new Border
+        {
+            BorderBrush = Palette.Solid(0xFF005FB8), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,
+        };
+        _sizeButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 4, Padding = new Thickness(4), CornerRadius = new CornerRadius(12),
+            Background = Palette.Get("PaperPillFill"), BorderBrush = Palette.Get("PaperPillStroke"), BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        };
+        _sizeButtons.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
+        _sizeButtons.Resources.ThemeDictionaries["Default"] = Palette.DarkToolbarButtons();
+        void Add(string? icon, string? text, string tip, bool? pages)
+        {
+            void Press() => ResizeEnded?.Invoke(this, pages);
+            var b = FooterButton(icon, text, tip, Press);
+            _sizeActions.Add((b, Press));
+            _sizeButtons.Children.Add(b);
+        }
+        Add(null, "Apply to this page only", "Keep this size on this page", false);
+        if (severalPages) Add(null, "Apply to all pages", "Give every page of this PDF this size", true);
+        Add(IconPaths.Close, null, "Cancel: go back to the size it was (Esc)", null);
+        SizeHandle = new PageSizeHandle(_host) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+        Children.Add(_sizeFrame);
+        Children.Add(_sizeButtons);
+        Children.Add(SizeHandle);
+        _footer.Visibility = _expandPlate.Visibility = Visibility.Collapsed;
+        ApplyPageSize();
+    }
+
+    public void EndResizeMode()
+    {
+        if (SizeHandle is null) return;
+        foreach (var el in new UIElement?[] { _sizeFrame, _sizeButtons, SizeHandle }) if (el is not null) Children.Remove(el);
+        _sizeFrame = null;
+        _sizeButtons = null;
+        _sizeActions.Clear();
+        SizeHandle = null;
+        _footer.Visibility = _expandPlate.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Lays the page and its buttons out at the size the block says, after that changed.</summary>
+    public void ApplyPageSize()
+    {
+        if (_background is not null)
+        {
+            double width = PdfPageSize.Width(Block), edge = PdfPageSize.Left(Block), height = PdfPageSize.Height(Block);
+            _background.Width = width;
+            // The card is only as wide as the page, so nothing shows beside a smaller one.
+            _frame.HorizontalAlignment = HorizontalAlignment.Center;
+            _frame.Width = width;
+            Handle.Margin = new Thickness(edge - 28, 4, 0, 0);
+            _footer.Margin = new Thickness(0, 0, edge + 8, 10);
+            // On a narrow page the + would sit under the footer's buttons, so it goes above them.
+            _expandPlate.Margin = new Thickness(0, 0, 0, width < 560 ? 54 : 8);
+            if (SizeHandle is not null && _sizeFrame is not null && _sizeButtons is not null)
+            {
+                _sizeFrame.Width = width;
+                _sizeFrame.Height = height;
+                SizeHandle.Margin = new Thickness(0, Math.Max(0, height - PageSizeHandle.Size - 6), edge + 6, 0);
+                _sizeButtons.Margin = new Thickness(0, Math.Max(0, height - PageSizeHandle.Size - 4), edge + PageSizeHandle.Size + 14, 0);
+            }
+        }
+        ApplyHeight();
+    }
+
+    /// <summary>The + at the bottom: a page below on a PDF, more room otherwise.</summary>
+    private void PressPlus()
+    {
+        if (OnPaper) AddPageRequested?.Invoke(this);
+        else ExpandRequested?.Invoke(this);
+    }
+
+    private static Button FooterButton(string? icon, string? text, string tip, Action click)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        if (icon is not null) content.Children.Add(new Icon(icon, 14));
         if (text is not null) content.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         var b = new Button
         {
@@ -327,6 +484,7 @@ public sealed class InkBlockView : Grid, IBlockView
             Background = Palette.Get("FooterButtonFill"),
         };
         ToolTipService.SetToolTip(b, tip);
+        if (text is not null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, text);
         b.Click += (_, _) => click();
         return b;
     }
@@ -344,21 +502,27 @@ public sealed class InkBlockView : Grid, IBlockView
     /// </summary>
     public Action? FooterActionAt(Windows.Foundation.Point p)
     {
+        if (SizeHandle is not null) // being resized: only these buttons show
+        {
+            foreach (var (button, press) in _sizeActions) if (Hit(button, p)) return press;
+            return null;
+        }
         if (Hit(_clearButton, p)) return () => ClearRequested?.Invoke(this);
-        if (Hit(_trimButton, p)) return () => TrimRequested?.Invoke(this);
+        if (_resizeButton is not null && Hit(_resizeButton, p)) return () => ResizeRequested?.Invoke(this);
+        if (!OnPaper && Hit(_trimButton, p)) return () => TrimRequested?.Invoke(this);
         if (Hit(_selectAllButton, p)) return () => SelectAllRequested?.Invoke(this);
         if (Hit(_moreButton, p)) return ShowMoreMenu;
         if (Hit(_deleteButton, p)) return PressDelete;
         if (Hit(_combineButton, p)) return () => CombineRequested?.Invoke(this);
-        if (Hit(_expandButton, p)) return () => ExpandRequested?.Invoke(this);
+        if (_expandPlate.Visibility == Visibility.Visible && Hit(_expandButton, p)) return PressPlus;
+        if (OnPaper && Hit(_footer, p)) return () => { }; // between the buttons: ink there would be hidden by the pill
         return null;
     }
 
     /// <summary>Shows the + while the pointer or pen is over this area (the editor reports pen hover).</summary>
-    public void SetHovered(bool hovered) => _expandButton.Opacity = hovered ? 1 : 0;
+    public void SetHovered(bool hovered) => _expandPlate.Opacity = hovered ? 1 : 0;
 
-    private double BackgroundHeight =>
-        Block.ImageWidth > 0 ? PageLayout.ContentWidth * Block.ImageHeight / Block.ImageWidth : 0;
+    private double BackgroundHeight => PdfPageSize.Height(Block);
 
     public void SetHeight(double h)
     {
@@ -425,6 +589,13 @@ public sealed class InkBlockView : Grid, IBlockView
     /// <summary>Makes room below the lowest stroke so you can keep writing.</summary>
     public void GrowToFit(double padding = 140)
     {
+        if (OnPaper)
+        {
+            // A PDF page is as long as it is; only ink that runs off its end needs more.
+            var bottom = Core.Ink.InkGeometry.MaxY(Block.Strokes);
+            if (bottom > Math.Max(Block.Height, BackgroundHeight)) SetHeight(bottom + 16);
+            return;
+        }
         var needed = Core.Ink.InkGeometry.MaxY(Block.Strokes) + 40;
         if (needed > Block.Height - 40)
         {
@@ -450,7 +621,7 @@ public sealed class InkBlockView : Grid, IBlockView
                 halo.Tool = StrokeTool.Pen;
                 InkRenderer.DrawStroke(ds, halo, adaptive: false);
             }
-            InkRenderer.DrawStroke(ds, s, adaptive: AdaptiveInk);
+            InkRenderer.DrawStroke(ds, s, adaptive: s.Points.Count == 0 || AdaptsInkAt(s.Points[0].X, s.Points[0].Y));
         }
     }
 }

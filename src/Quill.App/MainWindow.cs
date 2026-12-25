@@ -46,6 +46,8 @@ public sealed class MainWindow : Window
 
     private readonly Grid _root = new();
     private readonly TitleBar _titleBar;
+    /// <summary>"Page 2 out of 5" at the right of the title bar, while a page is open.</summary>
+    private readonly TextBlock _pagePosition = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0), Visibility = Visibility.Collapsed };
     private readonly Button _popOutButton;
     private readonly Grid _sidebar;
     private readonly NavTree _tree = new();
@@ -62,8 +64,7 @@ public sealed class MainWindow : Window
     private readonly Dialogs _dialogs;
     private readonly DispatcherQueueTimer _backupTimer;
     private readonly DispatcherQueueTimer _infoTimer;
-    private readonly DispatcherQueueTimer _newClickTimer;
-    private readonly MenuFlyout _newMenu = new() { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
+    private long _lastNewClick = long.MinValue / 2;
     private readonly Button _newButton;
     private string? _currentSectionId;
     private string? _currentNotebookId;
@@ -85,6 +86,8 @@ public sealed class MainWindow : Window
 
         _editor = new PageEditor(new InkToolState(App.Library.Store));
         _editor.TitleChanged += p => _tree.UpdateTitle(p.Id, p.Title);
+        _editor.TitleChanged += _ => UpdateTitleBar();
+        _editor.PageInfoChanged += UpdateTitleBar;
         _editor.Message += ShowMessage;
 
         _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
@@ -123,7 +126,11 @@ public sealed class MainWindow : Window
             IsPaneToggleButtonVisible = true,
             IsBackButtonVisible = false,
             Height = 48,
+            RightHeader = _pagePosition,
         };
+        _titleBar.Resources["TitleBarTitleMargin"] = new Thickness(0, 0, 24, 0); // between "Quill" and the page's name (8 by default)
+        _pagePosition.Foreground = Palette.TextSecondary;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_pagePosition, "PagePosition");
         _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(_titleBar);
@@ -147,47 +154,41 @@ public sealed class MainWindow : Window
         _tree.CollapsedChanged += SaveCollapsed;
         _tree.Collapsed.UnionWith((App.Library.Store.GetSetting("ui.collapsed") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
 
-        // One "New" button: double-click makes a page, a single click offers page / notebook / folder.
+        // "New page" makes a page; the arrow joined to it offers a notebook, a folder or an import.
         _newButton = new Button
         {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "New" } } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "\uE710", FontSize = 14 }, new TextBlock { Text = "New page" } } },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(4, 0, 0, 4),
         };
-        ToolTipService.SetToolTip(_newButton, "New page (double-click), notebook or folder");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_newButton, "NewButton");
-        AddItem(_newMenu, "New page", "", async () => await NewPageAsync()).KeyboardAcceleratorTextOverride = "Double-click";
-        AddItem(_newMenu, "New notebook", "", async () => await NewNotebookAsync());
-        AddItem(_newMenu, "New folder", "", async () => await NewSectionAsync(null));
-        var dq = DispatcherQueue.GetForCurrentThread();
-        _newClickTimer = dq.CreateTimer();
-        _newClickTimer.Interval = TimeSpan.FromMilliseconds(260);
-        _newClickTimer.IsRepeating = false;
-        _newClickTimer.Tick += (_, _) => _newMenu.ShowAt(_newButton);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_newButton, "New page");
         _newButton.Click += async (_, _) =>
         {
-            if (_newClickTimer.IsRunning)
-            {
-                _newClickTimer.Stop();
-                _newMenu.Hide();
-                await NewPageAsync();
-            }
-            else _newClickTimer.Start();
+            // Double-clicking used to be the way to make a page: don't make two.
+            var now = Environment.TickCount64;
+            var repeat = now - _lastNewClick < 400;
+            _lastNewClick = now;
+            if (!repeat) await NewPageAsync();
         };
 
-        // Dropdown arrow joined to New: import a PDF or Markdown file as new pages.
-        _newButton.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        var importMenu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
-        AddItem(importMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
-        AddItem(importMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
-        var importButton = new Button
+        var newMenu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
+        AddItem(newMenu, "New notebook", "\uE82D", async () => await NewNotebookAsync());
+        AddItem(newMenu, "New folder", "\uE8F4", async () => await NewSectionAsync(null));
+        newMenu.Items.Add(new MenuFlyoutSeparator());
+        AddItem(newMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
+        AddItem(newMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
+        var newMenuButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE70D", FontSize = 10 },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             CornerRadius = new CornerRadius(0, 4, 4, 0), Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(1, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Stretch, Flyout = importMenu,
+            VerticalAlignment = VerticalAlignment.Stretch, Flyout = newMenu,
         };
-        ToolTipService.SetToolTip(importButton, "Import PDF or Markdown");
+        ToolTipService.SetToolTip(newMenuButton, "New notebook or folder, import");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(newMenuButton, "NewMenuButton");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(newMenuButton, "New notebook or folder, import");
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
@@ -201,7 +202,7 @@ public sealed class MainWindow : Window
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         newGroup.Children.Add(_newButton);
-        newGroup.Children.Add(importButton); Grid.SetColumn(importButton, 1);
+        newGroup.Children.Add(newMenuButton); Grid.SetColumn(newMenuButton, 1);
         commands.Children.Add(newGroup);
         commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 1);
 
@@ -262,6 +263,7 @@ public sealed class MainWindow : Window
         UpdateCaptionButtonColors();
         if (App.Library.Store.GetSetting(SidebarSetting) == "0") SetSidebarOpen(false, animate: false);
 
+        var dq = DispatcherQueue.GetForCurrentThread();
         _infoTimer = dq.CreateTimer();
         _infoTimer.Interval = TimeSpan.FromSeconds(7);
         _infoTimer.IsRepeating = false;
@@ -353,6 +355,7 @@ public sealed class MainWindow : Window
         ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? (_backView == View.Home ? "Back to Home" : "Back to the page") : "Pop out the notebook explorer");
         _homeRow.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
         if (view == View.Home) _home.Refresh();
+        UpdateTitleBar();
 
         FrameworkElement shown = view switch { View.Home => _home, View.Explorer => _explorer, View.Settings => _settings, _ => _editor };
         if (view == View.Explorer)
@@ -364,6 +367,20 @@ public sealed class MainWindow : Window
         }
         if (view == View.Settings) _settings.Refresh();
         if (animate) Animate(shown, fromX: 0, fromY: 24);
+    }
+
+    /// <summary>The open page's name beside "Quill", and where you are in it at the right. Only while the page is showing.</summary>
+    private void UpdateTitleBar()
+    {
+        var page = _view == View.Editor ? _editor.Page : null;
+        var name = page?.DisplayTitle ?? "";
+        if (name.Length > 60) name = name[..59].TrimEnd() + "…"; // leave room for the window buttons
+        if (_titleBar.Subtitle != name) _titleBar.Subtitle = name;
+        _pagePosition.Visibility = page is null ? Visibility.Collapsed : Visibility.Visible;
+        if (page is null) return;
+        var (n, count) = _editor.PagePosition;
+        var text = $"Page {n} out of {count}";
+        if (_pagePosition.Text != text) _pagePosition.Text = text;
     }
 
     private void SetSidebarOpen(bool open, bool animate = true)
@@ -571,7 +588,7 @@ public sealed class MainWindow : Window
         Add(BlockType.Heading2, "Shortcuts");
         Add(BlockType.Bullet, "Start a line with # , ## or ### for headings, - for bullets, 1. for numbers, [] for a checklist, > for a quote, ``` for code, --- for a divider.");
         Add(BlockType.Bullet, "Flip the pen to erase. Hold the pen button to lasso, then choose Convert to text.");
-        Add(BlockType.Bullet, "Click New for a notebook or folder; double-click it for a new page straight away.");
+        Add(BlockType.Bullet, "Click New page to start a page. The arrow beside it makes a notebook or folder, or imports a PDF or Markdown file.");
         Add(BlockType.Bullet, "Your notebooks are real folders in Documents\\Quill. Right-click anything and choose Open file location.");
         Add(BlockType.Checklist, "Try ticking this box");
         page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Ink, Height = 260 });
@@ -996,6 +1013,7 @@ public sealed class MainWindow : Window
                   ?? App.Library.Store.Search(args.QueryText, 1).Select(r => new SearchHit(r)).FirstOrDefault();
         if (hit is null) return;
         OpenPage(hit.Result.PageId);
+        ShowView(View.Editor);
         sender.Text = "";
         sender.ItemsSource = null;
     }
@@ -1015,7 +1033,7 @@ public sealed class MainWindow : Window
             catch (Exception ex) { ShowMessage($"Couldn't import {Path.GetFileName(f)}: {ex.Message}", InfoBarSeverity.Error); }
         }
         BuildTree();
-        if (last is not null) OpenPage(last.Id);
+        if (last is not null) { OpenPage(last.Id); ShowView(View.Editor); }
         ShowMessage($"Imported {files.Count} file(s).");
     }
 
@@ -1038,6 +1056,7 @@ public sealed class MainWindow : Window
             var page = await PdfImporter.ImportAsync(files[0], section, pages);
             BuildTree();
             OpenPage(page.Id);
+            ShowView(View.Editor);
             ShowMessage($"Imported {page.Blocks.Count} PDF page(s). Write on them with your pen.");
         }
         catch (Exception ex)
@@ -1281,6 +1300,7 @@ public sealed class MainWindow : Window
                     $"Your current folder, {current}, is left as it is. Delete it yourself once you've checked everything is there.",
                     "Move and restart"))
                 return;
+            _editor.CancelPageResize();
             _editor.Save();
             _editor.FlushPreview();
             try

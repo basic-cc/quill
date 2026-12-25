@@ -33,12 +33,15 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class PageEditor : Grid, IBlockHost
 {
-    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge }
+    private enum Gesture { None, Stroke, Shape, Erase, Lasso, MoveSelection, Resize, Rotate, BlockDrag, AreaEdge, PageSize }
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
+    /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
+    private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private const double TitleFontSize = 34;
     private readonly Button _titleEditButton;
     private readonly Icon _titleEditIcon;
     private bool _editingTitle;
@@ -167,6 +170,9 @@ public sealed class PageEditor : Grid, IBlockHost
     public bool IsDirty => _dirty;
 
     public event Action<Page>? TitleChanged;
+
+    /// <summary>Another page was opened (or closed), or <see cref="PagePosition"/> may have changed.</summary>
+    public event Action? PageInfoChanged;
     /// <summary>The formatting bar's image button: the window shows a file picker and calls <see cref="InsertImageFileAsync"/>.</summary>
     public event Action<string, InfoBarSeverity>? Message;
 
@@ -224,7 +230,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _title = new TextBox
         {
             PlaceholderText = "Untitled page",
-            FontSize = 34,
+            FontSize = TitleFontSize,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
@@ -233,6 +239,9 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
         AutomationProperties.SetAutomationId(_title, "PageTitle");
+        _titleSizer.FontFamily = _title.FontFamily;
+        _title.TextChanging += (_, _) => FitTitleWidth();
+        FitTitleWidth();
         _title.TextChanged += (_, _) =>
         {
             if (_loading || _page is null) return;
@@ -297,7 +306,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _blocksPanel = new StackPanel { Spacing = 0 };
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
         _blocksPanel.LayoutUpdated += (_, _) => ReconcileInk();
-        _bottomSpacer = new Border { Height = 420, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
         _column = new Grid { Width = PageLayout.ContentWidth, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(0, 12, 0, 0) };
@@ -309,7 +318,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
-        _column.SizeChanged += (_, _) => _overlay?.Invalidate();
+        _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
         _column.BringIntoViewRequested += (_, a) =>
@@ -339,6 +348,7 @@ public sealed class PageEditor : Grid, IBlockHost
         AutomationProperties.SetAutomationId(_scroll, "PageScroll");
         _scroll.ViewChanged += (_, e) =>
         {
+            PageInfoChanged?.Invoke();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
         _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
@@ -510,10 +520,11 @@ public sealed class PageEditor : Grid, IBlockHost
         Loaded += (_, _) => ApplyInkTheme();
 
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => Undo.Undo());
+        Undo.Unfinished = CancelPageResize;
         AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => Undo.Redo());
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => Undo.Redo());
         AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, DeleteSelection, onlyWithSelection: true);
-        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, ClearSelection, onlyWithSelection: true);
+        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (_pageResize is not null) CancelPageResize(); else ClearSelection(); }, onlyWithSelection: true);
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, CopySelection, onlyWithSelection: true);
         AddAccelerator(VirtualKey.X, VirtualKeyModifiers.Control, () => { CopySelection(); DeleteSelection(); }, onlyWithSelection: true);
         AddAccelerator(VirtualKey.V, VirtualKeyModifiers.Control, () => _ = PasteAsync());
@@ -668,7 +679,7 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             // Let text boxes keep their own undo/copy/paste.
             if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or RichEditBox) { args.Handled = false; return; }
-            if (onlyWithSelection && _selection.Count == 0) { args.Handled = false; return; }
+            if (onlyWithSelection && _selection.Count == 0 && !(key == VirtualKey.Escape && _pageResize is not null)) { args.Handled = false; return; }
             action();
             args.Handled = true;
         };
@@ -766,6 +777,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void LoadPage(Page? page)
     {
         _inkLayoutTimer.Stop();
+        CancelPageResize();
         Save();
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
@@ -810,6 +822,23 @@ public sealed class PageEditor : Grid, IBlockHost
         _loading = false;
         _overlay.Invalidate();
         _formatBar.Update(null);
+        PageInfoChanged?.Invoke();
+        // Again once the new blocks have been laid out, for the page count.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PageInfoChanged?.Invoke());
+    }
+
+    /// <summary>The page of the note that is on screen and how many there are (see <see cref="PageLayout.PageAt"/>).</summary>
+    public (int Page, int Count) PagePosition
+    {
+        get
+        {
+            var top = _blocksPanel.ActualOffset.Y;
+            var blocks = _views.Select(v => (top + (double)v.Element.ActualOffset.Y, v.Element.ActualHeight,
+                v.Block is { Type: BlockType.Ink, ImagePath: not null })).ToList();
+            var zoom = Math.Max(0.01, _scroll.ZoomFactor);
+            var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
+            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled);
+        }
     }
 
     /// <summary>A new, untitled page opens with its title ready to type into.</summary>
@@ -846,6 +875,18 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!_editingTitle || _title.FocusState != FocusState.Unfocused) return;
         if (_title.ContextFlyout?.IsOpen == true || _title.SelectionFlyout?.IsOpen == true) return;
         EndTitleEdit(true);
+    }
+
+    /// <summary>
+    /// Makes the title box as wide as its text, so the pencil sits right after it. Left to size itself, a wrapping text
+    /// box can keep the width of the title before it, squeezing a longer title into a narrow column.
+    /// </summary>
+    private void FitTitleWidth()
+    {
+        _titleSizer.Text = _title.Text.Length > 0 ? _title.Text : _title.PlaceholderText;
+        _titleSizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        // A little over: a text box sets its text slightly wider than a TextBlock (3% was seen), and needs room for the caret.
+        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width * 1.05) + _title.Padding.Left + _title.Padding.Right + 12);
     }
 
     private void SetTitleLocked(bool locked)
@@ -1019,6 +1060,7 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>For closing the app: saves, then stops everything that would touch the library later.</summary>
     public void Shutdown()
     {
+        CancelPageResize();
         FocusedText?.CatchUp(); // the last letters, typed just before closing
         Save();
         FlushPreview();
@@ -1058,6 +1100,10 @@ public sealed class PageEditor : Grid, IBlockHost
         v.SelectAllRequested += SelectAllIn;
         v.CombineRequested += CombineWithAbove;
         v.ExpandRequested += ExpandInk;
+        v.AddPageRequested += AddPdfPage;
+        v.ResizeRequested += BeginPageResize;
+        v.ResizeEnded += (_, pages) => { if (pages is { } all) ApplyPageResize(all); else CancelPageResize(); };
+        v.ExportPdfRequested += (view, choose) => _ = ExportPdfPagesAsync(view, choose);
         v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
         return v;
     }
@@ -1137,6 +1183,207 @@ public sealed class PageEditor : Grid, IBlockHost
         Set(newH);
         Undo.Push(() => Set(oldH), () => Set(newH));
         FocusInk();
+    }
+
+    /// <summary>
+    /// Saves the PDF page behind a drawing area as a PDF with the writing on it; with <paramref name="choose"/>, you
+    /// first pick which of the pages that were imported together with it.
+    /// </summary>
+    private async Task ExportPdfPagesAsync(InkBlockView ink, bool choose)
+    {
+        if (_page is not { } page || App.Window is null) return;
+        try
+        {
+            SaveInkLayout();
+            // A copy, so writing on while the file is being made can't get in its way.
+            var copy = new Page
+            {
+                Id = page.Id, Title = page.Title,
+                Blocks = _views.Select(v => v.Block.Clone(newId: false)).ToList(),
+                Annotations = page.Annotations.Select(s => s.Clone()).ToList(),
+            };
+            var clicked = copy.Blocks.First(b => b.Id == ink.Block.Id);
+            var group = Core.Import.PdfGroups.SameImport(copy.Blocks, clicked);
+            var source = string.IsNullOrWhiteSpace(clicked.PdfName) ? page.DisplayTitle : clicked.PdfName;
+            // The PDF's own page numbers, or 1, 2, 3… for pages imported before those were kept.
+            // Blank pages added in between have none (-1).
+            var legacy = 0;
+            var numbers = group.Select(b => b.PdfBlank ? -1 : b.PdfPath is null ? legacy++ : b.PdfPage).ToList();
+            IReadOnlyList<int> picked = [group.IndexOf(clicked)];
+            if (choose)
+            {
+                if (await Services.PdfPagePicker.PickForExportAsync(source, group, numbers, picked[0], XamlRoot) is not { } chosen) return;
+                picked = chosen;
+            }
+            var which = Core.Import.PageRanges.Format(picked.Select(i => numbers[i]).Where(n => n >= 0));
+            var name = which.Length == 0 ? $"{source} added page" : picked.Count == 1 ? $"{source} page {which}" : which.Length <= 40 ? $"{source} pages {which}" : $"{source} pages";
+            var file = await new Services.Dialogs(App.Window).PickSaveFileAsync(MarkdownExporter.SafeFileName(name), "PDF document", ".pdf");
+            if (file is null) return;
+            Message?.Invoke("Exporting PDF…", InfoBarSeverity.Informational);
+            await Task.Run(() => new PdfExporter(App.Library).ExportPdfPages(copy, picked.Select(i => group[i]).ToList(), file, name));
+            Message?.Invoke($"Saved {Path.GetFileName(file)}.", InfoBarSeverity.Success);
+            // UI tests (QUILL_UI_TEST=1) check the file instead: a PDF viewer opening would take the focus.
+            if (Environment.GetEnvironmentVariable("QUILL_UI_TEST") != "1")
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = file, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            App.Log("PDF page export failed: " + ex);
+            Message?.Invoke("PDF export failed: " + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    // =====================================================================================  resizing and adding PDF pages
+
+    private const double SpacerHeight = 420;
+
+    /// <summary>The PDF page showing its corner button. Its new size isn't final until one of the Apply buttons is pressed.</summary>
+    private PdfPageResize? _pageResize;
+    /// <summary>Where the corner button was grabbed, and the page's width and height then.</summary>
+    private (Point From, double Width, double Height)? _pageSizeDrag;
+
+    private void BeginPageResize(InkBlockView view)
+    {
+        CancelPageResize();
+        ClearSelection();
+        if (NewPageResize(view.Block) is not { } resize) return;
+        _pageResize = resize;
+        view.BeginResizeMode(PdfPagesWith(view.Block).Count > 1);
+        FocusInk();
+    }
+
+    /// <summary>The blocks of the PDF pages that came in with this one (itself included).</summary>
+    private List<Block> PdfPagesWith(Block block) => Core.Import.PdfGroups.SameImport(_views.Select(v => v.Block).ToList(), block);
+
+    private bool OnPageSizeHandle(Point p) =>
+        _pageResize is { } m && ViewFor(m.Block) is InkBlockView { SizeHandle: { ActualWidth: > 0 } h } && BoundsInColumn(h).Contains(p);
+
+    /// <summary>
+    /// A drawing area's top left corner in the column, by the layout the write-over ink matches now: the blocks may not
+    /// have been laid out again yet after the last change.
+    /// </summary>
+    private (float X, float Y) AreaOrigin(InkBlockView view)
+    {
+        foreach (var a in _inkAnchors.Layout ?? [])
+            if (a.Id == view.Block.Id) return ((float)view.Margin.Left, (float)(a.Slot.Top + view.Margin.Top));
+        var r = BoundsInColumn(view);
+        return ((float)r.Left, (float)r.Top);
+    }
+
+    /// <summary>Takes note of a PDF page's size and the ink on it, ready to resize.</summary>
+    private PdfPageResize? NewPageResize(Block block)
+    {
+        if (_page is null || ViewFor(block) is not InkBlockView view || PdfPageSize.Height(block) <= 0) return null;
+        ReconcileInk();
+        var (x, y) = AreaOrigin(view);
+        var paper = new RectF(x + (float)PdfPageSize.Left(block), y, (float)PdfPageSize.Width(block), (float)PdfPageSize.Height(block));
+        return new PdfPageResize(block, _page.Annotations.Where(s => InkGeometry.IsMostlyInside(s, paper)), x, y);
+    }
+
+    /// <summary>Shows a PDF page <paramref name="width"/> DIPs wide, or as it was before the resize when null.</summary>
+    private void SetPageWidth(PdfPageResize resize, double? width)
+    {
+        if (ViewFor(resize.Block) is not InkBlockView view) return;
+        ReconcileInk();
+        var (x, y) = AreaOrigin(view);
+        if (width is { } w) resize.Apply(w, x, y);
+        else resize.Revert(x, y);
+        view.ApplyPageSize();
+        _overlay.Invalidate();
+    }
+
+    public void BeginPageSizeDrag(PointerRoutedEventArgs e) => BeginPageSizeDrag(e.GetCurrentPoint(_column).Position);
+
+    private void BeginPageSizeDrag(Point at)
+    {
+        if (_pageResize is { } m) _pageSizeDrag = (at, PdfPageSize.Width(m.Block), PdfPageSize.Height(m.Block));
+    }
+
+    public void ContinuePageSizeDrag(PointerRoutedEventArgs e) => ContinuePageSizeDrag(e.GetCurrentPoint(_column).Position);
+
+    private void ContinuePageSizeDrag(Point at)
+    {
+        if (_pageResize is not { } m || _pageSizeDrag is not { } d) return;
+        // The page stays centered, so its corner moves half as far sideways as its width changes. The proportions stay
+        // too: follow whichever direction the pointer went furthest in.
+        double dx = 2 * (at.X - d.From.X) / d.Width, dy = (at.Y - d.From.Y) / d.Height;
+        SetPageWidth(m, d.Width * (1 + (Math.Abs(dx) >= Math.Abs(dy) ? dx : dy)));
+        // Keep the note as long as it was while the page shrinks: near its end it would otherwise scroll up under the
+        // pointer, which would shrink the page further.
+        _bottomSpacer.Height = SpacerHeight + Math.Max(0, d.Height - PdfPageSize.Height(m.Block));
+    }
+
+    public void EndPageSizeDrag()
+    {
+        if (_pageSizeDrag is null) return;
+        _pageSizeDrag = null;
+        _bottomSpacer.Height = SpacerHeight;
+    }
+
+    /// <summary>Keeps the new size, on this page or on every page of its PDF. One undo step.</summary>
+    private void ApplyPageResize(bool all)
+    {
+        if (EndPageResizeMode() is not { } resize) return;
+        var width = PdfPageSize.Width(resize.Block);
+        var pages = new List<PdfPageResize>();
+        if (Math.Abs(width - resize.StartWidth) >= 0.5) pages.Add(resize);
+        else SetPageWidth(resize, null);
+        if (all)
+            pages.AddRange(PdfPagesWith(resize.Block)
+                .Where(b => b.Id != resize.Block.Id && Math.Abs(PdfPageSize.Width(b) - width) >= 0.5)
+                .Select(NewPageResize).OfType<PdfPageResize>());
+        if (pages.Count == 0) return;
+        void Set(bool apply)
+        {
+            ClearSelection();
+            foreach (var p in pages) SetPageWidth(p, apply ? width : null);
+            MarkDirty();
+        }
+        Set(true);
+        Undo.Push(() => Set(false), () => Set(true));
+    }
+
+    /// <summary>Drops a resize that hasn't been applied: back to the size the page had. False if there's none.</summary>
+    public bool CancelPageResize()
+    {
+        if (EndPageResizeMode() is not { } resize) return false;
+        SetPageWidth(resize, null);
+        MarkDirty();
+        return true;
+    }
+
+    private PdfPageResize? EndPageResizeMode()
+    {
+        if (_pageResize is not { } resize) return null;
+        _pageResize = null;
+        _pageSizeDrag = null;
+        _bottomSpacer.Height = SpacerHeight;
+        (ViewFor(resize.Block) as InkBlockView)?.EndResizeMode();
+        return resize;
+    }
+
+    /// <summary>The + on a PDF page: a blank page of the same size below it.</summary>
+    private void AddPdfPage(InkBlockView above)
+    {
+        var at = IndexOf(above) + 1;
+        if (at <= 0) return;
+        ClearSelection();
+        Block page;
+        try { page = Core.Import.PdfGroups.NewBlankPage(App.Library, above.Block); }
+        catch (Exception ex)
+        {
+            App.Log("Adding a page failed: " + ex);
+            Message?.Invoke("Couldn't add a page: " + ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        var view = (InkBlockView)InsertBlockAt(at, page);
+        Undo.Push(() => { if (ViewFor(page) is { } v) DeleteBlockWithInk(v); },
+                  () => InsertBlockAt(Math.Min(at, _views.Count), page));
+        FocusInk();
+        // Bring the top of it into view, so it's clear that something was added.
+        _blocksPanel.UpdateLayout();
+        var top = view.TransformToVisual(_scroll).TransformPoint(new Point(0, 0)).Y;
+        if (top > _scroll.ViewportHeight * 0.6) _scroll.ChangeView(null, _scroll.VerticalOffset + top - _scroll.ViewportHeight * 0.4, null);
     }
 
     /// <summary>Saves a drawing area as an image (ink in its real colours, cropped to the drawing).</summary>
@@ -2120,6 +2367,16 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
 
         // Buttons and grips inside the page: the pen lands on this input layer, not on them, so route it by hand.
+        if (_pageResize is not null)
+        {
+            e.Handled = true;
+            // Until the size is applied or dropped, only the buttons take the pen: ink would shift with the page.
+            if (!OnPageSizeHandle(pp.Position)) { FooterActionAt(p)?.Invoke(); return; }
+            Capture(e, pp);
+            _gesture = Gesture.PageSize;
+            BeginPageSizeDrag(pp.Position);
+            return;
+        }
         if (PenAreaEdgeAt(p) is { } edgeTop)
         {
             Capture(e, pp);
@@ -2208,6 +2465,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
         if (FooterActionAt(p) is not null) return; // their own buttons handle mouse and touch
         if (IsInGrip(e.OriginalSource)) return;   // a block's grip drags the block itself
+        if (_pageResize is not null) return;      // no moving ink around while its page is being resized
 
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {
@@ -2576,9 +2834,8 @@ public sealed class PageEditor : Grid, IBlockHost
         if (Tools.WriteOverText) return false;
         foreach (var v in _views.OfType<InkBlockView>())
         {
-            if (v.AdaptiveInk) continue;
             var r = BoundsInColumn(v);
-            if (p.Y >= r.Top && p.Y <= r.Bottom) return true;
+            if (p.Y >= r.Top && p.Y <= r.Bottom) return !v.AdaptsInkAt((float)(p.X - r.Left), (float)(p.Y - r.Top));
         }
         return false;
     }
@@ -2589,6 +2846,11 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_gesture == Gesture.AreaEdge)
         {
             DragAreaEdge(e.GetCurrentPoint(_column).Position.Y);
+            return;
+        }
+        if (_gesture == Gesture.PageSize)
+        {
+            ContinuePageSizeDrag(e.GetCurrentPoint(_column).Position);
             return;
         }
         if (_gesture == Gesture.BlockDrag)
@@ -3098,6 +3360,9 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             case Gesture.AreaEdge:
                 EndAreaEdge();
+                break;
+            case Gesture.PageSize:
+                EndPageSizeDrag();
                 break;
             case Gesture.BlockDrag:
                 if (_penGripMoved) EndBlockDrag();

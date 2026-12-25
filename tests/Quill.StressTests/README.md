@@ -36,7 +36,7 @@ Scripted scenarios, each round:
 
 | Name | What |
 | --- | --- |
-| `create-page` | New page (New button, double-click or menu), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
+| `create-page` | New page button and the menu beside it (notebook, folder, imports), title, text with `#` heading, bullets, checklist, quote and a ```` ``` ```` code block |
 | `recognition` | Reads handwriting for a minute with Quill's own reader on a busy PC, in a process of its own; it must not crash |
 | `fast-enter` | Type lines with Enter right after the last key, like a fast typist; every line must be saved |
 | `pen-writing` | Handwriting below the text, which opens a drawing area |
@@ -48,8 +48,10 @@ Scripted scenarios, each round:
 | `slash-menu` | `/` commands and a `$$` equation |
 | `delete-blank-line` | Delete on a blank line below a divider (used to freeze Quill for good) |
 | `undo-after-typing` | Undoing a stroke after typing above the drawing changes only the drawing |
+| `title` | A long title stays on one line after a short one, and the title bar shows the open page's name and "Page x out of y" |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
+| `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, resize all its pages and one page, undo, add a blank page, export that page and all pages of its PDF from its More menu, then the whole note |
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
@@ -81,5 +83,5 @@ dotnet run -c Release --project tests/Quill.StressTests -- --app artifacts/Quill
 
 - `QUILL_DATA` points Quill at the test notes folder (and its crash logs at `QUILL_DATA\logs`).
 - `QUILL_UI_TEST=1` stops Quill opening exported PDFs in a viewer and showing the update banner.
-- Automation ids (`NewButton`, `SettingsButton`, `PageTitle`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
+- Automation ids (`NewButton`, `NewMenuButton`, `SettingsButton`, `PageTitle`, `PagePosition`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
   `WriteOverTextButton`) let the tests find things without relying on wording.
