@@ -341,8 +341,8 @@ public static class Ui
             run.Log($"closing stray dialog: {dialog.SafeName()}");
             var cancel = dialog.FindFirstDescendant(cf => cf.ByAutomationId("2").And(cf.ByControlType(ControlType.Button)));
             // A "File not found" message on top disables the dialog under it: Escape closes the message first.
-            if (cancel is not null && cancel.IsEnabled) Invoke(cancel);
-            else { if (dialog.IsEnabled) dialog.Focus(); QuillSession.Press(VirtualKeyShort.ESCAPE); }
+            if (cancel is not null && dialog.IsEnabled) Invoke(cancel);
+            else QuillSession.Press(VirtualKeyShort.ESCAPE);
             Thread.Sleep(400);
         }
         // Quill's own dialogs (rename, Markdown options, restore...) have a Cancel button. Never "Close": that's
