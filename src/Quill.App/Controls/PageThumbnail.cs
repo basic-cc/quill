@@ -45,17 +45,17 @@ public sealed class PageThumbnail : Grid
 
         Width = width;
         Height = Math.Round((double)width * PagePreview.Height / PagePreview.Width);
-        CornerRadius = new CornerRadius(width < 60 ? 3 : 5);
+        CornerRadius = new CornerRadius(5);
         BorderThickness = new Thickness(1);
         BorderBrush = Palette.Get("ControlStrokeColorDefaultBrush");
         Background = Palette.Get("SubtleFillColorTertiaryBrush");
         IsHitTestVisible = false;
         _icon = new FontIcon
         {
-            Glyph = new NavItem(NavKind.Page, pageId, "").Glyph, FontSize = width < 60 ? 13 : 30, Foreground = Palette.TextSecondary,
+            Glyph = new NavItem(NavKind.Page, pageId, "").Glyph, FontSize = 30, Foreground = Palette.TextSecondary,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
-        // Decoration: the row or tile around it already has the page's name.
+        // Decoration: the tile around it already has the page's name.
         AutomationProperties.SetAccessibilityView(_image, AccessibilityView.Raw);
         AutomationProperties.SetAccessibilityView(_icon, AccessibilityView.Raw);
         Children.Add(_icon);

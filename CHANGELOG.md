@@ -4,10 +4,13 @@ What's new in Quill, newest first. This file is built into the app and shown in 
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
 ## 2026-12-24 · Floating sidebar and page thumbnails
-- The sidebar is now a floating panel, and the button that shows or hides it sits left of the search box.
-- The arrow right of search opens your notebooks across the whole window instead of beside the sidebar, with search and New at the top.
-- Every page has a preview thumbnail in the sidebar, the expanded view and Recent notes.
+- The sidebar is now a floating panel. Click the bar down its right edge to hide it, and the bar on the window's left edge to bring it back.
+- Point at the sidebar and it slides right a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page.
+- With the sidebar hidden, turn the mouse wheel at the far left edge to flip through the folder's pages. Keep going to reach the notebook's other folders.
 - Picking a search result or importing a file from Home now takes you straight to the page.
+
+## 2026-12-21 · Shorter ⋯ menu on the toolbar
+- The toolbar's ⋯ menu now only has settings. The actions at the bottom are gone from it, but each one still has its usual place: select ink for To text and Delete, use + on the toolbar to import a PDF or Markdown into the page, and press `?` or F1 for keyboard shortcuts.
 
 ## 2026-12-15 · Select text across blocks
 - Drag with the mouse or pen from one block into others to select text across all of them, like in a document.

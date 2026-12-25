@@ -5,6 +5,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Quill.App.Controls;
@@ -18,6 +19,7 @@ using Quill.Core.Diagnostics;
 using Quill.Core.Export;
 using Quill.Core.Import;
 using Quill.Core.Model;
+using Quill.Core.Navigation;
 using Quill.Core.Storage;
 using Windows.Foundation;
 
@@ -41,9 +43,11 @@ public sealed class MainWindow : Window
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
 
-    private const double SidebarWidth = 300, SidebarGap = 10;
-    /// <summary>Room the show-sidebar button takes in the corner.</summary>
-    private const double SidebarButtonSpace = 44;
+    private const double SidebarWidth = 306, SidebarGap = 10;
+    /// <summary>Width of the bar that hides and shows the sidebar.</summary>
+    private const double SidebarBarWidth = 18;
+    /// <summary>How far the sidebar slides when the mouse is over it.</summary>
+    private const float SidebarHint = 8;
     /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
     private const double SidebarOverlapWidth = 900;
 
@@ -54,12 +58,19 @@ public sealed class MainWindow : Window
     private readonly Button _popOutButton;
     /// <summary>The floating panel over the left edge: search, Home, the notebook tree and New.</summary>
     private readonly Grid _sidebar;
-    /// <summary>Shown in the corner while the sidebar is hidden, to bring it back.</summary>
-    private readonly Button _showSidebarButton;
+    /// <summary>Runs down the window's left edge while the sidebar is hidden, to bring it back.</summary>
+    private readonly Button _showSidebarBar;
+    /// <summary>Holds the sidebar and doesn't move when it slides on hover.</summary>
+    private readonly Grid _sidebarHost;
+    private readonly PageFlip _flip = new();
+    private readonly TextBlock _flipTitle = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _flipDetail = new() { FontSize = 12, Foreground = Palette.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Border _flipLabel;
+    private readonly DispatcherQueueTimer _flipTimer;
     private readonly Grid _body;
     private readonly StackPanel _bars;
     private bool _sidebarOpen = true;
-    private readonly NavTree _tree = new(App.Library.Store);
+    private readonly NavTree _tree = new();
     private readonly Grid _homeRow;
     private readonly TextBlock _homeLabel = new() { Text = "Home", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly AutoSuggestBox _search;
@@ -120,7 +131,7 @@ public sealed class MainWindow : Window
         _home.PageOpened += id => { OpenPage(id); ShowView(View.Editor); };
         _home.Message += ShowMessage;
 
-        // ---------------- title bar: modern caption buttons (the sidebar toggle and the expand arrow sit beside search)
+        // ---------------- title bar: modern caption buttons (the expand arrow sits beside search)
         _popOutButton = new Button
         {
             Content = new FontIcon { Glyph = "", FontSize = 14 },
@@ -144,12 +155,21 @@ public sealed class MainWindow : Window
 
         // ---------------- sidebar
         _search = BuildSearchBox();
-        var hideSidebarButton = SidebarToggle("Hide sidebar", "HideSidebarButton", () => SetSidebarOpen(false));
-        _showSidebarButton = SidebarToggle("Show sidebar", "ShowSidebarButton", () => SetSidebarOpen(true));
-        _showSidebarButton.HorizontalAlignment = HorizontalAlignment.Left;
-        _showSidebarButton.VerticalAlignment = VerticalAlignment.Top;
-        _showSidebarButton.Margin = new Thickness(SidebarGap, 4, 0, 0);
-        _showSidebarButton.Visibility = Visibility.Collapsed;
+        var hideSidebarBar = SidebarBar("Hide sidebar", "HideSidebarButton", () => SetSidebarOpen(false));
+        _showSidebarBar = SidebarBar("Show sidebar (scroll here to flip through pages)", "ShowSidebarButton", () => SetSidebarOpen(true));
+        _showSidebarBar.HorizontalAlignment = HorizontalAlignment.Left;
+        _showSidebarBar.Visibility = Visibility.Collapsed;
+        _showSidebarBar.PointerWheelChanged += OnEdgeWheel;
+        _flipLabel = new Border
+        {
+            Child = new StackPanel { Spacing = 2, Children = { _flipTitle, _flipDetail } },
+            MaxWidth = 320, Margin = new Thickness(SidebarBarWidth + 10, 0, 0, 0), Padding = new Thickness(14, 10, 14, 10),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"), BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+            Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 32),
+            Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) }, IsHitTestVisible = false,
+        };
 
         _homeRow = BuildHomeRow();
 
@@ -206,7 +226,7 @@ public sealed class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(settingsButton, "SettingsButton");
         settingsButton.Click += (_, _) => ShowView(_view == View.Settings ? _backView : View.Settings);
 
-        var commands = new Grid { Margin = new Thickness(12, 8, 12, 12), ColumnSpacing = 6 };
+        var commands = new Grid { Margin = new Thickness(12, 8, 4, 12), ColumnSpacing = 6 };
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var newGroup = new Grid();
@@ -221,26 +241,29 @@ public sealed class MainWindow : Window
         {
             Width = SidebarWidth,
             Margin = new Thickness(SidebarGap, 6, 0, SidebarGap),
-            HorizontalAlignment = HorizontalAlignment.Left,
             Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"),
             BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Shadow = new ThemeShadow(),
             Translation = new System.Numerics.Vector3(0, 0, 32),
+            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) },
             RenderTransform = new TranslateTransform(),
         };
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var searchRow = new Grid { Margin = new Thickness(8, 10, 10, 6), ColumnSpacing = 6 };
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _sidebar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _sidebar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(hideSidebarBar, 1); Grid.SetRowSpan(hideSidebarBar, 4);
+        _sidebar.Children.Add(hideSidebarBar);
+        _sidebar.Tapped += OnSidebarTapped;
+        var searchRow = new Grid { Margin = new Thickness(12, 12, 4, 6), ColumnSpacing = 6 };
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        searchRow.Children.Add(hideSidebarButton);
-        searchRow.Children.Add(_search); Grid.SetColumn(_search, 1);
-        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 2);
+        searchRow.Children.Add(_search);
+        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 1);
         _sidebar.Children.Add(searchRow);
         _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
         var treeScroll = new ScrollViewer { Content = _tree };
@@ -267,7 +290,10 @@ public sealed class MainWindow : Window
         content.Children.Add(host); Grid.SetRow(host, 1);
 
         // The sidebar floats over the content, which runs to the window's edge underneath and keeps clear of it.
-        _body = new Grid { Children = { content, _showSidebarButton, _sidebar } };
+        _sidebarHost = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), Children = { _sidebar } };
+        _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
+        _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
+        _body = new Grid { Children = { content, _showSidebarBar, _flipLabel, _sidebarHost } };
         _body.SizeChanged += (_, _) => UpdateSidebarLayout();
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -283,6 +309,11 @@ public sealed class MainWindow : Window
         UpdateCaptionButtonColors();
         _sidebarOpen = App.Library.Store.GetSetting(SidebarSetting) != "0";
         UpdateSidebarLayout();
+
+        _flipTimer = dq.CreateTimer();
+        _flipTimer.Interval = TimeSpan.FromSeconds(1.2);
+        _flipTimer.IsRepeating = false;
+        _flipTimer.Tick += (_, _) => _flipLabel.Opacity = 0;
 
         _infoTimer = dq.CreateTimer();
         _infoTimer.Interval = TimeSpan.FromSeconds(7);
@@ -403,27 +434,34 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// Shows the sidebar or the button that brings it back, and keeps the page, Home and Settings clear of them. The
+    /// Shows the sidebar or the bar that brings it back, and keeps the page, Home and Settings clear of them. The
     /// expanded explorer has the whole window to itself.
     /// </summary>
     private void UpdateSidebarLayout()
     {
         var full = _view == View.Explorer;
         var open = _sidebarOpen && !full;
-        _sidebar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        _showSidebarButton.Visibility = open || full ? Visibility.Collapsed : Visibility.Visible;
+        _sidebarHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (!open) HintSidebar(false);
+        _showSidebarBar.Visibility = open || full ? Visibility.Collapsed : Visibility.Visible;
 
-        var panel = open && !SidebarCoversPage ? SidebarGap + SidebarWidth + 6 : 0;
-        var corner = open || full ? 0 : SidebarButtonSpace;
-        _editor.SetLeftInset(panel, corner);
-        _home.Padding = _settings.Padding = _bars.Padding = new Thickness(panel + corner, 0, 0, 0);
+        var inset = full || (open && SidebarCoversPage) ? 0 : open ? SidebarGap + SidebarWidth + SidebarHint + 4 : SidebarBarWidth;
+        _editor.SetLeftInset(inset);
+        _home.Padding = _settings.Padding = _bars.Padding = new Thickness(inset, 0, 0, 0);
     }
 
-    private static Button SidebarToggle(string tip, string automationId, Action click)
+    /// <summary>A full-height bar that hides or shows the sidebar: on its right edge, or on the window's left edge.</summary>
+    private static Button SidebarBar(string tip, string automationId, Action click)
     {
         var b = new Button
         {
-            Content = new FontIcon { Glyph = "\uE700", FontSize = 14 }, Padding = new Thickness(9, 7, 9, 7),
+            Content = new Border
+            {
+                Width = 4, CornerRadius = new CornerRadius(2), Background = Palette.Get("GripFill"),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
+            },
+            Width = SidebarBarWidth, MinWidth = 0, Padding = new Thickness(0, 14, 0, 14), CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
             Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
         };
         ToolTipService.SetToolTip(b, tip);
@@ -431,6 +469,59 @@ public sealed class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(b, automationId);
         b.Click += (_, _) => click();
         return b;
+    }
+
+    /// <summary>
+    /// Slides the sidebar right a little while the mouse is over it, hinting that it opens up. The host around it stays
+    /// put, so the pointer can't fall off the edge that moved away.
+    /// </summary>
+    private void HintSidebar(bool on) => _sidebar.Translation = new System.Numerics.Vector3(on ? SidebarHint : 0, 0, 32);
+
+    /// <summary>A click on the sidebar that isn't on one of its controls or rows (those handle their own) expands it.</summary>
+    private void OnSidebarTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (e.Handled) return;
+        for (var d = e.OriginalSource as DependencyObject; d is not null && d != _sidebar; d = VisualTreeHelper.GetParent(d))
+            if (d is ButtonBase or AutoSuggestBox or ScrollBar) return;
+        e.Handled = true;
+        ShowView(View.Explorer);
+    }
+
+    // ------------------------------------------------------------------ flipping pages at the left edge
+
+    /// <summary>With the sidebar hidden, the wheel over the left edge flips through the folder's pages, then the notebook's folders.</summary>
+    private void OnEdgeWheel(object sender, PointerRoutedEventArgs e)
+    {
+        var delta = -e.GetCurrentPoint(_showSidebarBar).Properties.MouseWheelDelta;
+        if (delta == 0 || _view != View.Editor || _editor.Page is not { } page) return;
+        e.Handled = true;
+        var forward = delta > 0;
+        if (PageFlip.Neighbour(App.Library.Store, page.Id, forward) is not { } next)
+        {
+            _flip.Reset();
+            ShowFlipLabel(page.DisplayTitle, forward ? "Last page in this notebook" : "First page in this notebook");
+            return;
+        }
+        if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
+        {
+            // Not while the label still names the page just flipped to.
+            if (next.OtherFolder && _flip.Moving) ShowFlipLabel(next.Folder.Title, forward ? "Keep scrolling for the next folder" : "Keep scrolling for the previous folder");
+            return;
+        }
+        OpenPage(next.Page.Id);
+        if (_editor.Page?.Id != next.Page.Id) return; // couldn't be opened; OpenPage said why
+        Animate(_editor, fromX: 0, fromY: forward ? 24 : -24);
+        var pages = App.Library.Store.GetPages(next.Folder.Id);
+        ShowFlipLabel(next.Page.DisplayTitle, $"{next.Folder.Title}  ·  {pages.FindIndex(p => p.Id == next.Page.Id) + 1} of {pages.Count}");
+    }
+
+    private void ShowFlipLabel(string title, string detail)
+    {
+        _flipTitle.Text = title;
+        _flipDetail.Text = detail;
+        _flipLabel.Opacity = 1;
+        _flipTimer.Stop();
+        _flipTimer.Start();
     }
 
     private AutoSuggestBox BuildSearchBox()
@@ -527,10 +618,6 @@ public sealed class MainWindow : Window
                 new[] { "Straight line", "Lasso select" },
                 () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
                 i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
-            SettingsView.Choice("Toolbar", "Drag the toolbar by its grip to any edge of the page. Tap the grip to shrink it.",
-                new[] { "Always stay open", "Shrink to the current tool while writing" },
-                () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
-                i => _editor.Tools.SetToolbarAutoCollapse(i == 1), "\uE70F"),
             SettingsView.Choice("Trim margin", "Space kept below the last stroke when you tap Trim at the bottom of a drawing area.",
                 new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
                 () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
@@ -641,7 +728,7 @@ public sealed class MainWindow : Window
         Brush Rest() => _view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
         row.PointerEntered += (_, _) => row.Background = Palette.Get(_view == View.Home ? "SubtleFillColorSecondaryBrush" : "SubtleFillColorTertiaryBrush");
         row.PointerExited += (_, _) => row.Background = Rest();
-        row.Tapped += (_, _) => ShowView(View.Home);
+        row.Tapped += (_, e) => { e.Handled = true; ShowView(View.Home); };
         return row;
     }
 
