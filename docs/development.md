@@ -77,6 +77,11 @@ git push origin v0.2.0
 
 The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
 
+The website (`docs/index.html`) follows the newest release by itself: its download buttons use the same links, and the release
+section reads the version, date and highlights from GitHub each time the page loads. The highlights come from the
+`## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines, each with the first sentence of
+its first bullet. The text written in the page is only a fallback for when GitHub can't be reached.
+
 ## Download counts
 
 `docs/downloads.html` (<https://basic-cc.github.io/quill/downloads.html>) shows total downloads across every release, by release and
