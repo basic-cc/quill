@@ -430,37 +430,4 @@ public static class TourScenes
         };
         return s;
     }
-
-    /// <summary>A lasso around handwriting, "To text", and it's typed.</summary>
-    public static TourScene InkToText()
-    {
-        var s = new TourScene { Length = 6.8, Rest = 1.95 };
-        s.Put(Paper(284, 144), 22, 12);
-        var ink = new Written(s, "meet at 5 pm", 27, 0, 34);
-        var x = (StageWidth - ink.Width) / 2;
-        Canvas.SetLeft(ink.Element, x);
-        ink.Reveal(1);
-        var typed = Text("meet at 5 pm", 18);
-        s.Put(typed, (StageWidth - WidthOf(typed)) / 2, 40, 0);
-        var lasso = new Stroke(s, Ring(StageWidth / 2, 34 + ink.Height / 2, ink.Width / 2 + 20, ink.Height / 2 + 7), 1.8, Accent, dashed: true);
-        var button = s.Put(Box(94, 32, "TourCard", 9), StageWidth / 2 - 47, 108, 0);
-        button.Child = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center,
-            Children = { Glyph(IconPaths.Type, 15), new Border { Child = Text("To text", 12.5), VerticalAlignment = VerticalAlignment.Center } },
-        };
-        var pen = new Pen(s);
-        var finger = new Pointer(s);
-        s.Draw = t =>
-        {
-            lasso.Reveal(Ramp(t, 0.7, 1.9));
-            lasso.Element.Opacity = 1 - Ramp(t, 3.3, 3.5);
-            pen.Follow(t, 0.7, 1.9, lasso.Tip);
-            button.Opacity = During(t, 2.0, 3.6);
-            finger.Tap(t, 3.1, StageWidth / 2, 124);
-            ink.Element.Opacity = 1 - Ramp(t, 3.4, 3.7);
-            typed.Opacity = Ramp(t, 3.6, 3.95);
-        };
-        return s;
-    }
 }

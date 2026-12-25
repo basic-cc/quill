@@ -4,7 +4,7 @@ What's new in Quill, newest first. This file is built into the app and shown in 
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
 ## 2026-12-25 · A short tour
-- Quill shows you around the first time you open it: nine quick stops with small animations, each pointing at the real button. It covers writing next to and over text, dragging ink with its text, the buttons in writing areas, Markdown and slash commands, PDFs, flipping through pages and turning handwriting into text.
+- Quill shows you around the first time you open it: eight quick stops with small animations, each pointing at the real button. It covers writing next to and over text, dragging ink with its text, the buttons in writing areas, Markdown and slash commands, PDFs and flipping through pages.
 - **Skip** or Esc ends it at any point. To see it again, open **⚙ Settings → Tour**.
 
 ## 2026-12-25 · Undo a deleted page in one press

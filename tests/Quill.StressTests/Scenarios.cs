@@ -1364,7 +1364,7 @@ public sealed class Scenarios(StressRun run)
         {
             Start();
             var window = run.Session.Window.BoundingRectangle;
-            for (var step = 1; step <= 9; step++)
+            for (var step = 1; step <= 8; step++)
             {
                 var passed = 0;
                 foreach (var ms in moments)
