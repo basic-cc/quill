@@ -213,9 +213,8 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .head h2{font-size:clamp(26px,3.2vw,42px);max-width:14ch}
 .head p{margin:0;color:var(--mute);max-width:30em}
 .feats{margin-inline:calc(-1 * max(5vw,16px))}
-.btn,nav .links,.dl,.dl h2,.upd b{font-family:"Inter Tight",Inter,"Segoe UI",sans-serif}
+.btn,nav .links,.dl,.dl h2{font-family:"Inter Tight",Inter,"Segoe UI",sans-serif}
 .dl h2{letter-spacing:-.03em;font-weight:700}
-.upd b{font-weight:650;letter-spacing:-.01em}
 :root{--ph:clamp(72px,14vh,128px);--pt:clamp(20px,4vh,48px)}
 .feat{height:calc(100svh - 60px + 35vh)}
 .feat:last-child{height:auto}
@@ -249,7 +248,6 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .v{transform-box:view-box}
 /* download */
 .dl{background:linear-gradient(160deg,#6585ff,#3a46d4);color:#fff}
-.dl .wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:center}
 .dl h2{font-size:clamp(30px,4vw,54px);font-weight:700;letter-spacing:-.03em}
 .dl p{color:#e3e8ff;max-width:32em}
 .dl .btn{background:#fff;color:#2733b8}
@@ -257,12 +255,6 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .dl .btn.ghost{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
 .dl small{display:block;max-width:36em;margin-top:18px;color:#cfd7ff;font-size:14px}
 .dl small a{color:#fff}
-.upd{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:18px;padding:22px}
-.upd .updh{display:flex;align-items:center;gap:14px}
-.upd img{width:52px;height:52px;border-radius:13px}
-.upd b{display:block;font:650 18px "Inter Tight",Inter,sans-serif;letter-spacing:-.01em}
-.upd span{color:#dfe5ff;font-size:14px}
-.upd p{margin:14px 0 0;font-size:14px}
 footer{padding-block:36px;font-size:14px;color:var(--mute)}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
 footer .brand{color:var(--ink);font-size:17px}
@@ -407,7 +399,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 @keyframes fcirc{0%,40%{stroke-dashoffset:1.05}54%,100%{stroke-dashoffset:0}}
 @keyframes fwipe{0%,54%{clip-path:inset(0 100% 0 0)}72%,100%{clip-path:inset(0 0 0 0)}}
 @media(max-width:1100px){.itb .opt,.fbar .opt{display:none}}
-@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.dl .wrap{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){:root{--ph:64px}.cur{grid-template-columns:minmax(0,1fr);gap:18px}.prog{margin-bottom:14px}.pin .demo svg{max-height:42svh}nav .links a:not(.btn){display:none}.app{min-height:380px}.itb{transform:translateX(-50%) scale(.78)}.page{padding-inline:20px}.ty{font-size:14.5px}}
 /* phones and upright tablets: text fills the width, so the background doodles would run through it */
 @media(max-width:860px){.doo{display:none}}
@@ -740,10 +732,6 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       </div>
       <small id="dlversion" hidden></small>
       <small>Windows warns about unsigned apps the first time you run one. Choose More info, then Run anyway. Zip files and checksums are on the <a href="https://github.com/basic-cc/quill/releases/latest">release page</a>.</small>
-    </div>
-    <div class="upd">
-      <div class="updh"><img src="assets/icon-96.png" width="96" height="96" alt=""><div><b>Quill tells you about updates.</b><span>Download the new installer and run it.</span></div></div>
-      <p>When a new version is out, a bar in the app links to it. The installer replaces the old version. Your notes sit in their own folder, and updates leave them alone.</p>
     </div>
   </div>
 </section>
