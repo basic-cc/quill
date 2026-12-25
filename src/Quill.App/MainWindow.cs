@@ -1119,8 +1119,8 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// "Switch to paged / pageless (This document only)": this note's own layout, over the default in Settings. Picking
-    /// what the default already is clears the note's own choice, so it follows the default again. Saved in its file.
+    /// "Switch to paged / pageless (This document only)": this note's own layout, over the default in Settings, so it
+    /// stays as picked when the default changes. Saved in its file.
     /// </summary>
     private void AddLayoutItem(MenuFlyout menu, NavItem item)
     {
@@ -1131,7 +1131,7 @@ public sealed class MainWindow : Window
         AddItem(menu, paged ? "Switch to pageless (This document only)" : "Switch to paged (This document only)",
             paged ? "\uE8A4" : "\uE8A5", () =>
             {
-                bool? choice = !paged == PageEditor.DefaultPaged ? null : !paged;
+                var choice = !paged;
                 if (_editor.Page?.Id == item.Id) { _editor.SetPagePaged(choice); return; }
                 if (store.LoadPage(item.Id) is not { } page) return;
                 page.Paged = choice;
