@@ -79,6 +79,46 @@ public static class LibraryCheck
         return $"{notebooks} notebook(s), {pages} page(s), {blocks} block(s), {strokes} stroke(s): all open, and export to PDF and Markdown.";
     }
 
+    /// <summary>Makes a PDF whose pages say "<paramref name="name"/> page 1", "… page 2" and so on. They're short, so several fit on a screen.</summary>
+    public static void MakePdf(string path, string name, int pages)
+    {
+        QuillFontResolver.EnsureRegistered();
+        using var doc = new PdfSharp.Pdf.PdfDocument();
+        var font = new PdfSharp.Drawing.XFont(QuillFontResolver.Sans, 20);
+        for (var i = 1; i <= pages; i++)
+        {
+            var p = doc.AddPage();
+            p.Width = PdfSharp.Drawing.XUnit.FromPoint(600);
+            p.Height = PdfSharp.Drawing.XUnit.FromPoint(210);
+            using var g = PdfSharp.Drawing.XGraphics.FromPdfPage(p);
+            g.DrawString($"{name} page {i}", font, PdfSharp.Drawing.XBrushes.Black, 40, 60);
+        }
+        doc.Save(path);
+    }
+
+    /// <summary>
+    /// What a PDF Quill exported has on each page: the original PDF pages in it (kept as they were, so their text can
+    /// be selected), pictures, and the page's height in points.
+    /// </summary>
+    public static List<(int Originals, int Pictures, double Height)> ReadPdf(string path)
+    {
+        using var doc = PdfSharp.Pdf.IO.PdfReader.Open(path, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+        var result = new List<(int, int, double)>();
+        for (var i = 0; i < doc.PageCount; i++)
+        {
+            int originals = 0, pictures = 0;
+            if (doc.Pages[i].Elements.GetDictionary("/Resources")?.Elements.GetDictionary("/XObject") is { } objects)
+                foreach (var key in objects.Elements.Keys)
+                    switch (objects.Elements.GetDictionary(key)?.Elements.GetName("/Subtype"))
+                    {
+                        case "/Form": originals++; break;
+                        case "/Image": pictures++; break;
+                    }
+            result.Add((originals, pictures, doc.Pages[i].Height.Point));
+        }
+        return result;
+    }
+
     /// <summary>Sets Quill settings in the test notes folder while Quill is closed.</summary>
     public static void SetSettings(string dataDir, IReadOnlyDictionary<string, string> settings)
     {

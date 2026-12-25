@@ -280,6 +280,7 @@ public sealed class MainWindow : Window
         Closed += (_, _) =>
         {
             _watcher?.Dispose();
+            _editor.CancelPageResize();
             _editor.Save();
             _editor.FlushPreview();
             App.Library.Dispose();
@@ -1009,6 +1010,7 @@ public sealed class MainWindow : Window
                   ?? App.Library.Store.Search(args.QueryText, 1).Select(r => new SearchHit(r)).FirstOrDefault();
         if (hit is null) return;
         OpenPage(hit.Result.PageId);
+        ShowView(View.Editor);
         sender.Text = "";
         sender.ItemsSource = null;
     }
@@ -1028,7 +1030,7 @@ public sealed class MainWindow : Window
             catch (Exception ex) { ShowMessage($"Couldn't import {Path.GetFileName(f)}: {ex.Message}", InfoBarSeverity.Error); }
         }
         BuildTree();
-        if (last is not null) OpenPage(last.Id);
+        if (last is not null) { OpenPage(last.Id); ShowView(View.Editor); }
         ShowMessage($"Imported {files.Count} file(s).");
     }
 
@@ -1051,6 +1053,7 @@ public sealed class MainWindow : Window
             var page = await PdfImporter.ImportAsync(files[0], section, pages);
             BuildTree();
             OpenPage(page.Id);
+            ShowView(View.Editor);
             ShowMessage($"Imported {page.Blocks.Count} PDF page(s). Write on them with your pen.");
         }
         catch (Exception ex)
@@ -1294,6 +1297,7 @@ public sealed class MainWindow : Window
                     $"Your current folder, {current}, is left as it is. Delete it yourself once you've checked everything is there.",
                     "Move and restart"))
                 return;
+            _editor.CancelPageResize();
             _editor.Save();
             _editor.FlushPreview();
             try
