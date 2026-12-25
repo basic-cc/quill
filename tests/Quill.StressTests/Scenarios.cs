@@ -511,11 +511,31 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(500);
         if (Showing("NewButton")) throw new StressFailure("The sidebar is still showing after hiding it.");
         run.Screenshot($"sidebar-hidden-r{run.Round}");
+        // With the sidebar hidden, the wheel at the far left edge flips to another page of the folder.
+        if (titles.Count > 1)
+        {
+            string Title() => run.Session.Find(cf => cf.ByAutomationId("PageTitle")) is { } t ? Ui.GetText(t) : "";
+            var window = run.Session.Window.BoundingRectangle;
+            var before = Title();
+            Mouse.Position = new Point(Math.Max(window.Left, 0) + 6, window.Top + window.Height / 2);
+            foreach (var notch in new[] { -1, -1, 1, 1 }) // the next page, or the previous one from the last page
+            {
+                if (Title() != before) break;
+                Mouse.Scroll(notch);
+                Thread.Sleep(300);
+            }
+            if (Title() == before) throw new StressFailure("Scrolling at the left edge didn't change the page.");
+            run.Screenshot($"flip-r{run.Round}");
+        }
         Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ShowSidebarButton"), TimeSpan.FromSeconds(5), "the show-sidebar button"));
         Thread.Sleep(500);
         if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back.");
-        // The expanded explorer takes the whole window, and closing it brings the sidebar back.
-        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ExpandButton"), TimeSpan.FromSeconds(5), "the expand button"));
+        // A click on an empty part of the sidebar (left of New) expands it over the whole window; closing brings it back.
+        var edge = run.Session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(5), "the New button").BoundingRectangle;
+        Mouse.Position = new Point(edge.Left - 5, edge.Top + edge.Height / 2);
+        Thread.Sleep(500);
+        run.Screenshot($"sidebar-hover-r{run.Round}");
+        Mouse.Click(Mouse.Position);
         Thread.Sleep(1200);
         if (Showing("NewButton")) throw new StressFailure("The sidebar is showing over the expanded explorer.");
         run.Screenshot($"explorer-r{run.Round}");

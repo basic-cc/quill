@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Quill.App.Services;
-using Quill.App.Controls;
 using Quill.Core.Home;
 using Quill.Core.Storage;
 using Windows.ApplicationModel.DataTransfer;
@@ -224,7 +223,7 @@ public sealed class HomeView : Grid
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new PageThumbnail(_store, id, 30) { VerticalAlignment = VerticalAlignment.Center });
+        grid.Children.Add(new FontIcon { Glyph = "", FontSize = 16, Foreground = Palette.TextSecondary, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = title, Foreground = Palette.TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis });
         text.Children.Add(new TextBlock { Text = where, FontSize = 12, Foreground = Palette.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis });
