@@ -23,6 +23,7 @@ public sealed class QuillSession : IDisposable
 {
     private readonly UIA3Automation _automation = new();
     private readonly Application _app;
+    private readonly Microsoft.Win32.SafeHandles.SafeProcessHandle _process;
     private Window _window = null!;
 
     public string DataDir { get; }
@@ -32,11 +33,14 @@ public sealed class QuillSession : IDisposable
     /// <summary>Quill's top-level windows: the main window, then any pop-ups and dialogs.</summary>
     public Window[] TopLevelWindows() => _app.GetAllTopLevelWindows(_automation);
     public ConditionFactory Cf => _automation.ConditionFactory;
-    public IntPtr Hwnd => _window.Properties.NativeWindowHandle.ValueOrDefault;
+    /// <summary>The main window's handle, read once: asking a frozen window for it would time out.</summary>
+    public IntPtr Hwnd => _hwnd != IntPtr.Zero ? _hwnd : _hwnd = _window.Properties.NativeWindowHandle.ValueOrDefault;
+    private IntPtr _hwnd;
 
     private QuillSession(Application app, string dataDir)
     {
         _app = app;
+        _process = Process.GetProcessById(app.ProcessId).SafeHandle; // held, so the exit code can be read afterwards
         DataDir = dataDir;
     }
 
@@ -63,7 +67,13 @@ public sealed class QuillSession : IDisposable
             session._window = window ?? throw new StressFailure($"Quill's window didn't appear within {timeout.TotalSeconds:0} s.");
             session.Maximize();
             // The sidebar's New button means the window is built.
-            session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(30), "the New button");
+            try { session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(15), "the New button"); }
+            catch (StressFailure) when (!session.HasExited)
+            {
+                // Mashed keys can hide the sidebar, and Quill remembers that.
+                Ui.Invoke(session.WaitFor(cf => cf.ByAutomationId("PART_PaneToggleButton"), TimeSpan.FromSeconds(5), "the sidebar button"));
+                session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(15), "the New button");
+            }
             Current = session;
             return session;
         }
@@ -119,13 +129,9 @@ public sealed class QuillSession : IDisposable
 
     public bool HasExited => _app.HasExited;
 
-    public string ExitDescription => HasExited ? $"Quill closed (exit code {SafeExitCode(_app)})" : "Quill is running";
+    public string ExitDescription => HasExited ? $"Quill closed (exit code {ExitCode()})" : "Quill is running";
 
-    private static string SafeExitCode(Application app)
-    {
-        try { return $"0x{app.ExitCode:X8}"; }
-        catch { return "unknown"; }
-    }
+    private string ExitCode() => Native.GetExitCodeProcess(_process, out var code) ? $"0x{code:X8}" : "unknown";
 
     public void Maximize()
     {
@@ -202,8 +208,19 @@ public sealed class QuillSession : IDisposable
         return nested?.AsWindow();
     }
 
-    public Rectangle PageArea =>
-        Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+    /// <summary>
+    /// Where the page is on screen. After zooming in, UI Automation can report it reaching far above the window; a pen
+    /// stroke placed by that lands on the title bar and drags the window. So it's cut off below the bars at the top.
+    /// </summary>
+    public Rectangle PageArea
+    {
+        get
+        {
+            const int bars = 112; // the title bar and the formatting bar
+            var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+            return Rectangle.FromLTRB(area.Left, Math.Max(area.Top, _window.BoundingRectangle.Top + bars), area.Right, area.Bottom);
+        }
+    }
 
     /// <summary>The page's text blocks that are on screen, top to bottom.</summary>
     public List<AutomationElement> VisibleTextBlocks()

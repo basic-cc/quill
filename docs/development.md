@@ -66,6 +66,10 @@ the installer (`SetupIconFile`) and by the Start menu shortcuts from the install
 `Quill.svg`, export the sizes and run `python scripts/build-icon.py <folder of Quill-<size>.png>`; that also refreshes
 `docs/assets/icon.png` for the README.
 
+The installer wizard shows the logo too: `installer/wizard-large-*.bmp` (Finished page panel) and
+`installer/wizard-small-*.bmp` (top-right on the other pages), one per DPI scale. After changing `Quill-512.png`, rerun
+`python scripts/build-installer-images.py`.
+
 If Windows still shows an old or blank icon after an update, that's its icon cache: restart Explorer or sign out and in.
 
 ## Cutting a release
@@ -76,6 +80,11 @@ git push origin v0.2.0
 ```
 
 The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
+
+The website (`docs/index.html`) follows the newest release by itself: its download buttons use the same links, and the release
+section reads the version, date and highlights from GitHub each time the page loads. The highlights come from the
+`## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines, each with the first sentence of
+its first bullet. The text written in the page is only a fallback for when GitHub can't be reached.
 
 ## Download counts
 

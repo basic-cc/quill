@@ -35,7 +35,18 @@ on:
         description: Draw with the mouse instead of the simulated pen
         default: false
         type: boolean
-
+      frequent_gc:
+        description: Collect garbage far more often, to bring out crashes that depend on its timing
+        default: false
+        type: boolean
+      compare:
+        description: With only=perf, a branch or commit to measure in turns with this one (e.g. main)
+        default: ''
+        type: string
+      page_heap:
+        description: Stop Quill at the first use of freed memory instead of some time later (slower)
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -69,6 +80,15 @@ jobs:
           Set-ItemProperty -Path $key -Name DumpType -Value 1 -Type DWord   # minidump
           Set-ItemProperty -Path $key -Name DumpCount -Value 10 -Type DWord
 
+      - name: Turn on the heap checker for Quill
+        if: inputs.page_heap
+        shell: pwsh
+        run: |
+          & 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\gflags.exe' /p /enable Quill.exe /full
+          # Its record of who freed the memory is only in a full dump.
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Quill.exe' -Name DumpType -Value 2 -Type DWord
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Quill.exe' -Name DumpCount -Value 2 -Type DWord
+
       - name: Build Explorer preview handler
         shell: pwsh
         run: ./scripts/build-shell.ps1 -Arch x64
@@ -76,8 +96,26 @@ jobs:
       - name: Build Quill (x64)
         run: dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o artifacts/Quill-x64
 
+      - name: Build the version to compare with
+        if: inputs.compare != ''
+        shell: pwsh
+        env:
+          COMPARE: ${{ inputs.compare }}
+        run: |
+          git fetch --depth 1 origin $env:COMPARE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add ../other FETCH_HEAD
+          Copy-Item src/Quill.Shell/out ../other/src/Quill.Shell/out -Recurse
+          dotnet publish ../other/src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o artifacts/Quill-other
+          exit $LASTEXITCODE
+
       - name: Build the stress tests
         run: dotnet build tests/Quill.StressTests/Quill.StressTests.csproj -c Release -o artifacts/stress
+
+      # Reads the .NET stacks of a frozen Quill. The tests run without it if it can't be installed.
+      - name: Get dotnet-stack
+        continue-on-error: true
+        run: dotnet tool install dotnet-stack --tool-path artifacts/tools
 
       - name: Run the stress tests
         id: stress
@@ -88,12 +126,17 @@ jobs:
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
+          FREQUENT_GC: ${{ inputs.frequent_gc }}
+          COMPARE: ${{ inputs.compare }}
+          DOTNET_STACK: ${{ github.workspace }}\artifacts\tools\dotnet-stack.exe
         run: |
           $testArgs = @('--app', (Resolve-Path artifacts/Quill-x64/Quill.exe).Path, '--out', $env:RESULTS,
                         '--minutes', $env:MINUTES, '--rounds', $env:ROUNDS)
           if ($env:SEED) { $testArgs += @('--seed', $env:SEED) }
           if ($env:ONLY) { $testArgs += @('--only', $env:ONLY) }
+          if ($env:COMPARE) { $testArgs += @('--compare', (Resolve-Path artifacts/Quill-other/Quill.exe).Path) }
           if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
+          if ($env:FREQUENT_GC -eq 'true') { $env:DOTNET_GCgen0size = '80000' } # hex: 512 KB
           ./artifacts/stress/Quill.StressTests.exe @testArgs
           exit $LASTEXITCODE
 
@@ -111,6 +154,21 @@ jobs:
           $events = Join-Path $env:RESULTS 'windows-event-log.txt'
           if ((Test-Path $events) -and (Get-Item $events).Length -gt 0) { Write-Host '===== Windows event log (Quill)'; Get-Content $events -TotalCount 150 }
           Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
+          $appLog = Join-Path $env:RESULTS 'quill-logs/quill.log'
+          if (Test-Path $appLog) { Write-Host '===== quill.log (end)'; Get-Content $appLog -Tail 25 }
+          # What crashed, from the dumps: a native crash leaves no Quill crash log.
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (Test-Path $cdb) {
+            Get-ChildItem $env:DUMPS -Filter '*.dmp' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
+              Write-Host "===== $($_.Name)"
+              # A dump of a frozen Quill has no crash in it: every thread's stack shows what it was waiting for.
+              $commands = if ($_.Name -like 'hang-*') { '~*kn 50; q' } elseif ('${{ inputs.page_heap }}' -eq 'true') { '!analyze -v; .ecxr; r; kn 60; .foreach /pS 4 (a {? @rcx}) {!heap -p -a a}; .foreach /pS 4 (a {? @rax}) {!heap -p -a a}; .foreach /pS 4 (a {? @rdi}) {!heap -p -a a}; .foreach /pS 4 (a {? @rbx}) {!heap -p -a a}; .foreach /pS 4 (a {? @rsi}) {!heap -p -a a}; q' } else { '!analyze -v; .ecxr; kn 60; q' }
+              $lines = if ($_.Name -like 'hang-*') { 900 } else { 420 }
+              & $cdb -z $_.FullName -y 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols' -c $commands 2>&1 |
+                Select-Object -Last $lines | ForEach-Object { "DMP $_" } | Write-Host
+            }
+          } else { Write-Host 'No cdb on this machine; the dumps are in the artifact.' }
+          if ('${{ inputs.page_heap }}' -eq 'true') { Remove-Item (Join-Path $env:DUMPS 'Quill.exe*.dmp') -ErrorAction SilentlyContinue } # full dumps are huge
           # Quill's crash logs hold error details only (no note text), so print them here too: the log is readable
           # without downloading the artifact.
           Get-ChildItem (Join-Path $env:RESULTS 'quill-logs') -Filter 'crash-*.log' -ErrorAction SilentlyContinue |

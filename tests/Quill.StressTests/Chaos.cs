@@ -75,7 +75,7 @@ public sealed class Chaos(StressRun run)
             }
             catch (Exception ex)
             {
-                if (s.HasExited || ex.Message.Contains("stopped responding")) throw;
+                if (s.HasExited || ex.Message.Contains("stopped responding") || StressRun.IsUiTimeout(ex)) throw;
                 // The test couldn't do this action (something it looked for wasn't on screen). Not Quill's fault by itself.
                 hiccups++;
                 run.Log($"  (skipped: {ex.Message})");

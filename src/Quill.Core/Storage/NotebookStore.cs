@@ -159,6 +159,7 @@ public sealed class NotebookStore : IDisposable
         var sections = new Dictionary<string, SectionEntry>();
         var pages = new Dictionary<string, PageEntry>();
         var unreadable = new List<string>();
+        var setAside = new List<string>();
         var cache = LoadCache();
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
 
@@ -193,6 +194,7 @@ public sealed class NotebookStore : IDisposable
                 sections[sec.Id] = new SectionEntry(sec, secDir);
 
                 MigrateLegacyPages(secDir);
+                setAside.AddRange(Directory.EnumerateFiles(secDir, "*" + PageFile.Extension + SetAsideSuffix));
                 // Files Quill already knew go first, so when a sync app or Explorer makes a copy ("Page (1)") the
                 // original keeps its identity and the copy is the one that gets a new id.
                 foreach (var file in Directory.EnumerateFiles(secDir, "*" + PageFile.Extension).OrderBy(f => cache.ContainsKey(f) ? 0 : 1))
@@ -250,6 +252,32 @@ public sealed class NotebookStore : IDisposable
         _sections = sections;
         _pages = pages;
         UnreadableFiles = unreadable;
+
+        if (RecoverSetAside(setAside, pages.Keys)) ScanLocked();
+    }
+
+    private const string SetAsideSuffix = ".old";
+
+    /// <summary>
+    /// Older versions renamed a page by setting its file aside as "….quillnote.old" first, so closing Quill at the wrong
+    /// moment left only that file, which nothing showed. Puts such pages back. Returns true if there were any.
+    /// </summary>
+    private static bool RecoverSetAside(List<string> files, IEnumerable<string> shownIds)
+    {
+        var shown = shownIds.ToHashSet();
+        var found = false;
+        foreach (var aside in files)
+        {
+            var file = aside[..^SetAsideSuffix.Length];
+            try
+            {
+                if (File.Exists(file) || !shown.Add(PageFile.Deserialize(File.ReadAllBytes(aside), headerOnly: true).Id)) continue;
+                File.Move(aside, file);
+                found = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { /* leave it */ }
+        }
+        return found;
     }
 
     private string Signature()
@@ -371,6 +399,7 @@ public sealed class NotebookStore : IDisposable
         {
             fs.SetLength(0);
             fs.Write(data);
+            fs.Flush(flushToDisk: true);
         }
         if (OperatingSystem.IsWindows())
             try { File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden); } catch (IOException) { }
@@ -606,12 +635,11 @@ public sealed class NotebookStore : IDisposable
 
             if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
             {
-                // Rename/move: write the new file first, then drop the old one.
-                var aside = oldFile + ".old";
-                File.Move(oldFile, aside, overwrite: true);
+                // Rename/move the file, then write to it. The page is in one file or the other at every moment, so
+                // Quill being closed in between (a crash, the power going) can't make it disappear.
+                File.Move(oldFile, file);
                 try { WriteAtomic(file, data); }
-                catch { File.Move(aside, oldFile, overwrite: true); throw; }
-                File.Delete(aside);
+                catch { File.Move(file, oldFile); throw; }
                 Exec("DELETE FROM page_cache WHERE path=$p", ("$p", oldFile));
             }
             else WriteAtomic(file, data);
@@ -624,6 +652,7 @@ public sealed class NotebookStore : IDisposable
             tx.Commit();
             _pages[page.Id] = new PageEntry(header, file);
             if (StampOf(file) is { } saved) _known[page.Id] = saved;
+            if (WritePreviews && preview) PreviewChanged?.Invoke(page.Id);
 
             if (conflictTitle is not null)
             {
@@ -654,6 +683,39 @@ public sealed class NotebookStore : IDisposable
         catch (InvalidDataException) { /* not readable as a page: keep the bytes as they are */ }
         WriteAtomic(target, bytes);
         return Path.GetFileNameWithoutExtension(target);
+    }
+
+    /// <summary>
+    /// For a page that can't be saved (its file is locked, or its folder is gone) and is about to be closed: writes it as
+    /// a new page, "Title (unsaved changes)", beside the original, or into <paramref name="fallbackFolder"/> if that
+    /// fails too. Returns the file it wrote.
+    /// </summary>
+    public string KeepUnsaved(Page page, string fallbackFolder)
+    {
+        lock (_lock)
+        {
+            var copy = PageFile.Deserialize(PageFile.Serialize(page));
+            copy.Id = Notebook.NewId();
+            foreach (var b in copy.Blocks) b.Id = Notebook.NewId();
+            var title = (string.IsNullOrWhiteSpace(page.Title) ? "Untitled page" : page.Title.Trim()) + " (unsaved changes)";
+            string Write(string dir)
+            {
+                var file = UniquePath(dir, SafeName(title, "Untitled page"), PageFile.Extension, null);
+                copy.Title = Path.GetFileNameWithoutExtension(file);
+                WriteAtomic(file, PageFile.Serialize(copy));
+                return file;
+            }
+            if (_sections.TryGetValue(page.SectionId, out var sec) && Directory.Exists(sec.Dir))
+                try
+                {
+                    var kept = Write(sec.Dir);
+                    ScanLocked(); // list it right away
+                    return kept;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* try the other folder */ }
+            Directory.CreateDirectory(fallbackFolder);
+            return Write(fallbackFolder);
+        }
     }
 
     /// <summary>
@@ -750,9 +812,40 @@ public sealed class NotebookStore : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
             _stalePreviews.Remove(pageId);
             _freshPreviews[pageId] = preview;
-            return true;
         }
+        PreviewChanged?.Invoke(pageId);
+        return true;
     }
+
+    /// <summary>
+    /// The page's preview picture (PNG) for showing in the app: the one stored in its file, or a freshly drawn one if the
+    /// file has none yet. Null if the page is gone, can't be drawn, or is only in the cloud (reading it would download
+    /// it). Safe to call in the background.
+    /// </summary>
+    public byte[]? GetPreview(string pageId)
+    {
+        string file;
+        lock (_lock)
+        {
+            if (!_pages.TryGetValue(pageId, out var entry)) return null;
+            file = entry.File;
+        }
+        try
+        {
+            if (!File.Exists(file) || IsCloudOnly(File.GetAttributes(file))) return null;
+            // Shared for delete too, so a save that swaps the file in meanwhile isn't blocked.
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                if (PageFile.ReadPreview(stream) is { } stored) return stored;
+            return RenderPreview(PageFile.Deserialize(File.ReadAllBytes(file)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>
+    /// A new preview picture was written for this page (its id). Raised on whichever thread wrote it, so handlers must
+    /// return quickly and not call back into the store.
+    /// </summary>
+    public event Action<string>? PreviewChanged;
 
     /// <summary>Called when a page preview couldn't be drawn (for logging).</summary>
     public Action<Exception>? PreviewError { get; set; }
@@ -797,6 +890,7 @@ public sealed class NotebookStore : IDisposable
                     if (known && StampOf(file) is { } st) _known[id] = st;
                     updated++;
                 }
+                PreviewChanged?.Invoke(id);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -930,7 +1024,13 @@ public sealed class NotebookStore : IDisposable
     internal static void WriteAtomic(string path, byte[] data)
     {
         var tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, data);
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(data);
+            // On the disk, not just in Windows' memory, before it replaces the page: otherwise the power going can leave
+            // a page that is empty or full of zeros.
+            fs.Flush(flushToDisk: true);
+        }
         for (int attempt = 1; ; attempt++)
         {
             try

@@ -273,6 +273,18 @@ public class StoreTests
     }
 
     [Fact]
+    public void BackupsGoToTheDefaultFolderGivenUntilAnotherIsPicked()
+    {
+        using var t = new TempLibrary();
+        var own = Path.Combine(t.Root, Library.HiddenFolderName, "backups");
+        var svc = new BackupService(t.Library, own);
+        Assert.Equal(own, svc.BackupFolder);
+        Assert.StartsWith(own, svc.CreateBackup().Path);
+        svc.BackupFolder = Path.Combine(t.Root, "picked");
+        Assert.Equal(Path.Combine(t.Root, "picked"), svc.BackupFolder);
+    }
+
+    [Fact]
     public void BackupPrunesOldOnes()
     {
         using var t = new TempLibrary();
