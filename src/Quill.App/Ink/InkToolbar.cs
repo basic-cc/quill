@@ -144,7 +144,9 @@ public sealed class InkToolbar : UserControl
             row.Children.Add(Separator(horizontal));
 
             row.Children.Add(ModeButton());
-            row.Children.Add(PlainButton(IconPaths.More, "More", null, _moreMenu));
+            var more = PlainButton(IconPaths.More, "More", null, _moreMenu);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(more, "ToolbarMore"); // for the UI stress tests
+            row.Children.Add(more);
         }
 
         var scroller = new ScrollViewer

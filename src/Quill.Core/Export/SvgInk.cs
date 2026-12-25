@@ -77,8 +77,10 @@ public static class PageLayout
     /// pages; any other note counts Letter pages. <paramref name="blocks"/> are the blocks from top to bottom, and
     /// <paramref name="viewTop"/> and <paramref name="viewHeight"/> the visible part, all in column coordinates.
     /// <paramref name="scrolled"/> runs from 0 (top of the note) to 1 (its end).
+    /// <paramref name="breaks"/> is where the page dividers are, if they're showing, so the count matches them.
     /// </summary>
-    public static (int Page, int Count) PageAt(IReadOnlyList<(double Top, double Height, bool PdfPage)> blocks, double viewTop, double viewHeight, double scrolled)
+    public static (int Page, int Count) PageAt(IReadOnlyList<(double Top, double Height, bool PdfPage)> blocks, double viewTop, double viewHeight, double scrolled,
+        IReadOnlyList<double>? breaks = null)
     {
         if (blocks.Count == 0) return (1, 1);
         // Look near the top of the view at the start of the note and near its bottom at the end, so scrolling always
@@ -87,6 +89,7 @@ public static class PageLayout
         var pdf = blocks.Where(b => b.PdfPage).ToList();
         if (pdf.Sum(b => b.Height) > blocks.Sum(b => b.Height) / 2)
             return (Math.Max(1, pdf.Count(b => b.Top <= at)), pdf.Count);
+        if (breaks is not null) return (1 + breaks.Count(y => y <= at), 1 + breaks.Count);
         var end = blocks[^1].Top + blocks[^1].Height;
         var count = Math.Max(1, (int)Math.Ceiling((end - 1) / LetterHeight));
         return (Math.Clamp((int)Math.Floor(at / LetterHeight) + 1, 1, count), count);
