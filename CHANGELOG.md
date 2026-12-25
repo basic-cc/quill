@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · Simpler Settings
+- Settings is shorter: most options no longer have a description under their name.
+- The Home layout option is gone from Settings. To put every widget back in its first place, choose **Reset layout** in any widget's ⋯ menu.
+
 ## 2026-12-25 · Drawings over text in Markdown exports
 - Markdown exports now keep what you drew or wrote over text, as separate pictures below that text. Before, it was left out.
 - The export window warns you when this applies, and its text is shorter.
