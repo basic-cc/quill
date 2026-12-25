@@ -577,6 +577,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private static readonly TimeSpan PillIdle = TimeSpan.FromSeconds(2);
     private (double H, double V, float Zoom) _pillView = (0, 0, 1);
     private long _pillMovedAt, _pillZoomTextAt;
+    private bool _pillAwake;
 
     /// <summary>
     /// The pill at the bottom right: "Page 2 out of 5" all the time, with the zoom level before it while scrolling or
@@ -676,9 +677,15 @@ public sealed class PageEditor : Grid, IBlockHost
         {
             _pillView = view;
             _pillMovedAt = now;
-            _pillZoom.Visibility = Visibility.Visible;
-            _pillBackground.Opacity = 1;
-            if (!_pillTimer.IsRunning) { _pillTimer.Interval = PillIdle; _pillTimer.Start(); }
+            // Only on the first move: this runs for every frame of a scroll.
+            if (!_pillAwake)
+            {
+                _pillAwake = true;
+                _pillZoom.Visibility = Visibility.Visible;
+                _pillBackground.Opacity = 1;
+                _pillTimer.Interval = PillIdle;
+                _pillTimer.Start();
+            }
         }
         // New text lays out the window again, which is too much work for every frame of a fast zoom.
         if (!settled && now - _pillZoomTextAt < 150) return;
@@ -699,6 +706,7 @@ public sealed class PageEditor : Grid, IBlockHost
             _pillTimer.Start();
             return;
         }
+        _pillAwake = false;
         _pillZoom.Visibility = Visibility.Collapsed;
         _pillBackground.Opacity = PillRestingOpacity;
     }
