@@ -522,9 +522,9 @@ public sealed class Scenarios(StressRun run)
             for (var i = 0; i < 9; i++)
             {
                 Mouse.Scroll(-1); Thread.Sleep(450);
-                if (i is 0 or 3 or 6) run.Screenshot($"wheel-{i}");
+                
             }
-            for (var i = 0; i < 5; i++) { Mouse.Scroll(-1); Thread.Sleep(300); }
+            for (var i = 0; i < 17; i++) { Mouse.Scroll(1); Thread.Sleep(350); if (i is 9 or 13) run.Screenshot($"wheel-up-{i}"); }
             run.Screenshot("wheel-crossed");
         }
         // With the sidebar hidden, the wheel at the far left edge flips to another page of the folder.
