@@ -593,17 +593,36 @@ public sealed class Scenarios(StressRun run)
             var first = Position();
             Ui.ScrollTo(run, 100);
             var last = Position();
-            run.Log($"title bar: {first}, then {last}");
+            run.Log($"page number: {first}, then {last}");
             var count = first.Split(' ')[^1];
             if (!first.StartsWith("Page 1 out of ") || count == "1" || last != $"Page {count} out of {count}")
-                throw new StressFailure($"Expected the first and last page in the title bar, got \"{first}\" and \"{last}\".");
+                throw new StressFailure($"Expected the first and last page at the bottom, got \"{first}\" and \"{last}\".");
+            if (i == 0) Pill();
             Ui.OpenPage(run, small);
             Thread.Sleep(300);
             if (Position() != "Page 1 out of 1") throw new StressFailure($"A one-line page shows \"{Position()}\".");
         }
 
+        // The pill at the bottom: the zoom level shows while scrolling and goes when idle; the page number stays put.
+        void Pill()
+        {
+            Ui.ScrollTo(run, 50);
+            if (!Ui.ZoomShown(run)) throw new StressFailure("The zoom level doesn't show while scrolling.");
+            var moving = Pages();
+            run.Screenshot("pill-scrolling");
+            Thread.Sleep(3500);
+            if (Ui.ZoomShown(run)) throw new StressFailure("The zoom level still shows after 3.5 idle seconds.");
+            var idle = Pages();
+            run.Screenshot("pill-idle");
+            var window = run.Session.Window.BoundingRectangle;
+            run.Log($"page number while scrolling {moving}, idle {idle}, window {window}");
+            if (Math.Abs(idle.Left - moving.Left) > 1 || Math.Abs(idle.Top - moving.Top) > 1) throw new StressFailure($"The page number moved when idle: {moving}, then {idle}.");
+            if (idle.Top < window.Top + window.Height * 0.7) throw new StressFailure($"The page number isn't at the bottom: {idle} in {window}.");
+        }
+
+        System.Drawing.Rectangle Pages() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number at the bottom").BoundingRectangle;
         System.Drawing.Rectangle TitleBox() => run.Session.WaitFor(cf => cf.ByAutomationId("PageTitle"), TimeSpan.FromSeconds(5), "the page title").BoundingRectangle;
-        string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number in the title bar").Name;
+        string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number at the bottom").Name;
         bool InTitleBar(string text) => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(text)))
             .Any(e => e.BoundingRectangle.Top < run.Session.Window.BoundingRectangle.Top + 56);
     }
@@ -747,7 +766,7 @@ public sealed class Scenarios(StressRun run)
             Thread.Sleep(1200);
             return was;
         }
-        string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number in the title bar").Name;
+        string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number at the bottom").Name;
 
         if (run.Round == 1 && Dividers(flip: false) != ToggleState.Off) throw new StressFailure("Page dividers aren't off by default.");
         if (Dividers(flip: true) != ToggleState.Off) throw new StressFailure("Page dividers were already on.");
@@ -763,8 +782,8 @@ public sealed class Scenarios(StressRun run)
         Ui.SaveAs(run, file);
         WaitForFile(file, "%PDF");
         var pages = LibraryCheck.ReadPdf(file).Count;
-        run.Log($"title bar at the end: {last}; the PDF has {pages} pages");
-        if (pages < 2 || last != $"Page {pages} out of {pages}") throw new StressFailure($"The PDF has {pages} pages, but the title bar says \"{last}\" with page dividers on.");
+        run.Log($"page number at the end: {last}; the PDF has {pages} pages");
+        if (pages < 2 || last != $"Page {pages} out of {pages}") throw new StressFailure($"The PDF has {pages} pages, but the page number says \"{last}\" with page dividers on.");
         Ui.ScrollTo(run, 0);
         var labels = run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).Select(e => e.SafeName())
             .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^Page \d+$")).ToList();
