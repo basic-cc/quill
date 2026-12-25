@@ -209,8 +209,9 @@ public sealed class QuillSession : IDisposable
     }
 
     /// <summary>
-    /// Where the page is on screen. After zooming in, UI Automation can report it reaching far above the window; a pen
-    /// stroke placed by that lands on the title bar and drags the window. So it's cut off below the bars at the top.
+    /// Where the page is on screen. UI Automation can report it as big as everything on it: reaching far above the window
+    /// after zooming in, where a pen stroke lands on the title bar and drags the window, or far below it on a long page,
+    /// where the mouse ends up on the taskbar. So it's cut off below the bars at the top and at the window's other edges.
     /// </summary>
     public Rectangle PageArea
     {
@@ -218,7 +219,8 @@ public sealed class QuillSession : IDisposable
         {
             const int bars = 112; // the title bar and the formatting bar
             var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
-            return Rectangle.FromLTRB(area.Left, Math.Max(area.Top, _window.BoundingRectangle.Top + bars), area.Right, area.Bottom);
+            var window = _window.BoundingRectangle;
+            return Rectangle.FromLTRB(area.Left, Math.Max(area.Top, window.Top + bars), Math.Min(area.Right, window.Right), Math.Min(area.Bottom, window.Bottom));
         }
     }
 
