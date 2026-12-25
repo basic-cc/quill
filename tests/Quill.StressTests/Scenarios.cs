@@ -680,15 +680,170 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(800);
         Ui.Invoke(settings);
         Thread.Sleep(500);
-        if (run.Session.Find(cf => cf.ByName("Pop out the notebook explorer")) is { } pop)
+        // Hide the floating sidebar with the button at the top left, then bring it back.
+        run.Screenshot($"sidebar-r{run.Round}");
+        void ToggleSidebar() => Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("PART_PaneToggleButton"), TimeSpan.FromSeconds(5), "the sidebar button"));
+        ToggleSidebar();
+        Thread.Sleep(500);
+        if (Showing("NewButton")) throw new StressFailure("The sidebar is still showing after hiding it.");
+        run.Screenshot($"sidebar-hidden-r{run.Round}");
+        // With the sidebar hidden, the wheel at the far left edge flips to another page of the folder.
+        if (titles.Count > 1)
         {
-            Ui.Invoke(pop);
-            Thread.Sleep(800);
-            if (run.Session.Find(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Back to the page").Or(cf.ByName("Back to Home")))) is { } back) Ui.Invoke(back);
-            Thread.Sleep(500);
+            string Title() => run.Session.Find(cf => cf.ByAutomationId("PageTitle")) is { } t ? Ui.GetText(t) : "";
+            var window = run.Session.Window.BoundingRectangle;
+            var before = Title();
+            Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, window.Top + window.Height / 2);
+            Ui.Nudge();
+            Thread.Sleep(600); // the wheel shows itself first
+            run.Screenshot($"wheel-hover-r{run.Round}");
+            foreach (var notch in new[] { -1, -1, 1, 1 }) // the next page, or the previous one from the last page
+            {
+                if (Title() != before) break;
+                Mouse.Scroll(notch);
+                Thread.Sleep(300);
+            }
+            if (Title() == before) throw new StressFailure("Scrolling at the left edge didn't change the page.");
+            Thread.Sleep(300);
+            run.Screenshot($"flip-r{run.Round}");
+            // The page wheel also takes clicks on the page above or below the open one, and dragging.
+            var middle = run.Session.PageArea.Top + run.Session.PageArea.Height / 2;
+            void OnWheel(string what, params Action[] tries)
+            {
+                var from = Title();
+                foreach (var attempt in tries)
+                {
+                    Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, middle);
+                    Ui.Nudge();
+                    Thread.Sleep(600);
+                    attempt();
+                    Thread.Sleep(700);
+                    run.Screenshot($"wheel-{what}-r{run.Round}");
+                    if (Title() != from) return;
+                }
+                throw new StressFailure($"The page wheel didn't change the page on a {what}.");
+            }
+            void ClickAt(int dy)
+            {
+                Mouse.Position = new Point(Math.Max(window.Left, 0) + 110, middle + dy);
+                Ui.Nudge();
+                Thread.Sleep(200);
+                Mouse.Click(Mouse.Position);
+            }
+            OnWheel("click", () => ClickAt(110), () => ClickAt(-110));
+            OnWheel("drag", () => Ui.DragBy(-200), () => Ui.DragBy(200));
+            PenBarOnTheLeft("wheel");
         }
+        ToggleSidebar();
+        Thread.Sleep(500);
+        if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back.");
+        // The other choice for the left edge: the hidden sidebar slides out while the mouse is there, and scrolling flips pages.
+        if (titles.Count > 1)
+        {
+            void PickEdge(string option)
+            {
+                Ui.Invoke(settings);
+                Thread.Sleep(800);
+                run.Session.WaitFor(cf => cf.ByControlType(ControlType.ComboBox).And(cf.ByName("Flip through pages at the left edge")), TimeSpan.FromSeconds(5), "the left edge setting")
+                    .AsComboBox().Select(option);
+                Thread.Sleep(500);
+                run.Screenshot($"edge-setting-r{run.Round}");
+                Ui.Invoke(settings);
+                Thread.Sleep(500);
+            }
+            string Title() => run.Session.Find(cf => cf.ByAutomationId("PageTitle")) is { } t ? Ui.GetText(t) : "";
+            PickEdge("Sidebar panel");
+            ToggleSidebar();
+            Thread.Sleep(300);
+            var area = run.Session.PageArea;
+            Mouse.Position = new Point(Math.Max(area.Left, 0) + 45, area.Top + area.Height / 2);
+            Ui.Nudge();
+            Thread.Sleep(900);
+            Ui.Nudge();
+            if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out at the left edge.");
+            run.Screenshot($"edge-panel-r{run.Round}");
+            var before = Title();
+            foreach (var notch in new[] { -1, -1, 1, 1 })
+            {
+                if (Title() != before) break;
+                Mouse.Scroll(notch);
+                Thread.Sleep(300);
+            }
+            if (Title() == before) throw new StressFailure("Scrolling over the slid-out sidebar didn't change the page.");
+            Mouse.Position = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+            Ui.Nudge();
+            Thread.Sleep(1800);
+            if (Showing("NewButton")) throw new StressFailure("The slid-out sidebar didn't go away.");
+            PenBarOnTheLeft("panel");
+            ToggleSidebar();
+            Thread.Sleep(500);
+            PickEdge("Page wheel");
+        }
+        // A click on an empty part of the sidebar (left of New) expands it over the whole window; its close button and Escape bring it back.
+        var edge = run.Session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(5), "the New button").BoundingRectangle;
+        Mouse.Position = new Point(edge.Left - 5, edge.Top + edge.Height / 2);
+        Thread.Sleep(500);
+        run.Screenshot($"sidebar-hover-r{run.Round}");
+        Mouse.Click(Mouse.Position);
+        Thread.Sleep(1200);
+        if (Showing("NewButton")) throw new StressFailure("The sidebar is showing over the expanded explorer.");
+        run.Screenshot($"explorer-r{run.Round}");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ExplorerClose"), TimeSpan.FromSeconds(5), "the explorer's close button"));
+        Thread.Sleep(500);
+        if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back after closing the explorer.");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ExpandButton"), TimeSpan.FromSeconds(5), "the expand button"));
+        Thread.Sleep(1000);
+        if (Showing("NewButton")) throw new StressFailure("The expand button didn't open the explorer.");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(700);
+        if (!Showing("NewButton")) throw new StressFailure("Escape didn't close the explorer.");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("HomeButton"), TimeSpan.FromSeconds(5), "the Home button"));
+        Thread.Sleep(600);
+        if (Showing("PageTitle")) throw new StressFailure("The Home button didn't open Home.");
+        run.Screenshot($"sidebar-home-r{run.Round}");
         if (_page is not null) Ui.OpenPage(run, _page);
     }
+
+    /// <summary>With the pen bar docked on the left, its buttons still take clicks while the page wheel or sidebar panel is out.</summary>
+    private void PenBarOnTheLeft(string picker)
+    {
+        System.Drawing.Rectangle Add() => run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarAdd"), TimeSpan.FromSeconds(5), "the pen bar").BoundingRectangle;
+        var area = run.Session.PageArea;
+        var middle = area.Top + area.Height / 2;
+        var add = Add();
+        Ui.Drag(new Point(add.Left - 14, add.Top + add.Height / 2), new Point(Math.Max(area.Left, 0) + 60, middle));
+        Thread.Sleep(1800);
+        add = Add();
+        if (add.Left > area.Left + 200) throw new StressFailure("The pen bar didn't dock on the left.");
+        Mouse.Position = new Point(area.Left + 400, middle); // away from the edge first, then to it
+        Ui.Nudge();
+        Mouse.Position = new Point(Math.Max(run.Session.Window.BoundingRectangle.Left, 0) + 6, middle);
+        Ui.Nudge();
+        Thread.Sleep(900);
+        run.Screenshot($"edge-penbar-{picker}-r{run.Round}");
+        add = Add();
+        if (picker == "panel")
+        {
+            if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out beside the pen bar.");
+            var panel = run.Session.WaitFor(cf => cf.ByAutomationId("SettingsButton"), TimeSpan.FromSeconds(5), "the Settings button").BoundingRectangle;
+            if (add.Left < panel.Right) throw new StressFailure("The pen bar didn't move to the right of the sidebar.");
+        }
+        Mouse.Position = new Point(add.Left + add.Width / 2, add.Top + add.Height / 2);
+        Ui.Nudge();
+        Mouse.Click(Mouse.Position);
+        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Import PDF into this page…")), TimeSpan.FromSeconds(3), $"the pen bar's + menu, with the {picker} out");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(400);
+        Mouse.Position = new Point(area.Left + area.Width / 2, middle);
+        Ui.Nudge();
+        Thread.Sleep(2500);
+        add = Add();
+        Ui.Drag(new Point(add.Left + add.Width / 2, add.Top - 11), new Point(area.Left + area.Width / 2, area.Top + 40)); // back to the top
+        Thread.Sleep(800);
+    }
+
+    private bool Showing(string automationId) =>
+        run.Session.Find(cf => cf.ByAutomationId(automationId)) is { } e && !e.Offscreen();
 
     // ------------------------------------------------------------------ export
 
