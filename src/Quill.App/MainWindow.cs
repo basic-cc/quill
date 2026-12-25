@@ -64,7 +64,6 @@ public sealed class MainWindow : Window
     private readonly TitleBar _titleBar;
     /// <summary>"Page 2 out of 5" at the right of the title bar, while a page is open.</summary>
     private readonly TextBlock _pagePosition = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0), Visibility = Visibility.Collapsed };
-    private readonly Button _popOutButton;
     /// <summary>The floating panel over the left edge: search, Home, the notebook tree and New.</summary>
     private readonly Grid _sidebar;
     /// <summary>Invisible, down the window's left edge while the sidebar is hidden: scrolling or dragging a finger on it flips pages.</summary>
@@ -81,7 +80,7 @@ public sealed class MainWindow : Window
     private readonly Grid _wheelHost;
     /// <summary>Lightens the sidebar while the mouse is over it.</summary>
     private readonly Border _sidebarGlow;
-    private readonly FontIcon _sidebarArrow;
+    private readonly Button _sidebarArrow;
     private readonly Grid _body;
     private readonly StackPanel _bars;
     private bool _sidebarOpen = true;
@@ -90,8 +89,7 @@ public sealed class MainWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _peekEnd = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
     private readonly ScrollViewer _treeScroll;
     private readonly NavTree _tree = new();
-    private readonly Grid _homeRow;
-    private readonly TextBlock _homeLabel = new() { Text = "Home", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button _homeButton;
     private readonly AutoSuggestBox _search;
     private readonly InfoBar _info = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0) };
     private readonly InfoBar _updateBar = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0), Severity = InfoBarSeverity.Informational, Title = "Update available" };
@@ -151,17 +149,7 @@ public sealed class MainWindow : Window
         _home.PageOpened += id => { OpenPage(id); ShowView(View.Editor); };
         _home.Message += ShowMessage;
 
-        // ---------------- title bar: modern caption buttons (the expand arrow sits beside search)
-        _popOutButton = new Button
-        {
-            Content = new FontIcon { Glyph = "", FontSize = 14 },
-            Padding = new Thickness(9, 7, 9, 7),
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
-        ToolTipService.SetToolTip(_popOutButton, ExpandTip);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_popOutButton, "ExpandButton");
-        _popOutButton.Click += (_, _) => ShowView(View.Explorer);
-
+        // ---------------- title bar: modern caption buttons
         _titleBar = new TitleBar
         {
             Title = "Quill",
@@ -201,7 +189,7 @@ public sealed class MainWindow : Window
         _wheel.DragEnded += () => { _flip.Reset(); _wheel.Settle(); };
         _wheel.PageChosen += slice => FlipTo(slice.PageId, slice.Offset);
 
-        _homeRow = BuildHomeRow();
+        _homeButton = BuildHomeButton();
 
         _tree.ItemInvoked += OnTreeItemInvoked;
         _tree.ItemContextRequested += ShowContextMenu;
@@ -273,7 +261,6 @@ public sealed class MainWindow : Window
             Translation = new System.Numerics.Vector3(0, 0, 32),
         };
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebarGlow = new Border
@@ -281,33 +268,42 @@ public sealed class MainWindow : Window
             Background = Palette.Get("SidebarHoverBrush"), CornerRadius = new CornerRadius(11), Opacity = 0, IsHitTestVisible = false,
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) },
         };
-        Grid.SetRowSpan(_sidebarGlow, 4);
+        Grid.SetRowSpan(_sidebarGlow, 3);
         _sidebar.Children.Add(_sidebarGlow);
         _sidebar.Tapped += OnSidebarTapped;
-        var searchRow = new Grid { Margin = new Thickness(12, 12, 12, 6), ColumnSpacing = 6 };
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var searchRow = new Grid { Margin = new Thickness(8, 12, 12, 10), ColumnSpacing = 4 };
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        searchRow.Children.Add(_search);
-        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 1);
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        searchRow.Children.Add(_homeButton);
+        searchRow.Children.Add(_search); Grid.SetColumn(_search, 1);
         _sidebar.Children.Add(searchRow);
-        _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
         _treeScroll = new ScrollViewer { Content = _tree };
-        _sidebar.Children.Add(_treeScroll); Grid.SetRow(_treeScroll, 2);
-        _sidebar.Children.Add(commands); Grid.SetRow(commands, 3);
+        _sidebar.Children.Add(_treeScroll); Grid.SetRow(_treeScroll, 1);
+        _sidebar.Children.Add(commands); Grid.SetRow(commands, 2);
         // These keep their width while the sidebar stretches, which leaves the new strip on the right to the arrow.
-        foreach (var part in new FrameworkElement[] { searchRow, _homeRow, _treeScroll, commands })
+        foreach (var part in new FrameworkElement[] { searchRow, _treeScroll, commands })
         {
             part.HorizontalAlignment = HorizontalAlignment.Left;
             part.Width = SidebarWidth - 2 - part.Margin.Left - part.Margin.Right; // 2: the border
         }
-        _sidebarArrow = new FontIcon
+        // A real button, so the keyboard and screen readers can expand the sidebar too. Without the mouse on the sidebar
+        // it lets clicks through, to the page name a finger taps there.
+        _sidebarArrow = new Button
         {
-            Glyph = "\uE76C", FontSize = 12, Foreground = Palette.TextSecondary, Margin = new Thickness(0, 0, 2, 0),
+            Content = new FontIcon { Glyph = "\uE76C", FontSize = 12, Foreground = Palette.TextSecondary },
+            Width = 16, Height = 48, MinWidth = 0, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-            Opacity = 0, IsHitTestVisible = false, // a click on it is a click on the sidebar, which expands
+            Opacity = 0, IsHitTestVisible = false,
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) },
         };
-        Grid.SetRowSpan(_sidebarArrow, 4);
+        ToolTipService.SetToolTip(_sidebarArrow, ExpandTip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sidebarArrow, ExpandTip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_sidebarArrow, "ExpandButton");
+        _sidebarArrow.Click += (_, _) => ShowView(View.Explorer);
+        _sidebarArrow.GotFocus += (_, _) => { if (_sidebarArrow.FocusState == FocusState.Keyboard) _sidebarArrow.Opacity = 1; };
+        _sidebarArrow.LostFocus += (_, _) => { if (!_sidebarHinted) _sidebarArrow.Opacity = 0; };
+        Grid.SetRowSpan(_sidebarArrow, 3);
         _sidebar.Children.Add(_sidebarArrow);
 
         // ---------------- content
@@ -456,7 +452,7 @@ public sealed class MainWindow : Window
         _explorer.Visibility = view == View.Explorer ? Visibility.Visible : Visibility.Collapsed;
         _settings.Visibility = view == View.Settings ? Visibility.Visible : Visibility.Collapsed;
         _explorer.CloseTip = _backView == View.Home ? "Back to Home" : "Back to the page";
-        _homeRow.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
+        _homeButton.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
         if (view == View.Home) _home.Refresh();
         UpdateTitleBar();
 
@@ -572,6 +568,7 @@ public sealed class MainWindow : Window
         if (_sidebarHinted == on) return;
         _sidebarHinted = on;
         _sidebarGlow.Opacity = _sidebarArrow.Opacity = on ? 1 : 0;
+        _sidebarArrow.IsHitTestVisible = on;
         var stretch = new DoubleAnimation
         {
             To = SidebarWidth + (on ? SidebarHint : 0), Duration = TimeSpan.FromMilliseconds(180),
@@ -952,24 +949,19 @@ public sealed class MainWindow : Window
 
     // =====================================================================================  home
 
-    private Grid BuildHomeRow()
+    private Button BuildHomeButton()
     {
-        var row = new Grid
+        var home = new Button
         {
-            Height = 36, Margin = new Thickness(6, 0, 6, 6), Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(5),
-            Background = new SolidColorBrush(Colors.Transparent), ColumnSpacing = 10,
+            Content = new FontIcon { Glyph = "\uE80F", FontSize = 15 }, Width = 36, Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Stretch, BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), // filled while Home is showing (see ShowView)
         };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new FontIcon { Glyph = "\uE80F", FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
-        Grid.SetColumn(_homeLabel, 1);
-        row.Children.Add(_homeLabel);
-        ToolTipService.SetToolTip(row, "Statistics, recent notes, what's new and feedback");
-        Brush Rest() => _view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
-        row.PointerEntered += (_, _) => row.Background = Palette.Get(_view == View.Home ? "SubtleFillColorSecondaryBrush" : "SubtleFillColorTertiaryBrush");
-        row.PointerExited += (_, _) => row.Background = Rest();
-        row.Tapped += (_, e) => { e.Handled = true; ShowView(View.Home); };
-        return row;
+        ToolTipService.SetToolTip(home, "Home: statistics, recent notes, what's new and feedback");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(home, "Home");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(home, "HomeButton");
+        home.Click += (_, _) => ShowView(View.Home);
+        return home;
     }
 
     private static Page CreateWelcomePage(string sectionId)

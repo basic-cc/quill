@@ -797,6 +797,10 @@ public sealed class Scenarios(StressRun run)
         QuillSession.Press(VirtualKeyShort.ESCAPE);
         Thread.Sleep(700);
         if (!Showing("NewButton")) throw new StressFailure("Escape didn't close the explorer.");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("HomeButton"), TimeSpan.FromSeconds(5), "the Home button"));
+        Thread.Sleep(600);
+        if (Showing("PageTitle")) throw new StressFailure("The Home button didn't open Home.");
+        run.Screenshot($"sidebar-home-r{run.Round}");
         if (_page is not null) Ui.OpenPage(run, _page);
     }
 
