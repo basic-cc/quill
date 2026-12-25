@@ -203,6 +203,8 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // The ink toolbar floats over the page (added to the viewport below, above the input layer).
         _toolbar = new InkToolbar(Tools, Undo, BuildMoreMenu());
+        _toolbar.PointerEntered += (_, _) => IsPointerOnBar = true;
+        _toolbar.PointerExited += (_, _) => IsPointerOnBar = false;
         _toolbar.AddDrawingAreaRequested += () => InsertInkBlock();
         _toolbar.AddDividerRequested += () => InsertBlock(BlockType.Divider);
         _toolbar.ImportPdfRequested += () => _ = ImportPdfIntoPageAsync();
@@ -1088,7 +1090,13 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Room the pen bar takes along the left edge while it is docked there, from the page's inset; otherwise 0.</summary>
-    public double LeftBarWidth => Tools.ToolbarDock == ToolbarDock.Left ? _toolbar.Margin.Left + _toolbar.ActualWidth : 0;
+    public double LeftBarWidth => Tools.ToolbarDock == ToolbarDock.Left ? InkToolbar.LeftMargin + _toolbar.ActualWidth : 0;
+
+    /// <summary>The pointer is on the pen bar.</summary>
+    public bool IsPointerOnBar { get; private set; }
+
+    /// <summary>Moves a pen bar docked on the left aside, without moving the page.</summary>
+    public void ShiftLeftBar(double shift) => _toolbar.ShiftFromLeft(shift);
 
     /// <summary>
     /// Keeps the page clear of what floats over the window's left edge. The paper and the formatting bar's band still

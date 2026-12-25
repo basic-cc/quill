@@ -471,6 +471,8 @@ public sealed class MainWindow : Window
 
     private const string ExpandTip = "Expand to full window";
 
+    private const double OpenSidebarInset = SidebarGap + SidebarWidth + SidebarHint + 4;
+
     private bool SidebarCoversPage => _body.ActualWidth is > 0 and < SidebarOverlapWidth;
 
     /// <summary>The button at the top left. The expanded explorer stands in for the sidebar, so there it goes back to that.</summary>
@@ -515,13 +517,14 @@ public sealed class MainWindow : Window
         var showing = open || _sidebarPeek;
         _sidebarHost.Visibility = showing ? Visibility.Visible : Visibility.Collapsed;
         // While it is only out for a moment, scrolling goes through the pages (see OnEdgeWheel) instead of moving the list.
-        _sidebarHost.Margin = new Thickness(_sidebarPeek ? EdgeStart : 0, 0, 0, 0);
+        // A pen bar docked on the left moves over to the sidebar's right side, where it is when the sidebar is open.
+        _editor.ShiftLeftBar(_sidebarPeek ? OpenSidebarInset - EdgeStripWidth : 0);
         _treeScroll.VerticalScrollMode = _sidebarPeek ? ScrollMode.Disabled : ScrollMode.Auto;
         if (!showing) HintSidebar(false);
         if (!strip) { _wheel.Dismiss(); _edgeHover.Stop(); }
         _edgeStrip.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 
-        var inset = full || (open && SidebarCoversPage) ? 0 : open ? SidebarGap + SidebarWidth + SidebarHint + 4 : strip ? EdgeStripWidth : 0;
+        var inset = full || (open && SidebarCoversPage) ? 0 : open ? OpenSidebarInset : strip ? EdgeStripWidth : 0;
         _editor.SetLeftInset(inset);
         _home.Padding = _settings.Padding = _bars.Padding = new Thickness(inset, 0, 0, 0);
     }
@@ -558,7 +561,7 @@ public sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ flipping pages at the left edge
 
-    /// <summary>Where the page wheel or slid-out sidebar starts: the window's edge, or right of a pen bar docked on the left.</summary>
+    /// <summary>Where the page wheel starts: the window's edge, or right of a pen bar docked on the left.</summary>
     private double EdgeStart => _view == View.Editor && _editor.LeftBarWidth is > 0 and var bar ? EdgeStripWidth + bar + 6 : 0;
 
     /// <summary>
@@ -629,14 +632,15 @@ public sealed class MainWindow : Window
     private void EndSidebarPeek()
     {
         if (!_sidebarPeek) return;
-        // Stay while one of its menus is open, or while typing in its search box.
+        // Stay while one of its menus is open, while typing in its search box, and while the pen bar beside it is in use.
         var typing = FocusManager.GetFocusedElement(_root.XamlRoot) is TextBox && _search.FocusState != FocusState.Unfocused;
-        if (typing || _edgeDragY is not null || VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Any(p => p.Child is not ToolTip))
+        if (typing || _editor.IsPointerOnBar || _edgeDragY is not null || VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Any(p => p.Child is not ToolTip))
         {
             KeepPeekFor(500);
             return;
         }
         _sidebarPeek = false;
+        _tree.ShowProgress(null, 0);
         UpdateSidebarLayout();
     }
 
@@ -662,6 +666,7 @@ public sealed class MainWindow : Window
         _edgeDragY = null;
         _flip.Reset();
         _wheel.Settle();
+        _tree.ShowProgress(null, 0);
     }
 
     /// <summary>Dragging up or down the left edge turns the wheel with it.</summary>
@@ -694,7 +699,11 @@ public sealed class MainWindow : Window
         }
         if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
         {
-            if (EdgeShowsPanel) PeekSidebar();
+            if (EdgeShowsPanel)
+            {
+                PeekSidebar();
+                _tree.ShowProgress(next.Page.Id, Math.Abs(_flip.Progress));
+            }
             else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
             return;
         }
@@ -709,7 +718,11 @@ public sealed class MainWindow : Window
         if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
         if (_view != View.Editor) ShowView(View.Editor, animate: false);
         if (offset != 0) Animate(_editor, fromX: 0, fromY: offset > 0 ? 24 : -24);
-        if (EdgeShowsPanel) PeekSidebar();
+        if (EdgeShowsPanel)
+        {
+            PeekSidebar();
+            _tree.FinishProgress(pageId);
+        }
         else Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
     }
 
