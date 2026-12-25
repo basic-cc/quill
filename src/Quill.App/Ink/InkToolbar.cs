@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Quill.App.Controls;
 using Quill.Core.Ink;
 using Quill.Core.Model;
 using Windows.Foundation;
@@ -75,6 +76,7 @@ public sealed class InkToolbar : UserControl
 
         _visual = ElementCompositionPreview.GetElementVisual(this);
         ElementCompositionPreview.SetIsTranslationEnabled(this, true);
+        _aside = new EdgeSlide(this);
 
         _state.Changed += Sync;
         _undo.Changed += Sync;
@@ -251,9 +253,31 @@ public sealed class InkToolbar : UserControl
 
     // =====================================================================================  docking / dragging
 
+    /// <summary>Space between the page area's left edge and a toolbar docked there.</summary>
+    public const double LeftMargin = 12;
+    private readonly EdgeSlide _aside;
+    private double _leftShift;
+    private ToolbarDock? _shiftedDock;
+
+    /// <summary>Moves a toolbar docked on the left further right, to make room for something at the edge. 0 puts it back.</summary>
+    /// <param name="slide">False when the page area moves in the same moment, to put it there at once.</param>
+    public void ShiftFromLeft(double shift, bool slide)
+    {
+        if (_leftShift == shift) return;
+        _leftShift = shift;
+        if (_state.ToolbarDock != ToolbarDock.Left) return;
+        if (slide) _aside.To(shift, leaving: shift == 0);
+        else _aside.Jump(shift);
+    }
+
     /// <summary>Positions the toolbar against its edge of the page area.</summary>
     public void ApplyDock()
     {
+        if (_state.ToolbarDock != _shiftedDock)
+        {
+            _shiftedDock = _state.ToolbarDock;
+            _aside.Jump(_shiftedDock == ToolbarDock.Left ? _leftShift : 0);
+        }
         switch (_state.ToolbarDock)
         {
             case ToolbarDock.Top:
@@ -266,7 +290,7 @@ public sealed class InkToolbar : UserControl
                 break;
             case ToolbarDock.Left:
                 HorizontalAlignment = HorizontalAlignment.Left; VerticalAlignment = VerticalAlignment.Center;
-                Margin = new Thickness(12, 12, 0, 12);
+                Margin = new Thickness(LeftMargin, 12, 0, 12);
                 break;
             case ToolbarDock.Right:
                 HorizontalAlignment = HorizontalAlignment.Right; VerticalAlignment = VerticalAlignment.Center;
@@ -430,9 +454,17 @@ public sealed class InkToolbar : UserControl
 
     // =====================================================================================  colours
 
+    private (InkTool, bool, string) _shownColors;
+
     private void BuildColors()
     {
         if (_colors is null) return;
+        // Opening a page syncs the toolbar too: making the same swatches again would make them flicker.
+        var showing = (_state.Tool, InkRenderer.DarkMode, _state.Tool == InkTool.Shape
+            ? $"{_state.ShapeBorder} {_state.ShapeFill} {string.Join(' ', _state.ShapePresets)}"
+            : $"{_state.ActiveColor} {string.Join(' ', _state.ActivePresets)}");
+        if (_colors.Children.Count > 0 && _shownColors == showing) return;
+        _shownColors = showing;
         _colors.Children.Clear();
         if (_state.Tool == InkTool.Shape)
         {

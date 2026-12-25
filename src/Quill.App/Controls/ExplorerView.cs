@@ -8,8 +8,9 @@ using Windows.Foundation;
 namespace Quill.App.Controls;
 
 /// <summary>
-/// The popped-out notebook explorer: a big, File Explorer-style view of one level of the library at a time
-/// (notebooks, then a notebook's folders, then a folder's pages) with tiles, breadcrumbs and file locations.
+/// The expanded notebook explorer, filling the window: a big, File Explorer-style view of one level of the library at a
+/// time (notebooks, then a notebook's folders, then a folder's pages) with tiles, page thumbnails, breadcrumbs and
+/// file locations.
 /// </summary>
 public sealed class ExplorerView : Grid
 {
@@ -20,7 +21,7 @@ public sealed class ExplorerView : Grid
         SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, Padding = new Thickness(28, 8, 28, 28),
     };
     private readonly TextBlock _empty = new() { Foreground = Palette.TextSecondary, Margin = new Thickness(32, 24, 32, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-    private readonly Button _up;
+    private readonly Button _up, _close;
     private NavItem? _folder; // null = the library root
 
     public event Action<NavItem>? PageOpened;
@@ -33,7 +34,11 @@ public sealed class ExplorerView : Grid
 
     public NavItem? CurrentFolder => _folder;
 
-    public ExplorerView(NotebookStore store)
+    /// <summary>What the close button goes back to, e.g. "Back to the page".</summary>
+    public string CloseTip { set => ToolTipService.SetToolTip(_close, value); }
+
+    /// <param name="actions">Controls for the right of the header (search and New: the sidebar is hidden while this shows).</param>
+    public ExplorerView(NotebookStore store, params FrameworkElement[] actions)
     {
         _store = store;
         Background = Palette.Get("LayerFillColorDefaultBrush");
@@ -49,23 +54,28 @@ public sealed class ExplorerView : Grid
             if (_folder is null) OpenLibraryFolderRequested?.Invoke();
             else OpenLocationRequested?.Invoke(_folder);
         };
-        var close = IconButton("", "Pop the explorer back into the sidebar");
-        close.Click += (_, _) => CloseRequested?.Invoke();
+        _close = IconButton("", "Back");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_close, "ExplorerClose");
+        _close.Click += (_, _) => CloseRequested?.Invoke();
 
-        var header = new Grid { Padding = new Thickness(24, 16, 20, 8), ColumnSpacing = 6 };
+        var header = new Grid { Padding = new Thickness(16, 16, 20, 8), ColumnSpacing = 6 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(_up);
+        header.Children.Add(_close);
+        Grid.SetColumn(openHere, 1); header.Children.Add(openHere);
+        Grid.SetColumn(_up, 2); header.Children.Add(_up);
+        var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(8, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+        foreach (var a in actions) actionRow.Children.Add(a);
         var crumbScroll = new ScrollViewer
         {
             Content = _breadcrumb, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled,
         };
-        Grid.SetColumn(crumbScroll, 1); header.Children.Add(crumbScroll);
-        Grid.SetColumn(openHere, 2); header.Children.Add(openHere);
-        Grid.SetColumn(close, 3); header.Children.Add(close);
+        Grid.SetColumn(crumbScroll, 3); header.Children.Add(crumbScroll);
+        Grid.SetColumn(actionRow, 4); header.Children.Add(actionRow);
         Children.Add(header);
 
         SetRow(_empty, 1);
@@ -96,7 +106,7 @@ public sealed class ExplorerView : Grid
                 var n = _store.GetSections(nb.Id).Count;
                 items.Add((new NavItem(NavKind.Notebook, nb.Id, nb.Title, nb.Color), n == 1 ? "1 folder" : $"{n} folders"));
             }
-            _empty.Text = "No notebooks yet. Use New in the sidebar to make one.";
+            _empty.Text = "No notebooks yet. Use New to make one.";
         }
         else if (folder.Kind == NavKind.Notebook)
         {
@@ -172,9 +182,10 @@ public sealed class ExplorerView : Grid
 
     private FrameworkElement Tile(NavItem item, string detail)
     {
+        var isPage = item.Kind == NavKind.Page;
         var tile = new Grid
         {
-            Width = 176, Height = 148, Padding = new Thickness(14, 12, 8, 12), Tag = item, CornerRadius = new CornerRadius(8),
+            Width = isPage ? 194 : 176, Height = isPage ? 270 : 148, Padding = new Thickness(14, 12, 8, 12), Tag = item, CornerRadius = new CornerRadius(8),
             Background = Palette.Get("CardBackgroundFillColorDefaultBrush"),
             BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
         };
@@ -182,17 +193,23 @@ public sealed class ExplorerView : Grid
         tile.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         tile.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        if (isPage)
+            tile.Children.Add(new PageThumbnail(_store, item.Id, 138)
+            {
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            });
         var icon = new FontIcon { Glyph = item.Glyph, FontSize = 34, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         if (item.Kind == NavKind.Notebook && item.Color != 0)
             icon.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, (byte)(item.Color >> 16), (byte)(item.Color >> 8), (byte)item.Color));
         else if (item.Kind == NavKind.Section)
             icon.Foreground = Palette.Get("AccentFillColorDefaultBrush");
-        tile.Children.Add(icon);
+        if (!isPage) tile.Children.Add(icon);
 
         var location = IconButton("", "Open file location");
         location.HorizontalAlignment = HorizontalAlignment.Right;
         location.VerticalAlignment = VerticalAlignment.Top;
         location.Opacity = 0.7;
+        if (isPage) location.Margin = new Thickness(0, -6, -4, 0); // clear of the thumbnail
         location.Click += (_, _) => OpenLocationRequested?.Invoke(item);
         tile.Children.Add(location);
 
