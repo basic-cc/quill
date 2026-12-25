@@ -1339,7 +1339,7 @@ public sealed class Scenarios(StressRun run)
     // ------------------------------------------------------------------ the tour
 
     /// <summary>
-    /// The tour from Settings: every step, forwards in light and dark and in a small window, with a picture of each.
+    /// The tour from Settings: every step, moving in light and dark and still in a small window, with a picture of each.
     /// Keys pressed on it mustn't reach the page behind.
     /// </summary>
     private void Tour()
@@ -1383,10 +1383,12 @@ public sealed class Scenarios(StressRun run)
         var before = LibraryProbe.FindPage(run.Options.Data!, Ui.WelcomeTitle) ?? throw new StressFailure("No welcome page.");
         foreach (var theme in new[] { "light", "dark" })
         {
+            Native.SetWindowsAnimations(true);
             Relaunch(theme);
-            if (theme == "light") All(theme, 2100, 4300, 6500);
-            else All(theme, 4300);
+            if (theme == "light") All(theme, 700, 2100, 3500, 4700, 6100, 7500);
+            else All(theme, 5000);
         }
+        Native.SetWindowsAnimations(false); // the tour shows still pictures then
 
         Native.ShowWindow(run.Session.Hwnd, Native.SW_RESTORE);
         Native.SetWindowPos(run.Session.Hwnd, IntPtr.Zero, 40, 20, 860, 700, 0x0004 /* SWP_NOZORDER */);

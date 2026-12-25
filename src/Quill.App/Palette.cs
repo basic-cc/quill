@@ -72,7 +72,7 @@ public static class Palette
         Def("PaperPillStroke", StrokeStrong, 0xFF4A4A4A);
 
         // The tour (Onboarding): its card, the little pictures on it, and what dims the window around the part it shows.
-        Def("TourScrim", 0x40303A4A, 0x73000000);
+        Def("TourScrim", 0x34303A4A, 0x73000000);
         Def("TourCard", 0xFFFFFFFF, 0xFF2D2D2D);
         Def("TourStage", 0xFFEDF1F7, 0xFF232323);
         Def("TourPaper", Page, 0xFF2D2D2D);

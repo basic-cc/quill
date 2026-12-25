@@ -72,16 +72,16 @@ public static class TourScenes
         var note = new Written(s, "2nd law!", 21, 54, 112);
         double Until(string text) => WidthOf(Text(text, 13));
         double hot = textX + Until("Heat flows from\u00A0"), hotWidth = Until("hot"), never = textX + Until("It\u00A0"), neverWidth = Until("never");
-        var ring = new Stroke(s, Ring(hot + hotWidth / 2, y1 + 9.5, hotWidth / 2 + 9, 12));
+        var ring = new Stroke(s, Ring(hot + hotWidth / 2, y1 + 9.5, hotWidth / 2 + 6, 11));
         var under = new Stroke(s, Underline(never, y1 + 38, neverWidth));
 
         // The button as it looks on the pen bar, with what it's set to beside it.
-        s.Put(Box(156, 32, "TourCard", 12), 86, 9);
-        var on = s.Put(Box(28, 28, "ToolSelectedFill", 8, null), 88, 11, 0);
-        var beside = s.Put(Glyph(IconPaths.DrawingArea, 17), 93.5, 16.5);
-        var over = s.Put(Glyph(IconPaths.WriteOverText, 17, AccentText), 93.5, 16.5, 0);
-        var besideLabel = s.Put(Text("Next to text", 12), 126, 16);
-        var overLabel = s.Put(Text("Over text", 12, bold: true, color: AccentText), 126, 16, 0);
+        s.Put(Box(124, 32, "TourCard", 12), 102, 9);
+        var on = s.Put(Box(28, 28, "ToolSelectedFill", 8, null), 104, 11, 0);
+        var beside = s.Put(Glyph(IconPaths.DrawingArea, 17), 109.5, 16.5);
+        var over = s.Put(Glyph(IconPaths.WriteOverText, 17, AccentText), 109.5, 16.5, 0);
+        var besideLabel = s.Put(Text("Next to text", 12), 142, 16);
+        var overLabel = s.Put(Text("Over text", 12, bold: true, color: AccentText), 142, 16, 0);
 
         var pen = new Pen(s);
         var finger = new Pointer(s);
@@ -92,7 +92,7 @@ public static class TourScenes
             var switched = Ramp(t, 3.5, 3.65);
             on.Opacity = over.Opacity = overLabel.Opacity = switched;
             beside.Opacity = besideLabel.Opacity = 1 - switched;
-            finger.Tap(t, 3.5, 102, 25);
+            finger.Tap(t, 3.5, 118, 25);
             ring.Reveal(Ramp(t, 4.6, 5.6));
             under.Reveal(Ramp(t, 6.2, 6.8));
             if (t < 3.2) pen.Follow(t, 0.8, 2.2, note.Tip);
@@ -116,15 +116,15 @@ public static class TourScenes
         other.Put(Line(130), x, top + 40);
 
         var block = Part();
-        var lift = block.Put(Box(262, step - 6, "TourCard", 7), 34, top + step - 4, 0);
+        var lift = block.Put(Box(268, step - 6, "TourCard", 7), 30, top + step - 4, 0);
         block.Put(Text("Second law", 13, bold: true), x, top + step + 4);
         block.Put(Line(190), x, top + step + 29);
         block.Put(Line(110), x, top + step + 40);
         var width = WidthOf(Text("Second law", 13, bold: true));
-        new Stroke(block, Ring(x + width / 2, top + step + 14, width / 2 + 10, 14)).Reveal(1);
+        new Stroke(block, Ring(x + width / 2, top + step + 14, width / 2 + 6, 13)).Reveal(1);
         new Written(block, "exam!", 20, x + width + 26, top + step).Reveal(1);
         var grip = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(4), Child = new FontIcon { Glyph = "\uE76F", FontSize = 14, Foreground = Palette.Get(AccentText) } };
-        block.Put(grip, 38, top + step + 3);
+        block.Put(grip, 32, top + step + 3);
 
         var finger = new Pointer(s);
         s.Draw = t =>
@@ -137,7 +137,7 @@ public static class TourScenes
             drop.Opacity = During(t, 1.9, 3.2);
             other.Opacity = 1 - 0.55 * held;
             var near = Glide(t, 0.4, 1.0);
-            finger.At(49 + 16 * (1 - near), top + step + 14 + up + 16 * (1 - near), During(t, 0.4, 4.1), During(t, 1.1, 3.3, 0.12));
+            finger.At(43 + 16 * (1 - near), top + step + 14 + up + 16 * (1 - near), During(t, 0.4, 4.1), During(t, 1.1, 3.3, 0.12));
         };
         return s;
     }
@@ -157,12 +157,12 @@ public static class TourScenes
         };
         var parts = buttons.Select(b =>
         {
-            const double size = 27;
-            var x = b.X < 0 ? left + width / 2 - 28 : left + width - 8 - (5 - b.X) * (size + 3) + 3;
+            const double size = 25;
+            var x = b.X < 0 ? left + 96 : left + width - 8 - (5 - b.X) * (size + 3) + 3;
             var y = top + height - size - 8;
             s.Put(Box(size, size, "FooterButtonFill", b.X < 0 ? size / 2 : 6, null), x, y);
             var lit = s.Put(Box(size, size, "AccentSubtleFillBrush", b.X < 0 ? size / 2 : 6, Accent), x, y, 0);
-            s.Put(Glyph(b.Icon, 15), x + 6, y + 6);
+            s.Put(Glyph(b.Icon, 14), x + 5.5, y + 5.5);
             var label = Text(b.Text, 13, bold: true);
             s.Put(label, (StageWidth - WidthOf(label)) / 2, 135, 0);
             return (Lit: lit, Label: label);
@@ -269,7 +269,7 @@ public static class TourScenes
         Bar(12, 14, 58, 7);
         foreach (var (w, y) in new[] { (92, 32), (84, 42), (90, 52), (60, 62) }) Bar(12, y, w);
         var mark = new Stroke(s, Ring(px + 42, py + 65, 38, 9), color: "TourPaperInk");
-        var note = new Written(s, "why?", 21, px + 66, py + 74);
+        var note = new Written(s, "why?", 19, px + 62, py + 76);
         note.Element.Foreground = Palette.Get("TourPaperInk");
 
         // Its buttons.

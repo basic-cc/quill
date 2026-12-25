@@ -177,10 +177,10 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
           $q = New-Object System.Drawing.Imaging.EncoderParameters 1
-          $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 70L
+          $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 60L
           Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Include '*fail*.png', '*tour-*.png' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
             $img = [System.Drawing.Image]::FromFile($_.FullName)
-            $w = [Math]::Min(1280, $img.Width); $h = [int]($img.Height * $w / $img.Width)
+            $w = [Math]::Min(1920, $img.Width); $h = [int]($img.Height * $w / $img.Width)
             $small = New-Object System.Drawing.Bitmap $img, $w, $h
             $ms = New-Object System.IO.MemoryStream
             $small.Save($ms, $jpeg, $q); $img.Dispose(); $small.Dispose()
