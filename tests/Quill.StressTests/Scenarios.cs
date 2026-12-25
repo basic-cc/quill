@@ -565,10 +565,8 @@ public sealed class Scenarios(StressRun run)
             var window = run.Session.Window.BoundingRectangle;
             var before = Title();
             Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, window.Top + window.Height / 2);
-            Thread.Sleep(600);
-            run.Screenshot("wheel-jump"); // TEMP
-            for (var i = 1; i <= 5; i++) { Mouse.Position = new Point(Mouse.Position.X + i % 2 * 2 - 1, Mouse.Position.Y + 3); Thread.Sleep(30); }
-            Thread.Sleep(500); // the wheel shows itself first
+            Ui.Nudge();
+            Thread.Sleep(600); // the wheel shows itself first
             run.Screenshot($"wheel-hover-r{run.Round}");
             foreach (var notch in new[] { -1, -1, 1, 1 }) // the next page, or the previous one from the last page
             {
@@ -599,7 +597,7 @@ public sealed class Scenarios(StressRun run)
             Mouse.Click(new Point(x + 40, w.Top + 124)); Thread.Sleep(900);
             ToggleSidebar(); Thread.Sleep(500);
             run.Screenshot("wheel-home0");
-            Mouse.Position = new Point(x, y); Thread.Sleep(600);
+            Mouse.Position = new Point(x, y); Ui.Nudge(); Thread.Sleep(600);
             run.Screenshot("wheel-home1");
             for (var i = 0; i < 2; i++) { Mouse.Scroll(-1); Thread.Sleep(250); }
             for (var i = 0; i < 2; i++) { Mouse.Scroll(1); Thread.Sleep(250); }
