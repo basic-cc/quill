@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Quill.App.Controls;
 using Quill.App.Ink;
 using Quill.Core.Export;
 using Quill.Core.Ink;
@@ -2300,51 +2301,102 @@ public sealed class PageEditor : Grid, IBlockHost
         await Task.CompletedTask;
     }
 
+    /// <summary>The block menu that is opening, open or closing, and the block it belongs to.</summary>
+    private MenuFlyout? _blockMenu;
+    private IBlockView? _blockMenuView;
+    private bool _blockMenuClosing;
+    private long _blockMenuAt;
+    /// <summary>A block menu asked for while another was still up. It opens once that one has closed.</summary>
+    private (IBlockView View, FrameworkElement Anchor)? _nextBlockMenu;
+
+    /// <summary>
+    /// Opens a block's menu, one at a time: until a menu has opened, the grip keeps the keyboard focus, so fast keys
+    /// press it again and again.
+    /// </summary>
     public void ShowBlockMenu(IBlockView view, FrameworkElement anchor)
     {
-        var menu = new MenuFlyout();
-        void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action a)
+        // One that isn't open 2 seconds later was dropped without ever opening, so it doesn't count.
+        if (_blockMenu is { } current && (current.IsOpen || Environment.TickCount64 - _blockMenuAt < 2000))
+        {
+            if (view == _blockMenuView && !_blockMenuClosing) return;
+            _nextBlockMenu = (view, anchor);
+            if (!_blockMenuClosing) current.Hide();
+            return;
+        }
+        if (anchor.XamlRoot is null || !anchor.IsLoaded) return; // its block is gone
+        var target = new MenuTarget { View = view };
+        var menu = BuildBlockMenu(target, text: view is TextBlockView, ink: view is InkBlockView);
+        _blockMenu = menu;
+        _blockMenuView = view;
+        _blockMenuClosing = false;
+        _blockMenuAt = Environment.TickCount64;
+        menu.Closing += (_, _) => { if (_blockMenu == menu) _blockMenuClosing = true; };
+        menu.Closed += (_, _) =>
+        {
+            // The menu is kept (see KeptMenus), but its block needn't be. Later, in case the click is still to come.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => target.View = null);
+            if (_blockMenu != menu) return;
+            _blockMenu = null;
+            _blockMenuView = null;
+            if (_nextBlockMenu is not { } next) return;
+            _nextBlockMenu = null;
+            DispatcherQueue.TryEnqueue(() => { if (IndexOf(next.View) >= 0) ShowBlockMenu(next.View, next.Anchor); });
+        };
+        menu.ShowAt(anchor);
+    }
+
+    /// <summary>The block a menu's commands act on.</summary>
+    private sealed class MenuTarget { public IBlockView? View; }
+
+    private MenuFlyout BuildBlockMenu(MenuTarget target, bool text, bool ink)
+    {
+        var menu = KeptMenus.New();
+        void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action<IBlockView> a)
         {
             var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            it.Click += (_, _) => a();
+            it.Click += (_, _) => { if (target.View is { } view && IndexOf(view) >= 0) a(view); };
             if (parent is not null) parent.Items.Add(it);
             else menu.Items.Add(it);
         }
 
-        if (view is TextBlockView t)
+        if (text)
         {
             var turn = new MenuFlyoutSubItem { Text = "Turn into", Icon = new FontIcon { Glyph = "" } };
-            Item(turn, "Text", "", () => ChangeType(t, BlockType.Paragraph));
-            Item(turn, "Title", "", () => ChangeType(t, BlockType.Title));
-            Item(turn, "Subtitle", "", () => ChangeType(t, BlockType.Subtitle));
-            Item(turn, "Heading 1", "", () => ChangeType(t, BlockType.Heading1));
-            Item(turn, "Heading 2", "", () => ChangeType(t, BlockType.Heading2));
-            Item(turn, "Heading 3", "", () => ChangeType(t, BlockType.Heading3));
-            Item(turn, "Bulleted list", "", () => ChangeType(t, BlockType.Bullet));
-            Item(turn, "Numbered list", "", () => ChangeType(t, BlockType.Numbered));
-            Item(turn, "Checklist", "", () => ChangeType(t, BlockType.Checklist));
-            Item(turn, "Quote", "", () => ChangeType(t, BlockType.Quote));
-            Item(turn, "Code", "", () => ChangeType(t, BlockType.Code));
-            Item(turn, "Math equation", "\uE8EF", () => { ChangeType(t, BlockType.Math); t.FocusText(); });
+            Item(turn, "Text", "", v => ChangeType((TextBlockView)v, BlockType.Paragraph));
+            Item(turn, "Title", "", v => ChangeType((TextBlockView)v, BlockType.Title));
+            Item(turn, "Subtitle", "", v => ChangeType((TextBlockView)v, BlockType.Subtitle));
+            Item(turn, "Heading 1", "", v => ChangeType((TextBlockView)v, BlockType.Heading1));
+            Item(turn, "Heading 2", "", v => ChangeType((TextBlockView)v, BlockType.Heading2));
+            Item(turn, "Heading 3", "", v => ChangeType((TextBlockView)v, BlockType.Heading3));
+            Item(turn, "Bulleted list", "", v => ChangeType((TextBlockView)v, BlockType.Bullet));
+            Item(turn, "Numbered list", "", v => ChangeType((TextBlockView)v, BlockType.Numbered));
+            Item(turn, "Checklist", "", v => ChangeType((TextBlockView)v, BlockType.Checklist));
+            Item(turn, "Quote", "", v => ChangeType((TextBlockView)v, BlockType.Quote));
+            Item(turn, "Code", "", v => ChangeType((TextBlockView)v, BlockType.Code));
+            Item(turn, "Math equation", "\uE8EF", v => { ChangeType((TextBlockView)v, BlockType.Math); ((TextBlockView)v).FocusText(); });
             menu.Items.Add(turn);
         }
-        if (view is InkBlockView ink)
+        if (ink)
         {
-            Item(null, "Convert handwriting to text", "", () => _ = ConvertStrokesAsync(ink.Block.Strokes.Select(s => (ink.Block.Strokes, s, (InkBlockView?)ink)).ToList()));
-            Item(null, "Clear ink", "", () => ClearInk(ink));
-            Item(null, "Trim empty space", "\uE7A8", () => TrimInk(ink));
+            Item(null, "Convert handwriting to text", "", v =>
+            {
+                var d = (InkBlockView)v;
+                _ = ConvertStrokesAsync(d.Block.Strokes.Select(s => (d.Block.Strokes, s, (InkBlockView?)d)).ToList());
+            });
+            Item(null, "Clear ink", "", v => ClearInk((InkBlockView)v));
+            Item(null, "Trim empty space", "\uE7A8", v => TrimInk((InkBlockView)v));
         }
-        Item(null, "Add text below", "", () => InsertBlockAfter(view, new Block { Type = BlockType.Paragraph }, true));
-        Item(null, "Add drawing area below", "", () =>
+        Item(null, "Add text below", "", v => InsertBlockAfter(v, new Block { Type = BlockType.Paragraph }, true));
+        Item(null, "Add drawing area below", "", v =>
         {
-            _focused = view;
+            _focused = v;
             InsertInkBlock();
         });
         menu.Items.Add(new MenuFlyoutSeparator());
-        Item(null, "Move up", "", () => Move(view, -1));
-        Item(null, "Move down", "", () => Move(view, 1));
-        Item(null, "Delete block", "", () => DeleteBlock(view));
-        menu.ShowAt(anchor);
+        Item(null, "Move up", "", v => Move(v, -1));
+        Item(null, "Move down", "", v => Move(v, 1));
+        Item(null, "Delete block", "", v => DeleteBlock(v));
+        return menu;
     }
 
     private void Move(IBlockView view, int dir)
