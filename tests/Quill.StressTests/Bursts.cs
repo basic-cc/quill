@@ -88,12 +88,6 @@ public sealed class Bursts(StressRun run)
         // Typing left over from the last burst has to land before the next page is named.
         Native.Responds(run.Session.Hwnd, 20_000);
         Ui.DismissStrays(run);
-        // Mashed keys or a stray pen stroke can close the sidebar, which has the New button.
-        if (run.Session.Find(cf => cf.ByAutomationId("NewButton")) is null)
-        {
-            run.Session.Find(cf => cf.ByAutomationId("PART_PaneToggleButton"))?.Patterns.Invoke.PatternOrDefault?.Invoke();
-            Thread.Sleep(500);
-        }
         if (Ui.ZoomLabel(run) != "100%") { Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0); Thread.Sleep(600); }
         Ui.NewPage(run, $"Burst {run.Round}-{run.Rng.Next(1000, 9999)}");
         QuillSession.TypeText("Some text to start with");
