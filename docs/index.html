@@ -409,8 +409,9 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 @media(max-width:1100px){.itb .opt,.fbar .opt{display:none}}
 @media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.dl .wrap{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){:root{--ph:64px}.cur{grid-template-columns:minmax(0,1fr);gap:18px}.prog{margin-bottom:14px}.pin .demo svg{max-height:42svh}nav .links a:not(.btn){display:none}.app{min-height:380px}.itb{transform:translateX(-50%) scale(.78)}.page{padding-inline:20px}.ty{font-size:14.5px}}
-/* phones: text fills the width, so the background doodles would run through it */
-@media(max-width:720px){.doo{display:none}footer nav a{padding-block:10px}footer nav{margin-block:-10px}}
+/* phones and upright tablets: text fills the width, so the background doodles would run through it */
+@media(max-width:860px){.doo{display:none}}
+@media(max-width:720px){footer nav a{padding-block:10px}footer nav{margin-block:-10px}}
 @media(max-width:420px){.itb{transform:translateX(-50%) scale(.6)}.facts{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto;scroll-snap-type:none}.feat{height:auto;margin-top:0!important}.pin{position:static;height:auto;padding-block:48px}.prog,.peek{display:none}}
 </style>

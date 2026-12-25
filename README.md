@@ -72,7 +72,7 @@ Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, lin
 | `Enter` | New block |
 | `Tab` / `Shift+Tab` | Indent / outdent list item |
 | `Ctrl+Enter` | Toggle checklist item |
-| `Ctrl+A` | Select the text of every block on the page (drag across blocks to select part of it) |
+| `Ctrl+A` | Select the text of every block on the page (drag across blocks to select part of it). New since 1.1.0 |
 | `Ctrl+Alt+1` `2` `3` | Heading 1 / 2 / 3 |
 | `Ctrl+Alt+0` | Body text |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / italic / underline |
