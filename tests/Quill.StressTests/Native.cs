@@ -213,6 +213,18 @@ internal static partial class Native
         SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
+    [DllImport("dbghelp.dll", SetLastError = true)]
+    private static extern bool MiniDumpWriteDump(IntPtr process, int pid, IntPtr file, uint type, IntPtr exception, IntPtr user, IntPtr callback);
+
+    /// <summary>Writes a small dump (every thread's stack) of a running process.</summary>
+    public static void WriteDump(System.Diagnostics.Process process, string path)
+    {
+        const uint UnloadedModules = 0x20, ThreadInfo = 0x1000;
+        using var file = File.Create(path);
+        if (!MiniDumpWriteDump(process.Handle, process.Id, file.SafeFileHandle.DangerousGetHandle(), UnloadedModules | ThreadInfo, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
+            throw new System.ComponentModel.Win32Exception();
+    }
+
     /// <summary>True when the window answers a no-op message within <paramref name="timeoutMs"/>.</summary>
     public static bool Responds(IntPtr hwnd, uint timeoutMs = 5000) =>
         SendMessageTimeout(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, timeoutMs, out _) != IntPtr.Zero;

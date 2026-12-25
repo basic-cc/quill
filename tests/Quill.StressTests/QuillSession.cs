@@ -32,7 +32,9 @@ public sealed class QuillSession : IDisposable
     /// <summary>Quill's top-level windows: the main window, then any pop-ups and dialogs.</summary>
     public Window[] TopLevelWindows() => _app.GetAllTopLevelWindows(_automation);
     public ConditionFactory Cf => _automation.ConditionFactory;
-    public IntPtr Hwnd => _window.Properties.NativeWindowHandle.ValueOrDefault;
+    /// <summary>The main window's handle, read once: asking a frozen window for it would time out.</summary>
+    public IntPtr Hwnd => _hwnd != IntPtr.Zero ? _hwnd : _hwnd = _window.Properties.NativeWindowHandle.ValueOrDefault;
+    private IntPtr _hwnd;
 
     private QuillSession(Application app, string dataDir)
     {

@@ -134,8 +134,9 @@ public sealed class StressRun : IDisposable
         {
             message = ex is StressFailure ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
             outcome = _session is null || _session.HasExited ? Outcome.Crashed
-                : message.Contains("stopped responding") ? Outcome.Hung : Outcome.Failed;
+                : message.Contains("stopped responding") || IsUiTimeout(ex) ? Outcome.Hung : Outcome.Failed;
             Log($"!!! {name}: {message}");
+            if (outcome is Outcome.Hung) SaveHangEvidence(name);
             if (ex is not StressFailure) Log(ex.ToString());
             // The run's log shows what led up to it (the artifact has the full actions.log and screenshots).
             Console.WriteLine($"  focus: {(_session is { HasExited: false } ? _session.Focused().Describe() : "(Quill closed)")}");
@@ -234,6 +235,32 @@ public sealed class StressRun : IDisposable
     }
 
     /// <summary>Copies the app log as it was at the crash (the logs folder is uploaded at the end too).</summary>
+    /// <summary>UI Automation gave up waiting for Quill's window: its UI thread is stuck, even if it still answers messages.</summary>
+    internal static bool IsUiTimeout(Exception ex) => ex is System.Runtime.InteropServices.COMException { HResult: unchecked((int)0x80131505) };
+
+    /// <summary>What a frozen Quill is doing: whether it's busy or waiting, its .NET stacks, and a dump for the native ones.</summary>
+    private void SaveHangEvidence(string step)
+    {
+        if (_session is not { HasExited: false } session) return;
+        try
+        {
+            using var quill = Process.GetProcessById(session.ProcessId);
+            var before = quill.TotalProcessorTime;
+            Thread.Sleep(3000);
+            quill.Refresh();
+            Console.WriteLine($"  hang: Quill used {(quill.TotalProcessorTime - before).TotalSeconds:0.0} s of CPU in 3 s; answers window messages: {Native.Responds(session.Hwnd, 3000)}");
+            var dumps = Path.Combine(Options.Out, "dumps");
+            Directory.CreateDirectory(dumps);
+            Native.WriteDump(quill, Path.Combine(dumps, $"hang-{Sanitize(step)}-r{Round}-{DateTime.Now:HHmmss}.dmp"));
+            if (Environment.GetEnvironmentVariable("DOTNET_STACK") is not { Length: > 0 } tool || !File.Exists(tool)) return;
+            using var stacks = Process.Start(new ProcessStartInfo(tool, $"report -p {quill.Id}") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var output = stacks.StandardOutput.ReadToEndAsync();
+            if (!stacks.WaitForExit(30_000)) { stacks.Kill(true); Console.WriteLine("  hang: no .NET stacks within 30 s"); return; }
+            foreach (var line in output.Result.Split('\n').Take(400)) Console.WriteLine("  NET " + line.TrimEnd());
+        }
+        catch (Exception ex) { Console.WriteLine($"  hang: couldn't read what Quill was doing: {ex.Message}"); }
+    }
+
     private void SaveCrashEvidence(string step)
     {
         try
