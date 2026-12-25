@@ -35,7 +35,10 @@ on:
         description: Draw with the mouse instead of the simulated pen
         default: false
         type: boolean
-
+      frequent_gc:
+        description: Collect garbage far more often, to bring out crashes that depend on its timing
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -79,6 +82,11 @@ jobs:
       - name: Build the stress tests
         run: dotnet build tests/Quill.StressTests/Quill.StressTests.csproj -c Release -o artifacts/stress
 
+      # Reads the .NET stacks of a frozen Quill. The tests run without it if it can't be installed.
+      - name: Get dotnet-stack
+        continue-on-error: true
+        run: dotnet tool install dotnet-stack --tool-path artifacts/tools
+
       - name: Run the stress tests
         id: stress
         shell: pwsh
@@ -88,12 +96,15 @@ jobs:
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
+          FREQUENT_GC: ${{ inputs.frequent_gc }}
+          DOTNET_STACK: ${{ github.workspace }}\artifacts\tools\dotnet-stack.exe
         run: |
           $testArgs = @('--app', (Resolve-Path artifacts/Quill-x64/Quill.exe).Path, '--out', $env:RESULTS,
                         '--minutes', $env:MINUTES, '--rounds', $env:ROUNDS)
           if ($env:SEED) { $testArgs += @('--seed', $env:SEED) }
           if ($env:ONLY) { $testArgs += @('--only', $env:ONLY) }
           if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
+          if ($env:FREQUENT_GC -eq 'true') { $env:DOTNET_GCgen0size = '80000' } # hex: 512 KB
           ./artifacts/stress/Quill.StressTests.exe @testArgs
           exit $LASTEXITCODE
 
@@ -111,6 +122,20 @@ jobs:
           $events = Join-Path $env:RESULTS 'windows-event-log.txt'
           if ((Test-Path $events) -and (Get-Item $events).Length -gt 0) { Write-Host '===== Windows event log (Quill)'; Get-Content $events -TotalCount 150 }
           Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
+          $appLog = Join-Path $env:RESULTS 'quill-logs/quill.log'
+          if (Test-Path $appLog) { Write-Host '===== quill.log (end)'; Get-Content $appLog -Tail 25 }
+          # What crashed, from the dumps: a native crash leaves no Quill crash log.
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (Test-Path $cdb) {
+            Get-ChildItem $env:DUMPS -Filter '*.dmp' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
+              Write-Host "===== $($_.Name)"
+              # A dump of a frozen Quill has no crash in it: every thread's stack shows what it was waiting for.
+              $commands = if ($_.Name -like 'hang-*') { '~*kn 50; q' } else { '!analyze -v; .ecxr; kn 60; q' }
+              $lines = if ($_.Name -like 'hang-*') { 900 } else { 260 }
+              & $cdb -z $_.FullName -y 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols' -c $commands 2>&1 |
+                Select-Object -Last $lines | ForEach-Object { "DMP $_" } | Write-Host
+            }
+          } else { Write-Host 'No cdb on this machine; the dumps are in the artifact.' }
           # Quill's crash logs hold error details only (no note text), so print them here too: the log is readable
           # without downloading the artifact.
           Get-ChildItem (Join-Path $env:RESULTS 'quill-logs') -Filter 'crash-*.log' -ErrorAction SilentlyContinue |

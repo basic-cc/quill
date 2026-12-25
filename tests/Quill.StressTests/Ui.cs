@@ -18,6 +18,7 @@ public static class Ui
     public static void NewPage(StressRun run, string title)
     {
         var s = run.Session;
+        ShowSidebar(run);
         run.Log($"new page: {title}");
         Invoke(s.WaitFor(cf => cf.ByAutomationId("NewButton"), Short, "the New page button"));
         var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
@@ -54,12 +55,23 @@ public static class Ui
         run.Log($"open page: {title}");
         var current = s.Find(cf => cf.ByAutomationId("PageTitle"));
         if (current is not null && GetText(current) == title && !current.Offscreen()) return;
+        ShowSidebar(run);
         var entry = SidebarEntry(s, title) ?? throw new StressFailure($"\"{title}\" isn't in the sidebar.");
         entry.Click();
         Thread.Sleep(500);
         var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
         var shown = GetText(titleBox);
         if (shown != title) throw new StressFailure($"Opened \"{title}\" but the page shows \"{shown}\".");
+    }
+
+    /// <summary>Random keys or a stray pen stroke can close the sidebar, which has the page list and the New button.</summary>
+    private static void ShowSidebar(StressRun run)
+    {
+        if (run.Session.Find(cf => cf.ByAutomationId("NewButton")) is { } button && !button.Offscreen()) return;
+        if (run.Session.Find(cf => cf.ByAutomationId("PART_PaneToggleButton")) is not { } toggle) return;
+        run.Log("the sidebar is closed: opening it");
+        Invoke(toggle);
+        Thread.Sleep(500);
     }
 
     public static AutomationElement? SidebarEntry(QuillSession s, string title) =>

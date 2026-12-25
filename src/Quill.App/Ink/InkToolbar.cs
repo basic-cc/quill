@@ -126,6 +126,7 @@ public sealed class InkToolbar : UserControl
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(add, "ToolbarAdd"); // for the UI stress tests
             row.Children.Add(add);
             _undoButton = PlainButton(IconPaths.Undo, ToolShortcuts.Tip("Undo", "Ctrl+Z"), (_, _) => _undo.Undo());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_undoButton, "ToolbarUndo"); // for the UI stress tests
             _redoButton = PlainButton(IconPaths.Redo, ToolShortcuts.Tip("Redo", "Ctrl+Y"), (_, _) => _undo.Redo());
             row.Children.Add(_undoButton);
             row.Children.Add(_redoButton);
