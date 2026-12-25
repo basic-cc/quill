@@ -33,10 +33,12 @@ public sealed class PageGaps
 
     /// <param name="cuts">The page breaks, top to bottom.</param>
     /// <param name="end">Where the last block ends (flow).</param>
-    public PageGaps(IEnumerable<Cut> cuts, double end)
+    /// <param name="start">Where the first page starts (flow). What's above it, a title that shows elsewhere, isn't on the paper.</param>
+    public PageGaps(IEnumerable<Cut> cuts, double end, double start = 0)
     {
         _cuts = cuts.ToArray();
         _starts = new double[_cuts.Length + 1];
+        _starts[0] = start;
         _shifts = new double[_cuts.Length + 1];
         for (var i = 0; i < _cuts.Length; i++)
         {
@@ -51,7 +53,7 @@ public sealed class PageGaps
     public static double BlankBelow(double content) => Math.Max(0, PageLayout.LetterHeight - content);
 
     /// <summary>The same page breaks, near enough that nothing on screen moves.</summary>
-    public bool SameAs(PageGaps other) => Count == other.Count && Math.Abs(_end - other._end) < 0.05
+    public bool SameAs(PageGaps other) => Count == other.Count && Math.Abs(_starts[0] - other._starts[0]) < 0.05 && Math.Abs(_end - other._end) < 0.05
         && _cuts.Zip(other._cuts).All(c => Math.Abs(c.First.Y - c.Second.Y) < 0.05 && Math.Abs(c.First.Blank - c.Second.Blank) < 0.05 && c.First.CanFill == c.Second.CanFill);
 
     public int Count => _starts.Length;

@@ -14,7 +14,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, select-all-undo, title, navigate, text-size, export-pdf, page-dividers, page-view, page-view-pen, page-view-stress, pdf-pages, export-markdown, big-page, restart, tour, plus "chaos" for the random actions.
+/// undo-after-typing, select-all-undo, title, title-place, navigate, text-size, export-pdf, page-dividers, page-view, page-view-pen, page-view-stress, pdf-pages, export-markdown, big-page, restart, tour, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -40,6 +40,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("undo-after-typing", UndoAfterTyping);
         run.Step("select-all-undo", SelectAllUndo);
         run.Step("title", Title);
+        run.Step("title-place", TitlePlace);
         run.Step("navigate", Navigate);
         run.Step("text-size", TextSize);
         run.Step("export-pdf", ExportPdf);
@@ -739,6 +740,137 @@ public sealed class Scenarios(StressRun run)
         string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number at the bottom").Name;
         bool InTitleBar(string text) => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(text)))
             .Any(e => e.BoundingRectangle.Top < run.Session.Window.BoundingRectangle.Top + 56);
+    }
+
+    /// <summary>
+    /// The title and date off the page, at the top left: for one page from its … menu, and as the default in Settings.
+    /// The first line moves up, ink over text stays as saved, renaming still works, and the title keeps clear of the
+    /// formatting bar in a narrow window.
+    /// </summary>
+    private void TitlePlace()
+    {
+        var data = run.Options.Data!;
+        var tag = $"{run.Round}-{run.Rng.Next(1000, 9999)}";
+        var wait = TimeSpan.FromSeconds(5);
+        const string toCorner = "Move title to the corner (This document only)", toPage = "Move title to the page (This document only)";
+        System.Drawing.Rectangle TitleBox() => run.Session.WaitFor(cf => cf.ByAutomationId("PageTitle"), wait, "the page title").BoundingRectangle;
+        System.Drawing.Rectangle Style() => run.Session.WaitFor(cf => cf.ByAutomationId("ParagraphStyle"), wait, "the paragraph style list").BoundingRectangle;
+        int FirstLine() => run.Session.AllTextBlocks()[0].BoundingRectangle.Top;
+        bool InCorner() => TitleBox().Top < run.Session.WaitFor(cf => cf.ByAutomationId("PageScroll"), wait, "the page").BoundingRectangle.Top;
+        string Subtitle() => run.Session.Find(cf => cf.ByAutomationId("PART_SubtitleText"))?.SafeName() ?? "";
+        string Ink(Page p) => string.Join(";", p.Annotations.SelectMany(a => a.Points).Select(q => $"{q.X:0},{q.Y:0}"));
+        void Expect(bool corner, string when)
+        {
+            if (InCorner() != corner) throw new StressFailure($"{when}, the title is at {TitleBox()}, which isn't {(corner ? "the top left corner" : "on the page")}.");
+            if (corner && TitleBox().Right > Style().Left) throw new StressFailure($"{when}, the title {TitleBox()} is under the formatting bar's buttons {Style()}.");
+        }
+        void Default(bool corner)
+        {
+            var settings = run.Session.WaitFor(cf => cf.ByAutomationId("SettingsButton"), wait, "the Settings button");
+            Ui.Invoke(settings);
+            Thread.Sleep(800);
+            var toggle = run.Session.WaitFor(cf => cf.ByName("Title and date in the top left corner").And(cf.ByControlType(ControlType.Button)), wait, "the title's setting");
+            if ((toggle.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On) != corner) toggle.Patterns.Toggle.Pattern.Toggle();
+            Thread.Sleep(400);
+            run.Screenshot($"title-setting-{(corner ? "corner" : "page")}-r{run.Round}");
+            Ui.Invoke(settings);
+            Thread.Sleep(600);
+        }
+
+        var title = $"Corner {tag}";
+        Ui.NewPage(run, title);
+        QuillSession.TypeLines(new[] { "First line to write over", "Second line", "End of the corner page" });
+        var drawn = 0;
+        try
+        {
+            Ui.SetWriteOverText(run, true, ref _writeOverText);
+            var block = run.Session.VisibleTextBlocks()[0].BoundingRectangle;
+            drawn = Ui.Handwrite(run, new Point(block.Left + 200, block.Bottom - 6), 1);
+        }
+        finally { Ui.SetWriteOverText(run, false, ref _writeOverText); }
+        if (LibraryProbe.WaitForPage(data, title, p => LibraryProbe.Annotations(p) >= Math.Max(1, drawn / 2) && LibraryProbe.AllText(p).Contains("End of the corner page"), SaveWait) is null)
+            throw new StressFailure("The page for the title's place was never saved with its ink.");
+        Thread.Sleep(2500); // the layout the ink goes with is saved a moment later
+        var ink = Ink(SavedPage(title));
+        var before = FirstLine();
+        Expect(false, "To begin with");
+        run.Screenshot($"title-on-page-r{run.Round}");
+
+        Ui.Invoke(SidebarMenuItem(title, toCorner));
+        Thread.Sleep(800);
+        run.Screenshot($"title-in-corner-r{run.Round}");
+        Expect(true, "Moved to the corner");
+        run.Log($"title {TitleBox()}, formatting bar from {Style()}, first line {before} then {FirstLine()}, title bar \"{Subtitle()}\"");
+        if (FirstLine() > before - 40) throw new StressFailure($"The first line didn't move up: {before}, then {FirstLine()}.");
+        if (Subtitle() == title) throw new StressFailure("The title bar still shows the page's name above the title in the corner.");
+        if (LibraryProbe.WaitForPage(data, title, p => p.HeaderInCorner == true, SaveWait) is null) throw new StressFailure("The page's own choice wasn't saved.");
+
+        // On sheets of paper too: the first sheet starts at the top, not behind the hidden title.
+        Ui.Invoke(SidebarMenuItem(title, "Switch to paged"));
+        Thread.Sleep(1500);
+        run.Screenshot($"title-in-corner-paged-r{run.Round}");
+        Expect(true, "In page view");
+        var pageTop = run.Session.WaitFor(cf => cf.ByAutomationId("PageScroll"), wait, "the page").BoundingRectangle.Top;
+        if (FirstLine() - pageTop is < 40 or > 220) throw new StressFailure($"In page view the first line is {FirstLine() - pageTop} px below the formatting bar.");
+        Ui.Invoke(SidebarMenuItem(title, "Switch to pageless"));
+        Thread.Sleep(1000);
+
+        // Renaming, up in the corner.
+        var renamed = $"Corner page renamed and cut short {tag}";
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByName("Rename page"), wait, "the pencil beside the title"));
+        Thread.Sleep(300);
+        QuillSession.TypeText(renamed);
+        Thread.Sleep(300);
+        run.Screenshot($"title-in-corner-renaming-r{run.Round}");
+        QuillSession.Press(VirtualKeyShort.RETURN);
+        if (!QuillSession.WaitForTextFocus(null, 3000)) throw new StressFailure("Enter in the corner's title didn't move the caret to the page.");
+        var saved = LibraryProbe.WaitForPage(data, renamed, p => p.HeaderInCorner == true, SaveWait) ?? throw new StressFailure("The name typed in the corner wasn't saved.");
+        run.CreatedPages.Remove(title);
+        run.CreatedPages.Add(renamed);
+        if (Ink(saved) != ink) throw new StressFailure("Moving the title moved the ink over the text.");
+        run.Screenshot($"title-in-corner-long-r{run.Round}");
+
+        // Narrower, like half a screen: the formatting bar makes room.
+        var window = run.Session.Window;
+        var frame = window.Patterns.Window.Pattern; // starts maximized, which can't be resized
+        frame.SetWindowVisualState(WindowVisualState.Normal);
+        Thread.Sleep(600);
+        var size = window.BoundingRectangle.Size;
+        foreach (var width in new[] { 1200, 900 })
+        {
+            window.Patterns.Transform.Pattern.Resize(width, size.Height);
+            Thread.Sleep(800);
+            run.Screenshot($"title-in-corner-{width}-r{run.Round}");
+            Expect(true, $"In a window {width} wide");
+        }
+        window.Patterns.Transform.Pattern.Resize(size.Width, size.Height);
+        frame.SetWindowVisualState(WindowVisualState.Maximized);
+        Thread.Sleep(600);
+
+        // As the default: new pages follow it.
+        Default(true);
+        try
+        {
+            var fresh = $"Corner default {tag}";
+            Ui.NewPage(run, fresh);
+            QuillSession.TypeText("On a page without a title");
+            Thread.Sleep(500);
+            Expect(true, "With the setting on, a new page");
+            run.Screenshot($"title-default-corner-r{run.Round}");
+            Ui.Invoke(SidebarMenuItem(fresh, toPage));
+            Thread.Sleep(600);
+            Expect(false, "Moved back for this page only");
+            Ui.OpenPage(run, renamed);
+            Expect(true, "With the setting on, the other page");
+        }
+        finally { Default(false); }
+        Expect(true, "With the setting off again, the page with its own choice");
+        Ui.Invoke(SidebarMenuItem(renamed, toPage));
+        Thread.Sleep(800);
+        Expect(false, "Moved back to the page");
+        saved = LibraryProbe.WaitForPage(data, renamed, p => p.HeaderInCorner == false, SaveWait) ?? throw new StressFailure("Moving the title back to the page wasn't saved.");
+        if (Ink(saved) != ink) throw new StressFailure("Moving the title back moved the ink over the text.");
+        if (Math.Abs(FirstLine() - before) > 1) throw new StressFailure($"The first line didn't go back to where it was: {before}, then {FirstLine()}.");
     }
 
     /// <summary>

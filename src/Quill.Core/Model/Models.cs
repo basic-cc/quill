@@ -40,6 +40,12 @@ public sealed class Page
     public List<Block> Blocks { get; set; } = new();
 
     /// <summary>
+    /// Where this page shows its title and date, chosen in its … menu in the sidebar: true in the window's top left
+    /// corner, false on the page. Null follows the default in Settings.
+    /// </summary>
+    public bool? HeaderInCorner { get; set; }
+
+    /// <summary>
     /// Page layout chosen for this page from its … menu: true shows it on sheets of paper with page breaks, false
     /// pageless (one continuous canvas). Null follows the default in Settings.
     /// </summary>
