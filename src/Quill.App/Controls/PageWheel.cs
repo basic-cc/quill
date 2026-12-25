@@ -10,8 +10,8 @@ namespace Quill.App.Controls;
 
 /// <summary>
 /// The page picker at the window's left edge: a big wheel whose hub is off screen, so only part of its right side shows.
-/// The open page is the highlighted slice in the middle, its neighbours fan out above and below, and a gap marks where
-/// another folder starts. It turns with the mouse wheel and fades away after a moment. Display only: it takes no input.
+/// The open page is the highlighted slice in the middle, its neighbours fan out above and below, and the gap where
+/// another folder starts carries its name (the notebook's at either end). The page being scrolled to fills with colour. It turns with the mouse wheel and fades away after a moment. Display only: it takes no input.
 /// </summary>
 public sealed class PageWheel : Canvas
 {
@@ -19,7 +19,7 @@ public sealed class PageWheel : Canvas
     public const int Reach = 4;
 
     private const double Outer = 400, Inner = 190, HubX = -150;
-    private const double SliceAngle = 22, FolderGap = 8;
+    private const double SliceAngle = 22, FolderGap = 14;
     /// <summary>Window height the wheel needs at full size; it shrinks to fit below that.</summary>
     private const double FullHeight = 800;
 
@@ -28,7 +28,10 @@ public sealed class PageWheel : Canvas
     private readonly ScaleTransform _scale = new();
     private readonly DispatcherQueueTimer _hide;
     private IReadOnlyList<PageFlip.Slice> _slices = Array.Empty<PageFlip.Slice>();
+    private readonly Dictionary<int, LinearGradientBrush> _fills = new();
     private double _angle, _target;
+    /// <summary>How far the slices are filled towards the next page (see <see cref="Turn"/>), and where that is heading.</summary>
+    private double _fill, _fillTarget;
     private bool _turning;
     private TimeSpan _lastFrame;
 
@@ -66,7 +69,7 @@ public sealed class PageWheel : Canvas
             if (Opacity > 0)
             {
                 Opacity = 0;
-                _target = 0;
+                _target = _fillTarget = 0;
                 _hide.Interval = TimeSpan.FromMilliseconds(200);
                 _hide.Start();
             }
@@ -80,7 +83,7 @@ public sealed class PageWheel : Canvas
     {
         _hide.Stop();
         StopTurning();
-        _angle = _target = _turn.Angle = 0;
+        _angle = _target = _turn.Angle = _fill = _fillTarget = 0;
         Opacity = 0;
         Visibility = Visibility.Collapsed;
     }
@@ -94,8 +97,9 @@ public sealed class PageWheel : Canvas
         if (!_slices.SequenceEqual(slices)) Build(slices);
         var step = Math.Sign(progress);
         // At the notebook's end there is nothing to turn to: it gives a little and springs back when it hides.
-        var to = _slices.Any(s => s.Offset == step) ? AngleOf(step) * 0.6 : step * 6;
-        _target = -Math.Abs(progress) * to;
+        var more = _slices.Any(s => s.Offset == step);
+        _target = -Math.Abs(progress) * (more ? AngleOf(step) * 0.6 : step * 6);
+        _fillTarget = more ? progress : 0;
         Appear();
     }
 
@@ -105,7 +109,8 @@ public sealed class PageWheel : Canvas
         var from = AngleOf(step);
         Build(slices);
         _angle += from; // the same picture as before, now measured from the new page
-        _target = 0;
+        _fill -= step;
+        _target = _fillTarget = 0;
         Appear();
     }
 
@@ -117,6 +122,7 @@ public sealed class PageWheel : Canvas
         _hide.Interval = TimeSpan.FromSeconds(1.3);
         _hide.Start();
         _turn.Angle = _angle;
+        ShowFill();
         if (_turning) return;
         _turning = true;
         _lastFrame = TimeSpan.Zero;
@@ -135,14 +141,40 @@ public sealed class PageWheel : Canvas
         var now = ((RenderingEventArgs)e).RenderingTime;
         var seconds = _lastFrame == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((now - _lastFrame).TotalSeconds, 0, 0.1);
         _lastFrame = now;
-        _angle += (_target - _angle) * (1 - Math.Exp(-seconds * 13));
-        if (Math.Abs(_target - _angle) < 0.05)
+        var ease = 1 - Math.Exp(-seconds * 13);
+        _angle += (_target - _angle) * ease;
+        _fill += (_fillTarget - _fill) * ease;
+        if (Math.Abs(_target - _angle) < 0.05 && Math.Abs(_fillTarget - _fill) < 0.005)
         {
             _angle = _target;
+            _fill = _fillTarget;
             StopTurning();
         }
         _turn.Angle = _angle;
+        ShowFill();
     }
+
+    /// <summary>
+    /// Fills the page being scrolled to with the accent colour, from the hub outwards, while the open page's recedes by
+    /// as much.
+    /// </summary>
+    private void ShowFill()
+    {
+        const double soft = 0.14; // half the width of the gradient's edge
+        var accent = ((SolidColorBrush)Palette.Get("AccentFillColorDefaultBrush")).Color;
+        foreach (var (offset, brush) in _fills)
+        {
+            var open = offset == 0;
+            var amount = open ? 1 - Math.Abs(_fill) : Math.Sign(offset) == Math.Sign(_fill) && Math.Abs(offset) == 1 ? Math.Abs(_fill) : 0;
+            var edge = -soft + Math.Clamp(amount, 0, 1) * (1 + 2 * soft);
+            brush.GradientStops[0].Color = WithAlpha(accent, open ? 1 : 0.5);
+            brush.GradientStops[0].Offset = Math.Clamp(edge - soft, 0, 1);
+            brush.GradientStops[1].Color = WithAlpha(accent, open ? 0.7 : 0);
+            brush.GradientStops[1].Offset = Math.Clamp(edge + soft, 0, 1);
+        }
+    }
+
+    private static Windows.UI.Color WithAlpha(Windows.UI.Color c, double alpha) => Windows.UI.Color.FromArgb((byte)(alpha * 255), c.R, c.G, c.B);
 
     // ------------------------------------------------------------------ slices
 
@@ -164,8 +196,40 @@ public sealed class PageWheel : Canvas
     {
         _slices = slices;
         _rotor.Children.Clear();
+        _fills.Clear();
         var here = slices.FirstOrDefault(s => s.Offset == 0)?.FolderId;
-        foreach (var s in slices) _rotor.Children.Add(BuildSlice(s, s.FolderId == here));
+        PageFlip.Slice? before = null;
+        foreach (var s in slices)
+        {
+            _rotor.Children.Add(BuildSlice(s, s.FolderId == here));
+            var gap = AngleOf(s.Offset) - (SliceAngle + FolderGap) / 2;
+            if (s.First) _rotor.Children.Add(BuildGap(gap, s.Folder, s.Notebook));
+            else if (before is not null && before.FolderId != s.FolderId) _rotor.Children.Add(BuildGap(gap, s.Folder));
+            if (s.Last) _rotor.Children.Add(BuildGap(AngleOf(s.Offset) + (SliceAngle + FolderGap) / 2, $"End of {s.Notebook}"));
+            before = s;
+        }
+    }
+
+    /// <summary>The name in a gap: the folder that starts below it, under the notebook's name at the notebook's start.</summary>
+    private static Canvas BuildGap(double angle, string title, string? above = null)
+    {
+        var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (above is not null)
+            label.Children.Add(new TextBlock { Text = above, Foreground = Palette.TextSecondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        label.Children.Add(new TextBlock
+        {
+            Text = title, Foreground = Palette.TextPrimary, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        return new Canvas { RenderTransform = new RotateTransform { Angle = angle }, Children = { LabelBox(label) } };
+    }
+
+    private static Grid LabelBox(StackPanel label)
+    {
+        var box = new Grid { Width = Outer - Inner - 34, Height = 64, Children = { label } };
+        SetLeft(box, Inner + 20);
+        SetTop(box, -32);
+        return box;
     }
 
     private Canvas BuildSlice(PageFlip.Slice s, bool sameFolder)
@@ -173,12 +237,15 @@ public sealed class PageWheel : Canvas
         var open = s.Offset == 0;
         Brush text = open ? new SolidColorBrush(Palette.IsDark ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White) : Palette.TextPrimary;
         var slice = new Canvas { RenderTransform = new RotateTransform { Angle = AngleOf(s.Offset) }, Opacity = sameFolder ? 1 : 0.8 };
-        slice.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Data = Ring(Inner, open ? Outer + 14 : Outer, SliceAngle / 2 - 0.7),
-            Fill = Palette.Get(open ? "AccentFillColorDefaultBrush" : "AcrylicInAppFillColorDefaultBrush"),
-            Stroke = Palette.Get("CardStrokeColorDefaultBrush"), StrokeThickness = open ? 0 : 1,
-        });
+        Microsoft.UI.Xaml.Shapes.Path Shape(Brush fill) => new() { Data = Ring(Inner, open ? Outer + 14 : Outer, SliceAngle / 2 - 0.7), Fill = fill };
+        var back = Shape(Palette.Get("AcrylicInAppFillColorDefaultBrush"));
+        back.Stroke = Palette.Get("CardStrokeColorDefaultBrush");
+        back.StrokeThickness = open ? 0 : 1;
+        slice.Children.Add(back);
+        // From the hub to the rim; ShowFill sets the colours and moves the edge between them.
+        var fill = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5), GradientStops = { new GradientStop(), new GradientStop() } };
+        _fills[s.Offset] = fill;
+        slice.Children.Add(Shape(fill));
 
         var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         label.Children.Add(new TextBlock
@@ -187,16 +254,8 @@ public sealed class PageWheel : Canvas
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = open ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         });
-        if (open || !sameFolder)
-            label.Children.Add(new TextBlock
-            {
-                Text = open ? $"{s.Folder}  ·  {s.Number} of {s.Count}" : s.Folder, Foreground = text, Opacity = 0.8, FontSize = 11,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-        var box = new Grid { Width = Outer - Inner - 34, Height = 64, Children = { label } };
-        SetLeft(box, Inner + 20);
-        SetTop(box, -32);
-        slice.Children.Add(box);
+        if (open) label.Children.Add(new TextBlock { Text = $"{s.Number} of {s.Count}", Foreground = text, Opacity = 0.8, FontSize = 11 });
+        slice.Children.Add(LabelBox(label));
         return slice;
     }
 
