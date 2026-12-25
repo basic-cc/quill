@@ -9,6 +9,7 @@ src/Quill.App      WinUI 3 app. UI written in C# (no .xaml pages).
   Home/            Home page: widget board (drag to reorder) and the statistics, recent notes, changelog and feedback widgets
   Editor/          PageEditor (block stream + pen routing), formatting bar, rich text, ink, image and divider blocks
   Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
+  Onboarding/      The tour: overlay (dim, ring, card), one small time-driven animation per step. The steps are in MainWindow.TourSteps
   Services/        Dialogs and pickers, PDF import, update check, Explorer preview registration
 src/Quill.Shell    File Explorer thumbnail + preview pane handler for .quillnote files (native C++ DLL, see below)
 tests/             xUnit tests for Quill.Core

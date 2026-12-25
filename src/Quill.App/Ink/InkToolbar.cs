@@ -103,6 +103,12 @@ public sealed class InkToolbar : UserControl
     private FrameworkElement? Host => Parent as FrameworkElement;
     public bool IsCollapsed => _collapsed;
 
+    /// <summary>The button that switches between writing beside and over text, for the tour. The whole bar while it's shrunk.</summary>
+    public FrameworkElement WriteOverTextTarget => _modeButton ?? (FrameworkElement)this;
+
+    /// <summary>The Select tool's button, for the tour. The whole bar while it's shrunk.</summary>
+    public FrameworkElement SelectTarget => _tools.TryGetValue(InkTool.Lasso, out var select) ? select.Button : this;
+
     // =====================================================================================  building
 
     private void Build(bool animate)

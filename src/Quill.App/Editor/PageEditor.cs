@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Quill.App.Controls;
 using Quill.App.Ink;
+using Quill.App.Onboarding;
 using Quill.Core.Export;
 using Quill.Core.Ink;
 using Quill.Core.Model;
@@ -1275,6 +1276,49 @@ public sealed class PageEditor : Grid, IBlockHost
 
     /// <summary>The page itself, without the bars around it, which stay put when another page slides in.</summary>
     public FrameworkElement PageView => _scroll;
+
+    // ------------------------------------------------------------------ what the tour points at (see TourOverlay)
+
+    /// <summary>The pen bar.</summary>
+    public InkToolbar PenBar => _toolbar;
+
+    /// <summary>Scrolls to the page's first writing area, or without one to the end, where the pen would open one.</summary>
+    public void ShowWritingArea()
+    {
+        if (_views.OfType<InkBlockView>().FirstOrDefault() is { } area)
+            area.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 1 });
+        else _scroll.ChangeView(null, _scroll.ScrollableHeight, null, true);
+    }
+
+    public void ScrollToTop() => _scroll.ChangeView(null, 0, null, true);
+
+    /// <summary>The page's first writing area, or the blank space where the pen would open one.</summary>
+    public Rect? WritingAreaBounds(UIElement relativeTo)
+    {
+        if (_views.OfType<InkBlockView>().FirstOrDefault() is { } area) return OnScreen(TourOverlay.BoundsOf(area, relativeTo), relativeTo);
+        if (_views.Count == 0 || TourOverlay.BoundsOf(_views[^1].Element, relativeTo) is not { } last) return null;
+        return OnScreen(new Rect(last.X, last.Bottom + 12, last.Width, 180 * ZoomFactor), relativeTo);
+    }
+
+    /// <summary>The page's first line of text.</summary>
+    public Rect? FirstTextBounds(UIElement relativeTo) =>
+        OnScreen(TourOverlay.BoundsOf(_views.OfType<TextBlockView>().FirstOrDefault(), relativeTo), relativeTo);
+
+    /// <summary>The strip left of the page's blocks, where their grips are.</summary>
+    public Rect? GripsBounds(UIElement relativeTo)
+    {
+        if (_views.Count == 0 || TourOverlay.BoundsOf(_views[0].Element, relativeTo) is not { } first
+            || TourOverlay.BoundsOf(_views[^1].Element, relativeTo) is not { } last) return null;
+        var width = 30 * ZoomFactor;
+        return OnScreen(new Rect(first.X - width - 2, first.Y, width, Math.Max(28, last.Bottom - first.Y)), relativeTo);
+    }
+
+    private Rect? OnScreen(Rect? part, UIElement relativeTo)
+    {
+        if (part is not { } r || TourOverlay.BoundsOf(_scroll, relativeTo) is not { } page) return null;
+        r.Intersect(page);
+        return r.IsEmpty ? null : r;
+    }
 
     /// <summary>
     /// Keeps the page clear of what floats over the window's left edge. The paper and the formatting bar's band still

@@ -14,7 +14,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, select-all-undo, title, navigate, text-size, export-pdf, page-dividers, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// undo-after-typing, select-all-undo, title, navigate, text-size, export-pdf, page-dividers, pdf-pages, export-markdown, big-page, restart, tour, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -48,6 +48,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("export-markdown", ExportMarkdown);
         run.Step("big-page", BigPage);
         run.Step("restart", Restart);
+        run.Step("tour", Tour);
     }
 
     /// <summary>The round's page, made now if an earlier step that would have made it was skipped or failed.</summary>
@@ -1333,6 +1334,81 @@ public sealed class Scenarios(StressRun run)
         var shown = string.Join("\n", run.Session.AllTextBlocks().Select(Ui.GetText));
         if (_marker.Length > 0 && !shown.Contains(_marker))
             throw new StressFailure($"After restarting, \"{title}\" doesn't show the text typed before (\"{_marker}\").");
+    }
+
+    // ------------------------------------------------------------------ the tour
+
+    /// <summary>
+    /// The tour from Settings: every step, forwards in light and dark and in a small window, with a picture of each.
+    /// Keys pressed on it mustn't reach the page behind.
+    /// </summary>
+    private void Tour()
+    {
+        AutomationElement? Part(string id) => run.Session.Find(cf => cf.ByAutomationId(id));
+        AutomationElement Wait(string id) => run.Session.WaitFor(cf => cf.ByAutomationId(id), TimeSpan.FromSeconds(10), $"#{id}");
+        void Start()
+        {
+            Ui.OpenPage(run, Ui.WelcomeTitle);
+            Ui.Invoke(Wait("SettingsButton"));
+            Thread.Sleep(600);
+            Ui.Invoke(run.Session.WaitFor(cf => cf.ByName("Show").And(cf.ByControlType(ControlType.Button)), TimeSpan.FromSeconds(10), "Show tour in Settings"));
+            Wait("TourNext");
+        }
+        void Closed(string how)
+        {
+            Thread.Sleep(600);
+            if (Part("TourNext") is not null) throw new StressFailure($"The tour is still open after {how}.");
+            if (!Showing("NewButton")) throw new StressFailure($"The sidebar didn't come back after {how}.");
+        }
+        void All(string name, params int[] moments)
+        {
+            Start();
+            var window = run.Session.Window.BoundingRectangle;
+            for (var step = 1; step <= 9; step++)
+            {
+                var passed = 0;
+                foreach (var ms in moments)
+                {
+                    Thread.Sleep(ms - passed);
+                    passed = ms;
+                    run.Screenshot($"tour-{name}-{step}-{ms}");
+                }
+                var card = Wait("TourNext").BoundingRectangle;
+                if (!window.Contains(card)) throw new StressFailure($"Step {step}'s Next button is outside the window: {card} in {window}.");
+                Ui.Invoke(Wait("TourNext"));
+            }
+            Closed("its last step");
+        }
+
+        var before = LibraryProbe.FindPage(run.Options.Data!, Ui.WelcomeTitle) ?? throw new StressFailure("No welcome page.");
+        foreach (var theme in new[] { "light", "dark" })
+        {
+            Relaunch(theme);
+            if (theme == "light") All(theme, 2100, 4300, 6500);
+            else All(theme, 4300);
+        }
+
+        Native.ShowWindow(run.Session.Hwnd, Native.SW_RESTORE);
+        Native.SetWindowPos(run.Session.Hwnd, IntPtr.Zero, 40, 20, 860, 700, 0x0004 /* SWP_NOZORDER */);
+        Thread.Sleep(600);
+        All("small", 1500);
+        run.Session.Maximize();
+
+        // Shortcuts and letters stay out of the page, the arrow keys go through the steps, and Esc ends it.
+        Start();
+        QuillSession.Press(VirtualKeyShort.RIGHT);
+        QuillSession.TypeText("wqe");
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_V);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        Thread.Sleep(400);
+        if (run.Session.Find(cf => cf.ByName("Writing on top of text")) is not null) throw new StressFailure("W on the tour switched writing over text on.");
+        if (Part("TourBack") is null) throw new StressFailure("The right arrow key didn't go to the tour's second step.");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Closed("Esc");
+        Thread.Sleep(1500);
+        var after = LibraryProbe.FindPage(run.Options.Data!, Ui.WelcomeTitle);
+        if (after is null || LibraryProbe.AllText(after) != LibraryProbe.AllText(before) || after.Blocks.Count != before.Blocks.Count)
+            throw new StressFailure("The tour changed the page behind it.");
     }
 
     // ------------------------------------------------------------------ helpers
