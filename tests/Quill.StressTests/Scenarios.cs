@@ -754,10 +754,13 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(1800);
         add = Add();
         if (add.Left > area.Left + 200) throw new StressFailure("The pen bar didn't dock on the left.");
+        Mouse.Position = new Point(area.Left + 400, middle); // away from the edge first, then to it
+        Ui.Nudge();
         Mouse.Position = new Point(Math.Max(area.Left, 0) + 4, middle);
         Ui.Nudge();
         Thread.Sleep(900);
         run.Screenshot($"edge-penbar-{picker}-r{run.Round}");
+        if (picker == "panel" && !Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out beside the pen bar.");
         Mouse.Position = new Point(add.Left + add.Width / 2, add.Top + add.Height / 2);
         Ui.Nudge();
         Mouse.Click(Mouse.Position);
