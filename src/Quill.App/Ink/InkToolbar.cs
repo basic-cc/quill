@@ -251,6 +251,26 @@ public sealed class InkToolbar : UserControl
 
     // =====================================================================================  docking / dragging
 
+    /// <summary>Space between the page area's left edge and a toolbar docked there.</summary>
+    public const double LeftMargin = 12;
+    private double _leftShift;
+
+    /// <summary>Moves a toolbar docked on the left further right, to make room for something at the edge. 0 puts it back.</summary>
+    public void ShiftFromLeft(double shift)
+    {
+        var by = shift - _leftShift;
+        if (by == 0) return;
+        _leftShift = shift;
+        ApplyDock();
+        if (_state.ToolbarDock != ToolbarDock.Left || _dragging) return;
+        // Slides from where it was.
+        _visual.Properties.InsertVector3("Translation", new Vector3((float)-by, 0, 0));
+        var slide = _visual.Compositor.CreateVector3KeyFrameAnimation();
+        slide.InsertKeyFrame(1, Vector3.Zero, _visual.Compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1)));
+        slide.Duration = TimeSpan.FromMilliseconds(200);
+        _visual.StartAnimation("Translation", slide);
+    }
+
     /// <summary>Positions the toolbar against its edge of the page area.</summary>
     public void ApplyDock()
     {
@@ -266,7 +286,7 @@ public sealed class InkToolbar : UserControl
                 break;
             case ToolbarDock.Left:
                 HorizontalAlignment = HorizontalAlignment.Left; VerticalAlignment = VerticalAlignment.Center;
-                Margin = new Thickness(12, 12, 0, 12);
+                Margin = new Thickness(LeftMargin + _leftShift, 12, 0, 12);
                 break;
             case ToolbarDock.Right:
                 HorizontalAlignment = HorizontalAlignment.Right; VerticalAlignment = VerticalAlignment.Center;

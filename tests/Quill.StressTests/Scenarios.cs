@@ -762,6 +762,7 @@ public sealed class Scenarios(StressRun run)
             Ui.Nudge();
             if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out at the left edge.");
             run.Screenshot($"edge-panel-r{run.Round}");
+            foreach (var notch in new[] { -1, 1 }) { Mouse.Scroll(notch); Thread.Sleep(350); run.Screenshot($"edge-fill{notch}"); Thread.Sleep(1500); } // TEMP
             var before = Title();
             foreach (var notch in new[] { -1, -1, 1, 1 })
             {
@@ -817,7 +818,13 @@ public sealed class Scenarios(StressRun run)
         Ui.Nudge();
         Thread.Sleep(900);
         run.Screenshot($"edge-penbar-{picker}-r{run.Round}");
-        if (picker == "panel" && !Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out beside the pen bar.");
+        add = Add();
+        if (picker == "panel")
+        {
+            if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out beside the pen bar.");
+            var panel = run.Session.WaitFor(cf => cf.ByAutomationId("SettingsButton"), TimeSpan.FromSeconds(5), "the Settings button").BoundingRectangle;
+            if (add.Left < panel.Right) throw new StressFailure("The pen bar didn't move to the right of the sidebar.");
+        }
         Mouse.Position = new Point(add.Left + add.Width / 2, add.Top + add.Height / 2);
         Ui.Nudge();
         Mouse.Click(Mouse.Position);
