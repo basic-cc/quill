@@ -362,6 +362,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _scroll.ViewChanged += (_, e) =>
         {
             PageInfoChanged?.Invoke();
+            WakePagePill(settled: !e.IsIntermediate);
             FitDividersToWindow();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
@@ -464,20 +465,10 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         viewport.Children.Add(_inputLayer);
 
-        _zoomPill = new Button
-        {
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 24, 20),
-            Padding = new Thickness(12, 4, 12, 4),
-            CornerRadius = new CornerRadius(14),
-            Visibility = Visibility.Collapsed,
-            Content = "100%",
-        };
-        ToolTipService.SetToolTip(_zoomPill, "Reset zoom (Ctrl+0)");
-        AutomationProperties.SetAutomationId(_zoomPill, "ZoomPill");
-        _zoomPill.Click += (_, _) => ZoomTo(1);
-        viewport.Children.Add(_zoomPill);
+        viewport.Children.Add(BuildPagePill());
+        viewport.SizeChanged += (_, _) => PlacePagePill();
+        _toolbar.SizeChanged += (_, _) => PlacePagePill();
+        PageInfoChanged += UpdatePagePill;
 
         viewport.Children.Add(_toolbar);
         viewport.Children.Add(_focusSink);
@@ -498,6 +489,10 @@ public sealed class PageEditor : Grid, IBlockHost
         Children.Add(_emptyState);
 
         var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _pillTimer = dq.CreateTimer();
+        _pillTimer.IsRepeating = false;
+        _pillTimer.Tick += (_, _) => RestPagePill();
+
         _saveTimer = dq.CreateTimer();
         _saveTimer.Interval = TimeSpan.FromMilliseconds(700);
         _saveTimer.IsRepeating = false;
@@ -570,11 +565,156 @@ public sealed class PageEditor : Grid, IBlockHost
         Unloaded += (_, _) => _overlay.RemoveFromVisualTree();
     }
 
+    // =====================================================================================  page number and zoom pill
+
+    private const double PillRestingOpacity = 0.4;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _pillTimer;
+    private Grid _pagePill = null!;
+    private Border _pillBackground = null!;
+    private TextBlock _pillPage = null!;
+    private StackPanel _pillZoom = null!; // the zoom level and the line after it
+    private Button _pillZoomButton = null!;
+    private static readonly TimeSpan PillIdle = TimeSpan.FromSeconds(2);
+    private (double H, double V, float Zoom) _pillView = (0, 0, 1);
+    private long _pillMovedAt, _pillZoomTextAt;
+    private bool _pillAwake;
+
+    /// <summary>
+    /// The pill at the bottom right: "Page 2 out of 5" all the time, with the zoom level before it while scrolling or
+    /// zooming. The pen and touch go through everything but the zoom button, so the pill never blocks writing.
+    /// </summary>
+    private Grid BuildPagePill()
+    {
+        _pillBackground = new Border
+        {
+            Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"),
+            BorderBrush = Palette.Get("SurfaceStrokeColorFlyoutBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(15),
+            IsHitTestVisible = false,
+            Opacity = PillRestingOpacity,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(200) },
+        };
+        _pillZoomButton = new Button
+        {
+            Content = "100%",
+            FontSize = 12,
+            Height = 24, MinWidth = 44,
+            Padding = new Thickness(8, 0, 8, 0),
+            Margin = new Thickness(3, 0, 3, 0),
+            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            AllowFocusOnInteraction = false, // resetting the zoom keeps the caret where it was
+        };
+        ToolTipService.SetToolTip(_pillZoomButton, "Reset zoom (Ctrl+0)");
+        AutomationProperties.SetAutomationId(_pillZoomButton, "ZoomPill");
+        _pillZoomButton.Click += (_, _) => ZoomTo(1);
+        _pillZoom = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                _pillZoomButton,
+                new Border { Width = 1, Height = 14, Background = Palette.Get("DividerStrokeColorDefaultBrush"), IsHitTestVisible = false },
+            },
+        };
+        _pillPage = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = Palette.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 12, 0),
+            IsHitTestVisible = false,
+        };
+        AutomationProperties.SetAutomationId(_pillPage, "PagePosition");
+        _pagePill = new Grid
+        {
+            Height = 30,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                _pillBackground,
+                // The zoom level comes first, so the page number stays still when it comes and goes.
+                new StackPanel { Orientation = Orientation.Horizontal, Children = { _pillZoom, _pillPage } },
+            },
+        };
+        PlacePagePill();
+        return _pagePill;
+    }
+
+    /// <summary>Bottom right, or above the pen toolbar when that's at the bottom and reaches into the corner.</summary>
+    private void PlacePagePill()
+    {
+        const double right = 24, widest = 220; // the pill with its zoom level, so it doesn't jump when that shows
+        var bottom = 20.0;
+        if (Tools.ToolbarDock == ToolbarDock.Bottom && _toolbar.Parent is FrameworkElement host
+            && (host.ActualWidth + _toolbar.ActualWidth) / 2 > host.ActualWidth - right - widest)
+            bottom = 18 + _toolbar.ActualHeight + 8; // 18: the docked toolbar's own margin
+        var margin = new Thickness(0, 0, right, bottom);
+        if (_pagePill.Margin != margin) _pagePill.Margin = margin;
+    }
+
+    private void UpdatePagePill()
+    {
+        _pagePill.Visibility = _page is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_page is null) return;
+        var (n, count) = PagePosition;
+        var text = $"Page {n} out of {count}";
+        if (_pillPage.Text != text) _pillPage.Text = text;
+    }
+
+    /// <summary>Scrolled or zoomed: shows the zoom level and a solid background until things have been still for a moment.</summary>
+    private void WakePagePill(bool settled)
+    {
+        // ViewChanged also comes when only the page's length changed, such as while typing.
+        var view = (_scroll.HorizontalOffset, _scroll.VerticalOffset, _scroll.ZoomFactor);
+        var now = Environment.TickCount64;
+        if (view != _pillView)
+        {
+            _pillView = view;
+            _pillMovedAt = now;
+            // Only on the first move: this runs for every frame of a scroll.
+            if (!_pillAwake)
+            {
+                _pillAwake = true;
+                _pillZoom.Visibility = Visibility.Visible;
+                _pillBackground.Opacity = 1;
+                _pillTimer.Interval = PillIdle;
+                _pillTimer.Start();
+            }
+        }
+        // New text lays out the window again, which is too much work for every frame of a fast zoom.
+        if (!settled && now - _pillZoomTextAt < 150) return;
+        var zoom = $"{Math.Round(_scroll.ZoomFactor * 100)}%";
+        if (_pillZoomButton.Content as string == zoom) return;
+        _pillZoomTextAt = now;
+        _pillZoomButton.Content = zoom;
+    }
+
+    private void RestPagePill()
+    {
+        // It moved since the timer started: wait for the rest. And not while the zoom button is about to be used.
+        var left = PillIdle - TimeSpan.FromMilliseconds(Environment.TickCount64 - _pillMovedAt);
+        var inUse = _pillZoomButton.IsPointerOver || _pillZoomButton.FocusState == FocusState.Keyboard;
+        if (inUse || left > TimeSpan.FromMilliseconds(20))
+        {
+            _pillTimer.Interval = inUse ? PillIdle : left;
+            _pillTimer.Start();
+            return;
+        }
+        _pillAwake = false;
+        _pillZoom.Visibility = Visibility.Collapsed;
+        _pillBackground.Opacity = PillRestingOpacity;
+    }
+
     // =====================================================================================  zoom
 
     private const float MinZoom = 0.5f;
     private const float MaxZoom = 4f;
-    private readonly Button _zoomPill;
 
     public float ZoomFactor => _scroll.ZoomFactor;
 
@@ -629,8 +769,6 @@ public sealed class PageEditor : Grid, IBlockHost
     private void OnZoomSettled()
     {
         var z = _scroll.ZoomFactor;
-        _zoomPill.Content = $"{Math.Round(z * 100)}%";
-        _zoomPill.Visibility = Math.Abs(z - 1) > 0.005 ? Visibility.Visible : Visibility.Collapsed;
         UpdateInkResolution();
         SyncTouchTargets(); // the grab size is in screen pixels
         // The text editor can redraw some text at another size after a zoom; put the saved sizes back.
@@ -687,6 +825,7 @@ public sealed class PageEditor : Grid, IBlockHost
             _ => new Thickness(16, 0, 16, 0),
         };
         QueuePlaceDividers(); // the labels keep clear of a toolbar docked on the right
+        PlacePagePill();
         if (_dividersShown == Tools.ShowPageDividers) return;
         _dividersShown = Tools.ShowPageDividers;
         UpdatePageDividers();

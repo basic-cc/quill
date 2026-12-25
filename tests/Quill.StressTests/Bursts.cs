@@ -88,7 +88,8 @@ public sealed class Bursts(StressRun run)
         // Typing left over from the last burst has to land before the next page is named.
         Native.Responds(run.Session.Hwnd, 20_000);
         Ui.DismissStrays(run);
-        if (Ui.ZoomLabel(run) != "100%") { Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0); Thread.Sleep(600); }
+        Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0); // the last burst may have zoomed
+        Thread.Sleep(600);
         Ui.NewPage(run, $"Burst {run.Round}-{run.Rng.Next(1000, 9999)}");
         QuillSession.TypeText("Some text to start with");
     }
