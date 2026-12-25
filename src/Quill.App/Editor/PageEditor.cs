@@ -2360,7 +2360,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var end = Math.Clamp(selectionEnd, caret, text.Length);
         var afterSpans = Quill.Core.Text.RichText.Slice(b.Spans, end, text.Length);
         var after = text[end..];
-        view.SetText(text[..caret], Quill.Core.Text.RichText.Slice(b.Spans, 0, caret));
+        // Enter at the end of the text, as when typing on, leaves this block as it is.
+        if (caret < text.Length) view.SetText(text[..caret], Quill.Core.Text.RichText.Slice(b.Spans, 0, caret));
         var t = b.Type;
         var next = new Block
         {

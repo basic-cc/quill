@@ -225,7 +225,9 @@ public sealed class TextBlockView : Grid, IBlockView
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
         };
 
-        // Style first: changing the control's font can reset the document's formatting, which Render then applies.
+        // Style first: changing the control's font can reset the document's formatting, which Render then applies (so
+        // the style needn't format the empty document as well).
+        _formatKey = (block.Type, ActualTheme);
         ApplyStyle();
         Render();
     }
@@ -253,6 +255,9 @@ public sealed class TextBlockView : Grid, IBlockView
         _updating = true;
         try
         {
+            // In one go: the editor queues an event for every change to its document, and a page being typed on very fast
+            // then spends most of its time on those.
+            Doc.BatchDisplayUpdates();
             // Line breaks inside a block are soft breaks, so the block stays one paragraph (alignment applies to all of it).
             Doc.SetText(TextSetOptions.None, Block.Text.Replace('\n', '\v'));
             _lastText = Block.Text;
@@ -267,7 +272,11 @@ public sealed class TextBlockView : Grid, IBlockView
                 Doc.Selection.SetRange(Math.Clamp(a, 0, len), Math.Clamp(selectionEnd ?? a, 0, len));
             }
         }
-        finally { _updating = false; }
+        finally
+        {
+            Doc.ApplyDisplayUpdates();
+            _updating = false;
+        }
     }
 
     /// <summary>Replaces the block's text (and formatting) from code.</summary>
@@ -331,11 +340,13 @@ public sealed class TextBlockView : Grid, IBlockView
             var all = Doc.GetRange(0, 0);
             all.Expand(TextRangeUnit.Story);
             var f = all.CharacterFormat;
-            f.Size = (float)size;
-            f.Weight = weight;
-            f.Italic = italic ? FormatEffect.On : FormatEffect.Off;
-            f.Underline = UnderlineType.None;
-            f.Strikethrough = FormatEffect.Off;
+            // Only what isn't like that already (mixed formatting never is): each of these is a change to the document.
+            if (Math.Abs(f.Size - (float)size) > 0.01f) f.Size = (float)size;
+            if (f.Weight != weight) f.Weight = weight;
+            var slant = italic ? FormatEffect.On : FormatEffect.Off;
+            if (f.Italic != slant) f.Italic = slant;
+            if (f.Underline != UnderlineType.None) f.Underline = UnderlineType.None;
+            if (f.Strikethrough != FormatEffect.Off) f.Strikethrough = FormatEffect.Off;
             f.ForegroundColor = ToColor(Block.Type == BlockType.Subtitle ? 0xFF80868Bu : DefaultTextColor);
             f.BackgroundColor = Microsoft.UI.Colors.Transparent;
 
@@ -451,7 +462,12 @@ public sealed class TextBlockView : Grid, IBlockView
                 // Show new text (typed or pasted) at the size it's stored with.
                 var wasUpdating = _updating;
                 _updating = true;
-                try { Doc.GetRange(ins.Start, ins.Start + ins.Length).CharacterFormat.Size = (float)(sizes[ins.Start] ?? BaseStyle.Size); }
+                try
+                {
+                    var format = Doc.GetRange(ins.Start, ins.Start + ins.Length).CharacterFormat;
+                    var want = (float)(sizes[ins.Start] ?? BaseStyle.Size);
+                    if (Math.Abs(format.Size - want) > 0.01f) format.Size = want;
+                }
                 catch (Exception ex) { App.Log("Sizing new text failed: " + ex.Message); }
                 finally { _updating = wasUpdating; }
                 _hasTypedSize = false;
