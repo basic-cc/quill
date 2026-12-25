@@ -58,24 +58,24 @@ public sealed class ExplorerView : Grid
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_close, "ExplorerClose");
         _close.Click += (_, _) => CloseRequested?.Invoke();
 
-        var header = new Grid { Padding = new Thickness(24, 16, 20, 8), ColumnSpacing = 6 };
+        var header = new Grid { Padding = new Thickness(16, 16, 20, 8), ColumnSpacing = 6 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(_up);
+        header.Children.Add(_close);
+        Grid.SetColumn(openHere, 1); header.Children.Add(openHere);
+        Grid.SetColumn(_up, 2); header.Children.Add(_up);
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(8, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
         foreach (var a in actions) actionRow.Children.Add(a);
-        Grid.SetColumn(actionRow, 2); header.Children.Add(actionRow);
         var crumbScroll = new ScrollViewer
         {
             Content = _breadcrumb, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled,
         };
-        Grid.SetColumn(crumbScroll, 1); header.Children.Add(crumbScroll);
-        Grid.SetColumn(openHere, 3); header.Children.Add(openHere);
-        Grid.SetColumn(_close, 4); header.Children.Add(_close);
+        Grid.SetColumn(crumbScroll, 3); header.Children.Add(crumbScroll);
+        Grid.SetColumn(actionRow, 4); header.Children.Add(actionRow);
         Children.Add(header);
 
         SetRow(_empty, 1);
