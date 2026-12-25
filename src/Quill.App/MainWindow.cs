@@ -81,6 +81,7 @@ public sealed class MainWindow : Window
     private readonly Grid _wheelHost;
     /// <summary>Lightens the sidebar while the mouse is over it.</summary>
     private readonly Border _sidebarGlow;
+    private readonly FontIcon _sidebarArrow;
     private readonly Grid _body;
     private readonly StackPanel _bars;
     private bool _sidebarOpen = true;
@@ -293,6 +294,21 @@ public sealed class MainWindow : Window
         _treeScroll = new ScrollViewer { Content = _tree };
         _sidebar.Children.Add(_treeScroll); Grid.SetRow(_treeScroll, 2);
         _sidebar.Children.Add(commands); Grid.SetRow(commands, 3);
+        // These keep their width while the sidebar stretches, which leaves the new strip on the right to the arrow.
+        foreach (var part in new FrameworkElement[] { searchRow, _homeRow, _treeScroll, commands })
+        {
+            part.HorizontalAlignment = HorizontalAlignment.Left;
+            part.Width = SidebarWidth - 2 - part.Margin.Left - part.Margin.Right; // 2: the border
+        }
+        _sidebarArrow = new FontIcon
+        {
+            Glyph = "\uE76C", FontSize = 12, Foreground = Palette.TextSecondary, Margin = new Thickness(0, 0, 2, 0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0, IsHitTestVisible = false, // a click on it is a click on the sidebar, which expands
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) },
+        };
+        Grid.SetRowSpan(_sidebarArrow, 4);
+        _sidebar.Children.Add(_sidebarArrow);
 
         // ---------------- content
         var host = new Grid();
@@ -549,13 +565,13 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// Stretches the sidebar outwards a little and lightens it while the mouse is over it, hinting that it opens up.
+    /// Stretches the sidebar outwards a little, lightens it and shows an arrow while the mouse is over it, hinting that it opens up.
     /// </summary>
     private void HintSidebar(bool on)
     {
         if (_sidebarHinted == on) return;
         _sidebarHinted = on;
-        _sidebarGlow.Opacity = on ? 1 : 0;
+        _sidebarGlow.Opacity = _sidebarArrow.Opacity = on ? 1 : 0;
         var stretch = new DoubleAnimation
         {
             To = SidebarWidth + (on ? SidebarHint : 0), Duration = TimeSpan.FromMilliseconds(180),
