@@ -64,7 +64,7 @@ same name in CI) to point a build at a different form.
 It is embedded in `Quill.exe` (`ApplicationIcon`), set on the window at launch (title bar, taskbar, Alt+Tab), used by
 the installer (`SetupIconFile`) and by the Start menu shortcuts from the installer and the updater. To change it, edit
 `Quill.svg`, export the sizes and run `python scripts/build-icon.py <folder of Quill-<size>.png>`; that also refreshes
-`docs/assets/icon.png` for the README.
+`docs/assets/icon.png` for the README and `docs/assets/icon-96.png` for the website.
 
 The installer wizard shows the logo too: `installer/wizard-large-*.bmp` (Finished page panel) and
 `installer/wizard-small-*.bmp` (top-right on the other pages), one per DPI scale. After changing `Quill-512.png`, rerun
@@ -85,6 +85,10 @@ The website (`docs/index.html`) follows the newest release by itself: its downlo
 section reads the version, date and highlights from GitHub each time the page loads. The highlights come from the
 `## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines, each with the first sentence of
 its first bullet. The text written in the page is only a fallback for when GitHub can't be reached.
+
+The website's fonts are in `docs/assets/fonts`, cut down by `scripts/build-site-fonts.py` to the weights the page uses. To use
+another weight, change it in the script and in the `@font-face` rules. `docs/assets/social-card.jpg` (1200 × 630) is the picture
+shown when someone shares the site's link.
 
 ## Download counts
 

@@ -1,5 +1,7 @@
 # Guide
 
+This guide follows the newest code, so some of it may not be in the [latest release](https://github.com/basic-cc/quill/releases/latest) yet.
+
 ## Structure
 
 Notebooks → Folders (sections) → Pages → Blocks. Blocks are text, headings, lists, checklists, quotes, code, dividers, images and drawing areas.

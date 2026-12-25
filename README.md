@@ -6,6 +6,8 @@
 
 Type and handwrite conveniently. All local, finally on Windows.
 
+[Website](https://basic-cc.github.io/quill/) · [Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
+
 ## Download
 
 | | |
@@ -37,7 +39,7 @@ All releases and checksums: [Releases](https://github.com/basic-cc/quill/release
 - **Structure.** Notebooks, folders, pages. Blocks for text, headings, lists, checklists, quotes, code, LaTeX math, images and drawings.
 - **Formatting bar.** A slim bar above the page for paragraph styles (Normal text, Title, Subtitle, Headings), font size, bold, italic, underline, text colour, highlight, links, images, alignment, line spacing, lists, indent and clear formatting.
 - **Slash commands.** Type `/` for a menu of block types, equations, a date picker and more.
-- **Full Markdown support** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
+- **Full Markdown support.** Plus vector PDF export, and PDF import to annotate (pick the pages you want from thumbnails first).
 - **Zoom.** Pinch, Ctrl+wheel or Ctrl +/− zoom text, ink and PDF pages together.
 - **Your notes are files.** Notebooks and folders are real folders in `Documents\Quill`, each page a `.quillnote` file. Browse, copy or sync them in File Explorer, with a picture of the page as the file's thumbnail and in the preview pane.
 - **Local.** No sync service, no telemetry. Daily zip backups, point them at any folder.
