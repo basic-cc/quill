@@ -23,6 +23,7 @@ public sealed class QuillSession : IDisposable
 {
     private readonly UIA3Automation _automation = new();
     private readonly Application _app;
+    private readonly Microsoft.Win32.SafeHandles.SafeProcessHandle _process;
     private Window _window = null!;
 
     public string DataDir { get; }
@@ -39,6 +40,7 @@ public sealed class QuillSession : IDisposable
     private QuillSession(Application app, string dataDir)
     {
         _app = app;
+        _process = Process.GetProcessById(app.ProcessId).SafeHandle; // held, so the exit code can be read afterwards
         DataDir = dataDir;
     }
 
@@ -121,13 +123,9 @@ public sealed class QuillSession : IDisposable
 
     public bool HasExited => _app.HasExited;
 
-    public string ExitDescription => HasExited ? $"Quill closed (exit code {SafeExitCode(_app)})" : "Quill is running";
+    public string ExitDescription => HasExited ? $"Quill closed (exit code {ExitCode()})" : "Quill is running";
 
-    private static string SafeExitCode(Application app)
-    {
-        try { return $"0x{app.ExitCode:X8}"; }
-        catch { return "unknown"; }
-    }
+    private string ExitCode() => Native.GetExitCodeProcess(_process, out var code) ? $"0x{code:X8}" : "unknown";
 
     public void Maximize()
     {
