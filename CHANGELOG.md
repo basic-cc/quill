@@ -7,6 +7,10 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Turn on **Show page dividers** in the toolbar's ⋯ menu to see a dashed line across the window, with the page number, wherever a new page starts when you export to PDF. It's off by default.
 - While the dividers are on, the page count in the title bar matches them.
 
+## 2026-12-25 · Text starts at size 11, and always shows at its real size
+- Normal text, lists and quotes now start at size 11 instead of 15, in the notes you already have too. Sizes you picked yourself stay, except 15, which was saved as the normal size. Headings, titles, code and PDF exports keep their sizes.
+- Text you had just opened or imported could look smaller than text you'd edited, even though both had the same font size. Now they match.
+
 ## 2026-12-25 · See what's new before you update
 - The "Update available" bar has a **See what's new** link that opens the release notes on GitHub, instead of a description that got cut off.
 
