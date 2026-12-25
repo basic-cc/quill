@@ -4603,7 +4603,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 // Page view: the sheets start where the PDF's pages do (the blocks that start one).
                 if (_paged && _page == page && breaks is not null)
                     _blocksPanel.SheetStarts = breaks.Where(b => b.Block >= 0 && b.Char == 0 && b.InkY <= 0)
-                        .Select(b => views[b.Block].Element).ToHashSet();
+                        .Select(b => (UIElement)views[b.Block].Element).ToHashSet();
                 if (stale) UpdatePageDividers();
             });
         });
