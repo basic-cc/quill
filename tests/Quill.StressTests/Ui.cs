@@ -167,6 +167,9 @@ public static class Ui
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
 
+    public static bool ZoomShown(StressRun run) => run.Session.Find(cf => cf.ByAutomationId("ZoomPill")) is { } pill && !pill.Offscreen();
+
+    /// <summary>The zoom level. Quill hides it when idle, which reads as "100%" here, so ask right after zooming.</summary>
     public static string ZoomLabel(StressRun run)
     {
         var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));
