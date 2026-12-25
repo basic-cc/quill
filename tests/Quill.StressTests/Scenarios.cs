@@ -10,7 +10,7 @@ namespace Quill.StressTests;
 
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
-/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, navigate,
+/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, title, navigate,
 /// export-pdf, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
@@ -33,6 +33,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("eraser-and-lasso", EraserAndLasso);
         run.Step("undo-redo", UndoRedo);
         run.Step("slash-menu", SlashMenu);
+        run.Step("title", Title);
         run.Step("navigate", Navigate);
         run.Step("export-pdf", ExportPdf);
         run.Step("pdf-pages", PdfPages);
@@ -62,6 +63,7 @@ public sealed class Scenarios(StressRun run)
     {
         _page = $"Stress {run.Round}-{run.Rng.Next(1000, 9999)}";
         _marker = $"marker{run.Rng.Next(100000, 999999)}";
+        Ui.CheckNewMenu(run);
         Ui.NewPage(run, _page);
         run.Log("typing the page");
         QuillSession.TypeLines(new[]
@@ -489,6 +491,49 @@ public sealed class Scenarios(StressRun run)
         QuillSession.Press(VirtualKeyShort.ESCAPE);
     }
 
+    /// <summary>Titles keep their full width when switching pages, and the title bar follows the open page.</summary>
+    private void Title()
+    {
+        var tag = run.Rng.Next(100, 999);
+        var small = $"T{tag}";
+        var wide = $"Joe- Story Options Part {tag}";
+        Ui.NewPage(run, wide);
+        for (var i = 0; i < 60; i++) QuillSession.NewLine();
+        QuillSession.TypeText("the end");
+        Ui.NewPage(run, small);
+        var oneLine = TitleBox().Height;
+        run.Screenshot("title-short");
+        for (var i = 0; i < 3; i++)
+        {
+            Ui.OpenPage(run, wide);
+            Thread.Sleep(300);
+            var box = TitleBox();
+            run.Log($"title boxes: one line {oneLine} high, \"{wide}\" {box.Width} x {box.Height}");
+            if (i == 0) run.Screenshot("title-long");
+            if (box.Height > oneLine * 1.4) throw new StressFailure($"\"{wide}\" wraps: its title is {box.Width} x {box.Height}, one line is {oneLine} high.");
+            if (!InTitleBar(wide)) throw new StressFailure($"The title bar doesn't show \"{wide}\".");
+            var app = run.Session.WaitFor(cf => cf.ByAutomationId("PART_TitleText"), TimeSpan.FromSeconds(5), "\"Quill\" in the title bar").BoundingRectangle;
+            var name = run.Session.WaitFor(cf => cf.ByAutomationId("PART_SubtitleText"), TimeSpan.FromSeconds(5), "the page name in the title bar").BoundingRectangle;
+            if (name.Left - app.Right < 20) throw new StressFailure($"The page name is only {name.Left - app.Right} px from \"Quill\".");
+            Ui.ScrollTo(run, 0);
+            var first = Position();
+            Ui.ScrollTo(run, 100);
+            var last = Position();
+            run.Log($"title bar: {first}, then {last}");
+            var count = first.Split(' ')[^1];
+            if (!first.StartsWith("Page 1 out of ") || count == "1" || last != $"Page {count} out of {count}")
+                throw new StressFailure($"Expected the first and last page in the title bar, got \"{first}\" and \"{last}\".");
+            Ui.OpenPage(run, small);
+            Thread.Sleep(300);
+            if (Position() != "Page 1 out of 1") throw new StressFailure($"A one-line page shows \"{Position()}\".");
+        }
+
+        System.Drawing.Rectangle TitleBox() => run.Session.WaitFor(cf => cf.ByAutomationId("PageTitle"), TimeSpan.FromSeconds(5), "the page title").BoundingRectangle;
+        string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number in the title bar").Name;
+        bool InTitleBar(string text) => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(text)))
+            .Any(e => e.BoundingRectangle.Top < run.Session.Window.BoundingRectangle.Top + 56);
+    }
+
     private void Navigate()
     {
         var titles = run.CreatedPages.Distinct().Where(t => Ui.SidebarEntry(run.Session, t) is not null).ToList();
@@ -593,7 +638,7 @@ public sealed class Scenarios(StressRun run)
                 throw new StressFailure($"{Path.GetFileName(file)} should have {pages} original PDF page(s) and no pictures of them, but has: {text}.");
         }
 
-        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ImportButton"), TimeSpan.FromSeconds(10), "the import button"));
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("NewMenuButton"), TimeSpan.FromSeconds(10), "the arrow beside New page"));
         Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName("Import PDF…")), TimeSpan.FromSeconds(5), "\"Import PDF…\""));
         Ui.OpenFile(run, File1(first));
         Press("Import all pages");

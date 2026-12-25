@@ -14,6 +14,15 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The buttons on a PDF page are easy to see in dark mode too.
 - Importing a file or picking a search result while on Home now opens the note, instead of leaving you on Home.
 
+## 2026-12-24 · Page name and number in the title bar
+- The open page's name shows next to Quill at the top left.
+- The top right shows where you are, such as "Page 2 out of 5". Imported PDFs count the PDF's pages; other notes count US Letter pages, the size PDF export uses.
+- A page's title no longer sometimes wraps into a narrow column on the left.
+
+## 2026-12-21 · One click for a new page
+- The New button is now **New page** and makes a page with a single click.
+- New notebook and New folder moved to the arrow beside it, together with Import PDF and Import Markdown.
+
 ## 2026-12-24 · The toolbar stays open while you write
 - The drawing toolbar no longer shrinks by itself while you write, and the setting for it is gone. You can still tap the grip to shrink it yourself.
 
