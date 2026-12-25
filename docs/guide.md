@@ -31,6 +31,7 @@ The sidebar is a panel floating over the left edge of the window. In a narrow wi
 - **Home**, the button left of search, opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
 - **New page.** Click for a new page. The arrow beside it makes a notebook or folder, or imports a PDF or Markdown file.
+- **Title and date.** They sit at the top of the page. **⚙ Settings → Title and date in the top left corner** takes them off the page and shows them left of the formatting bar instead. A page's **⋯** menu in the sidebar changes it for that page only.
 - **⚙ Settings.** Theme, start page, pen options, notes folder (move it into Google Drive, OneDrive or Dropbox), backups.
 
 ## Import, export and backups

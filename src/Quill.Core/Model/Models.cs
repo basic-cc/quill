@@ -40,6 +40,12 @@ public sealed class Page
     public List<Block> Blocks { get; set; } = new();
 
     /// <summary>
+    /// Where this page shows its title and date, chosen in its … menu in the sidebar: true in the window's top left
+    /// corner, false on the page. Null follows the default in Settings.
+    /// </summary>
+    public bool? HeaderInCorner { get; set; }
+
+    /// <summary>
     /// PNG picture of the top of the page, stored in the file for File Explorer thumbnails. Written on save
     /// (see <see cref="Export.PagePreview"/>); null when the file has none.
     /// </summary>

@@ -4,6 +4,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -39,12 +40,16 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
-    private readonly TextBox _title;
+    private readonly TextBox _pageTitle;
+    /// <summary>The title and date at the top left, shown instead of the ones on the page (see <see cref="HeaderInCorner"/>).</summary>
+    private readonly CornerHeader _corner;
+    /// <summary>The title that is showing: on the page, or at the top left.</summary>
+    private TextBox _title => HeaderInCorner ? _corner.TitleBox : _pageTitle;
     /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
     private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private const double TitleFontSize = 34;
-    private readonly Button _titleEditButton;
-    private readonly Icon _titleEditIcon;
+    private readonly Button _pageEditButton, _cornerEditButton;
+    private readonly Grid _titleRow;
     private bool _editingTitle;
     private string _titleBeforeEdit = "";
     private readonly TextBlock _dateLine;
@@ -221,6 +226,11 @@ public sealed class PageEditor : Grid, IBlockHost
         // (which lives inside the viewport, even when docked to the top).
         _formatBar = new FormatBar(this);
         Children.Add(_formatBar);
+        _cornerEditButton = TitleEditButton();
+        _corner = new CornerHeader(_cornerEditButton);
+        Children.Add(_corner);
+        _formatBar.ToolsWidthChanged += FitCornerHeader;
+        SizeChanged += (_, _) => FitCornerHeader();
         // The formatting bar hides while the pen is in use; typing brings it back.
         // Tool shortcut keys (Q, T, ...) aren't typing, so they leave it hidden.
         AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => { if (ToolShortcuts.IsTyping(XamlRoot)) _formatBar.SetHiddenForPen(false); }), true);
@@ -240,80 +250,27 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // The title is read-only until its pencil button is pressed. Selecting it used to look like selecting body text,
         // but the formatting bar never applies to the title, which confused people.
-        _title = new TextBox
+        _pageTitle = new TextBox
         {
-            PlaceholderText = "Untitled page",
             FontSize = TitleFontSize,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = PageLayout.ContentWidth - 48,
         };
-        // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
-        AutomationProperties.SetAutomationId(_title, "PageTitle");
-        _titleSizer.FontFamily = _title.FontFamily;
-        _title.TextChanging += (_, _) => FitTitleWidth();
+        _pageTitle.TextChanging += (_, _) => FitTitleWidth();
+        WireTitle(_pageTitle);
+        WireTitle(_corner.TitleBox);
+        _titleSizer.FontFamily = _pageTitle.FontFamily;
         FitTitleWidth();
-        _title.TextChanged += (_, _) =>
-        {
-            if (_loading || _page is null) return;
-            _page.Title = _title.Text;
-            MarkDirty();
-            TitleChanged?.Invoke(_page);
-        };
-        _title.KeyDown += (_, e) =>
-        {
-            if (e.Key is VirtualKey.Enter or VirtualKey.Down)
-            {
-                EndTitleEdit(true);
-                FocusNeighbour(null, 1, false);
-                e.Handled = true;
-            }
-            else if (e.Key == VirtualKey.Escape)
-            {
-                EndTitleEdit(false);
-                _focusSink.Focus(FocusState.Programmatic);
-                e.Handled = true;
-            }
-        };
-        // Leaving the title (tapping the page, the pen, another control) keeps the new name. The text box's own
-        // menus take focus while open, so wait for them to close before deciding.
-        _title.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(CommitTitleIfUnfocused);
-        if (_title.ContextFlyout is { } titleMenu) titleMenu.Closed += (_, _) => CommitTitleIfUnfocused();
-        if (_title.SelectionFlyout is { } titleSelectionMenu) titleSelectionMenu.Closed += (_, _) => CommitTitleIfUnfocused();
+        _pageEditButton = TitleEditButton();
 
-        _titleEditIcon = new Icon(IconPaths.Pencil, 16);
-        _titleEditButton = new Button
-        {
-            Content = _titleEditIcon,
-            Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(4, 16, 0, 0),
-            Opacity = 0.7,
-            // Pressing it must not pull focus out of the title, or "Done" would first commit and then reopen editing.
-            AllowFocusOnInteraction = false,
-            IsTabStop = false,
-        };
-        _titleEditButton.Click += (_, _) =>
-        {
-            if (_editingTitle)
-            {
-                EndTitleEdit(true);
-                _focusSink.Focus(FocusState.Programmatic);
-            }
-            else BeginTitleEdit();
-        };
-        SetTitleLocked(true);
-
-        var titleRow = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titleRow.Children.Add(_title);
-        titleRow.Children.Add(_titleEditButton); Grid.SetColumn(_titleEditButton, 1);
-        _titleEditButton.HorizontalAlignment = HorizontalAlignment.Left;
+        _titleRow = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        _titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _titleRow.Children.Add(_pageTitle);
+        _titleRow.Children.Add(_pageEditButton); Grid.SetColumn(_pageEditButton, 1);
+        _pageEditButton.HorizontalAlignment = HorizontalAlignment.Left;
 
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
         _blocksPanel = new StackPanel { Spacing = 0 };
@@ -332,10 +289,12 @@ public sealed class PageEditor : Grid, IBlockHost
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _column.Children.Add(titleRow);
+        _column.Children.Add(_titleRow);
         _column.Children.Add(_dateLine); SetRow(_dateLine, 1);
         _column.Children.Add(_blocksPanel); SetRow(_blocksPanel, 2);
         _column.Children.Add(_bottomSpacer); SetRow(_bottomSpacer, 3);
+        _titleRow.SizeChanged += (_, _) => PlaceColumn(); // a longer title takes more lines
+        _dateLine.SizeChanged += (_, _) => PlaceColumn();
         _column.SizeChanged += (_, _) => { _overlay?.Invalidate(); _blockPlaces = null; PageInfoChanged?.Invoke(); };
         // A finger or mouse on the selection can also focus the text box under it, and the ScrollViewer then
         // scrolls that box into view: the page jumped mid-resize. Ignore those requests around a selection drag.
@@ -538,6 +497,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _dividerTimer.IsRepeating = false;
         _dividerTimer.Tick += (_, _) => UpdatePageDividers();
 
+        ApplyHeaderPlace();
         Tools.Changed += OnToolsChanged;
         OnToolsChanged();
         ActualThemeChanged += (_, _) => ApplyInkTheme();
@@ -978,8 +938,11 @@ public sealed class PageEditor : Grid, IBlockHost
         if (page is not null)
         {
             EndTitleEdit(true);
-            _title.Text = page.Title;
+            FollowHeaderChoice();
+            _pageTitle.Text = _corner.TitleBox.Text = page.Title;
+            _corner.SetTitle(page.Title);
             _dateLine.Text = page.CreatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy  h:mm tt");
+            _corner.SetDate(_dateLine.Text);
             if (page.Blocks.Count == 0) page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Paragraph });
             foreach (var b in page.Blocks)
             {
@@ -1070,22 +1033,177 @@ public sealed class PageEditor : Grid, IBlockHost
     /// </summary>
     private void FitTitleWidth()
     {
-        _titleSizer.Text = _title.Text.Length > 0 ? _title.Text : _title.PlaceholderText;
+        _titleSizer.Text = _pageTitle.Text.Length > 0 ? _pageTitle.Text : _pageTitle.PlaceholderText;
         _titleSizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         // A little over: a text box sets its text slightly wider than a TextBlock (3% was seen), and needs room for the caret.
-        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width * 1.05) + _title.Padding.Left + _title.Padding.Right + 12);
+        _pageTitle.Width = Math.Min(_pageTitle.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width * 1.05) + _pageTitle.Padding.Left + _pageTitle.Padding.Right + 12);
     }
 
     private void SetTitleLocked(bool locked)
     {
-        _title.IsReadOnly = locked;
-        // Locked, the title can't be clicked into, selected or tabbed to; taps fall through to the row behind it.
-        _title.IsHitTestVisible = !locked;
-        _title.IsTabStop = !locked;
-        _titleEditIcon.SetData(locked ? IconPaths.Pencil : IconPaths.Check);
-        ToolTipService.SetToolTip(_titleEditButton, locked ? "Rename page" : "Done");
-        AutomationProperties.SetName(_titleEditButton, locked ? "Rename page" : "Done renaming");
+        foreach (var (box, button) in new[] { (_pageTitle, _pageEditButton), (_corner.TitleBox, _cornerEditButton) })
+        {
+            var off = locked || box != _title; // the one that isn't showing is always locked
+            box.IsReadOnly = off;
+            // Locked, the title can't be clicked into, selected or tabbed to; taps fall through to the row behind it.
+            box.IsHitTestVisible = !off;
+            box.IsTabStop = !off;
+            ((Icon)button.Content).SetData(off ? IconPaths.Pencil : IconPaths.Check);
+            ToolTipService.SetToolTip(button, off ? "Rename page" : "Done");
+            AutomationProperties.SetName(button, off ? "Rename page" : "Done renaming");
+        }
+        _corner.SetEditing(!locked && HeaderInCorner);
     }
+
+    /// <summary>What the title does wherever it shows.</summary>
+    private void WireTitle(TextBox box)
+    {
+        box.PlaceholderText = "Untitled page";
+        box.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        box.TextChanged += (_, _) =>
+        {
+            if (_loading || _page is null || box != _title || box.Text == _page.Title) return;
+            _page.Title = box.Text;
+            // The hidden title keeps up, so what's on the page stays where it is when the header moves.
+            (HeaderInCorner ? _pageTitle : _corner.TitleBox).Text = box.Text;
+            _corner.SetTitle(box.Text);
+            MarkDirty();
+            TitleChanged?.Invoke(_page);
+        };
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key is VirtualKey.Enter or VirtualKey.Down)
+            {
+                EndTitleEdit(true);
+                FocusNeighbour(null, 1, false);
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.Escape)
+            {
+                EndTitleEdit(false);
+                _focusSink.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
+        };
+        // Leaving the title (tapping the page, the pen, another control) keeps the new name. The text box's own
+        // menus take focus while open, so wait for them to close before deciding.
+        box.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(CommitTitleIfUnfocused);
+        if (box.ContextFlyout is { } menu) menu.Closed += (_, _) => CommitTitleIfUnfocused();
+        if (box.SelectionFlyout is { } selectionMenu) selectionMenu.Closed += (_, _) => CommitTitleIfUnfocused();
+    }
+
+    /// <summary>The pencil beside the title, which starts and ends renaming.</summary>
+    private Button TitleEditButton()
+    {
+        var button = new Button
+        {
+            Content = new Icon(IconPaths.Pencil, 16),
+            Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4, 16, 0, 0),
+            Opacity = 0.7,
+            // Pressing it must not pull focus out of the title, or "Done" would first commit and then reopen editing.
+            AllowFocusOnInteraction = false,
+            IsTabStop = false,
+        };
+        button.Click += (_, _) =>
+        {
+            if (_editingTitle)
+            {
+                EndTitleEdit(true);
+                _focusSink.Focus(FocusState.Programmatic);
+            }
+            else BeginTitleEdit();
+        };
+        return button;
+    }
+
+    // =====================================================================================  where the title and date show
+
+    private const string HeaderSetting = "page.header";
+
+    /// <summary>Pages without their own choice show the title and date at the top left (Settings → General).</summary>
+    public static bool DefaultHeaderInCorner => App.Library.Store.GetSetting(HeaderSetting) == "corner";
+
+    /// <summary>The open page's title and date show at the top left instead of on the page.</summary>
+    public bool HeaderInCorner { get; private set; } = DefaultHeaderInCorner;
+
+    public void SetDefaultHeaderInCorner(bool corner)
+    {
+        App.Library.Store.SetSetting(HeaderSetting, corner ? "corner" : "page");
+        FollowHeaderChoice();
+    }
+
+    /// <summary>
+    /// One page's own choice, from its … menu in the sidebar. Saved in its file, so it travels with the page. Picking
+    /// what the default is anyway clears it, and the page follows the default again.
+    /// </summary>
+    public void SetPageHeaderInCorner(string pageId, bool corner)
+    {
+        bool? own = corner == DefaultHeaderInCorner ? null : corner;
+        if (_page?.Id == pageId)
+        {
+            _page.HeaderInCorner = own;
+            MarkDirty();
+            FollowHeaderChoice();
+            PageInfoChanged?.Invoke(); // the window's title bar names the page only when the corner doesn't
+        }
+        else if (App.Library.Store.LoadPage(pageId) is { } page)
+        {
+            page.HeaderInCorner = own;
+            App.Library.Store.SavePage(page, touch: false, preview: false);
+        }
+    }
+
+    /// <summary>Where a page shows its title and date, open or not.</summary>
+    public bool IsHeaderInCorner(string pageId) =>
+        (_page?.Id == pageId ? _page : App.Library.Store.LoadPage(pageId))?.HeaderInCorner ?? DefaultHeaderInCorner;
+
+    private void FollowHeaderChoice()
+    {
+        var corner = _page?.HeaderInCorner ?? DefaultHeaderInCorner;
+        if (HeaderInCorner == corner) return;
+        EndTitleEdit(true);
+        HeaderInCorner = corner;
+        ApplyHeaderPlace();
+    }
+
+    private void ApplyHeaderPlace()
+    {
+        _corner.Visibility = HeaderInCorner ? Visibility.Visible : Visibility.Collapsed;
+        // Only see-through: the title and date keep their room, which PlaceColumn then moves out of view.
+        _titleRow.Opacity = _dateLine.Opacity = HeaderInCorner ? 0 : 1;
+        _titleRow.IsHitTestVisible = !HeaderInCorner;
+        // Screen readers and the UI stress tests (tests/Quill.StressTests), which look for the id, get the one that shows.
+        foreach (var box in new[] { _pageTitle, _corner.TitleBox })
+        {
+            AutomationProperties.SetAutomationId(box, box == _title ? "PageTitle" : "");
+            AutomationProperties.SetAccessibilityView(box, box == _title ? AccessibilityView.Content : AccessibilityView.Raw);
+        }
+        AutomationProperties.SetAccessibilityView(_pageEditButton, HeaderInCorner ? AccessibilityView.Raw : AccessibilityView.Content);
+        AutomationProperties.SetAccessibilityView(_dateLine, HeaderInCorner ? AccessibilityView.Raw : AccessibilityView.Content);
+        SetTitleLocked(true);
+        FitCornerHeader();
+        PlaceColumn();
+    }
+
+    /// <summary>
+    /// With the title and date at the top left, slides the column up until the first line is near the top. Everything
+    /// keeps its place within the column, which is what ink over text is saved by, so ink never moves with this setting.
+    /// </summary>
+    private void PlaceColumn()
+    {
+        const double above = 12; // kept above the first line, besides the column's own padding
+        var header = _titleRow.ActualHeight + _dateLine.ActualHeight + _dateLine.Margin.Bottom;
+        var margin = new Thickness(0, HeaderInCorner ? Math.Min(0, above - header) : 0, 0, 0);
+        if (_column.Margin != margin) _column.Margin = margin;
+    }
+
+    /// <summary>Gives the header at the top left its room, moving the formatting tools over when the window is narrow.</summary>
+    private void FitCornerHeader() =>
+        _formatBar.SetReserved(HeaderInCorner ? _corner.FitBeside(_formatBar.ToolsWidth, ActualWidth - Padding.Left) : 0);
 
     public void MarkDirty()
     {
@@ -1285,6 +1403,7 @@ public sealed class PageEditor : Grid, IBlockHost
         Padding = new Thickness(inset, 0, 0, 0);
         _formatBar.Margin = _emptyState.Margin = new Thickness(-inset, 0, 0, 0);
         _formatBar.SetLeftInset(inset);
+        FitCornerHeader();
         _emptyState.Padding = new Thickness(inset, 0, 0, 0);
     }
 

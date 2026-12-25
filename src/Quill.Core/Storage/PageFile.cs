@@ -38,6 +38,9 @@ public static class PageFile
     /// <summary>Per block: <c>"joinNext": true</c> when its writing area was stretched over the next block (see <see cref="Block.JoinNext"/>).</summary>
     public const string JoinNextProperty = "joinNext";
 
+    /// <summary>Page header: <c>"header": "corner"</c> or <c>"page"</c>. Absent: the app's default (see <see cref="Page.HeaderInCorner"/>).</summary>
+    public const string HeaderProperty = "header";
+
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static byte[] Serialize(Page page)
@@ -54,6 +57,7 @@ public static class PageFile
             w.WriteString("created", S(page.CreatedAt));
             w.WriteString("updated", S(page.UpdatedAt));
             if (page.Preview is { Length: > 0 } preview) w.WriteBase64String(PreviewProperty, preview);
+            if (page.HeaderInCorner is { } corner) w.WriteString(HeaderProperty, corner ? "corner" : "page");
             w.WritePropertyName("annotations");
             w.WriteRawValue(StrokeSerializer.Serialize(page.Annotations), skipInputValidation: true);
             w.WriteStartArray("blocks");
@@ -127,6 +131,7 @@ public static class PageFile
                 CreatedAt = Date(root, "created"),
                 UpdatedAt = Date(root, "updated"),
             };
+            page.HeaderInCorner = Str(root, HeaderProperty) switch { "corner" => true, "page" => false, _ => null };
             if (headerOnly) return page;
             if (root.TryGetProperty(PreviewProperty, out var pv) && pv.ValueKind == JsonValueKind.String && pv.TryGetBytesFromBase64(out var png))
                 page.Preview = png;

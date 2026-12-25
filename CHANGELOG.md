@@ -3,6 +3,10 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · Title and date off the page
+- New switch in **Settings → General**: **Title and date in the top left corner**. It takes the title and date off the page and shows them at the top left, beside the formatting bar. Exports still start with the title.
+- To change it for one page, right-click it in the sidebar, or press its **⋯**, and choose **Move title to the corner (This document only)**.
+
 ## 2026-12-25 · Undo a deleted page in one press
 - After you select everything on a page and delete, cut or type over it, Ctrl+Z brings every line back together with the first one. Before, only the first line came back at first, and the rest took more presses.
 - Bringing back a long page is about four times faster.
