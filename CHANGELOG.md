@@ -3,6 +3,18 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · Safer notes
+- If a page can't be saved because another app has its file locked, and you switch pages or close Quill, your changes are kept as a separate page called "(unsaved changes)". Before, they were lost.
+- A damaged page file no longer stops Quill from opening.
+- Quill closing or the PC losing power while a page is being renamed can't make the page disappear. Pages that went missing this way come back.
+- Backups were empty if you chose a backup folder that has your notes folder inside it. Now they hold all your notes. If you chose one like that, press **Back up now** once.
+- If another app has a page locked during a backup, Quill tells you and keeps your older backups.
+- A damaged backup is refused before any of your notes change.
+
+## 2026-12-25 · Smaller and quicker to start
+- Quill takes up about a quarter less disk space, and its window shows sooner.
+- Scrolling and zooming a long page takes less work, so it's smoother.
+
 ## 2026-12-25 · Fewer crashes when typing fast
 - Fixed a crash when a burst of keys opened a block's menu (the grip beside a line) many times in a row.
 
