@@ -18,6 +18,8 @@ public sealed class Options
     /// <summary>Use the mouse for ink even if the simulated pen works.</summary>
     public bool MouseInk { get; set; }
     public bool KeepData { get; set; }
+    /// <summary>Another Quill.exe for the perf scenario to measure in turns with <see cref="App"/>.</summary>
+    public string? Compare { get; set; }
 
     public static Options Parse(string[] args)
     {
@@ -42,6 +44,7 @@ public sealed class Options
                         o.Only = list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     break;
                 case "--mouse-ink": o.MouseInk = true; break;
+                case "--compare": o.Compare = Path.GetFullPath(Next()); break;
                 case "--keep-data": o.KeepData = true; break;
                 case "-h" or "--help":
                     Console.WriteLine("""
@@ -54,6 +57,7 @@ public sealed class Options
                           --seed <n>            seed for the random parts, to repeat a run
                           --only <a,b>          only these scenarios (see Scenarios.cs), or "all"
                           --mouse-ink           draw with the mouse instead of the simulated pen
+                          --compare <Quill.exe> with --only perf: another build to measure in turns with --app
                           --keep-data           don't empty the notes folder first
                         """);
                     Environment.Exit(0);

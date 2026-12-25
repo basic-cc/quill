@@ -177,7 +177,9 @@ public static class PageFile
             }
             return page;
         }
-        catch (JsonException ex)
+        // Valid JSON can still hold the wrong kind of value (text where a number goes): one damaged file must never be
+        // more than an unreadable page.
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
             throw new InvalidDataException("Not a Quill page: " + ex.Message, ex);
         }
