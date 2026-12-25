@@ -278,6 +278,9 @@ public sealed class UndoStack
 
     public event Action? Changed;
 
+    /// <summary>Asked before undoing or redoing: returns true if it dealt with it, by dropping something unfinished.</summary>
+    public Func<bool>? Unfinished { get; set; }
+
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
 
@@ -297,7 +300,7 @@ public sealed class UndoStack
 
     public void Undo()
     {
-        if (_undo.Count == 0) return;
+        if (Unfinished?.Invoke() == true || _undo.Count == 0) return;
         var a = _undo.Pop();
         a.Undo();
         _redo.Push(a);
@@ -306,7 +309,7 @@ public sealed class UndoStack
 
     public void Redo()
     {
-        if (_redo.Count == 0) return;
+        if (Unfinished?.Invoke() == true || _redo.Count == 0) return;
         var a = _redo.Pop();
         a.Redo();
         _undo.Push(a);
