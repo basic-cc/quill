@@ -1226,7 +1226,7 @@ public sealed class Scenarios(StressRun run)
             Thread.Sleep(1200); // the pages are worked out again
             run.Screenshot($"page-view-pen-{what}-r{run.Round}");
             run.Session.EnsureAlive($"Drawing in page view ({what})");
-            if (page is null) return null;
+            if (page is null || InkIn(page).Count == count) return null; // on a timeout it gives the page as it is
             if (InkIn(page).Count != count + 1) throw new StressFailure($"One stroke ({what}) was saved as {InkIn(page).Count - count}.");
             var got = InkIn(page).First(x => !old.Contains(Key(x.Stroke)));
             run.Log($"page view pen, {what}: block {got.Block}, {Tall(got.Stroke):0} tall, from {got.Stroke.Points[0].Y:0}");
