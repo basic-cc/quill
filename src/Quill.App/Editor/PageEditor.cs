@@ -503,7 +503,8 @@ public sealed class PageEditor : Grid, IBlockHost
         ActualThemeChanged += (_, _) => ApplyInkTheme();
         Loaded += (_, _) => ApplyInkTheme();
 
-        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => { FinishPageResize(); Undo.Undo(); });
+        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => Undo.Undo());
+        Undo.Unfinished = CancelPageResize;
         AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => Undo.Redo());
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => Undo.Redo());
         AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, DeleteSelection, onlyWithSelection: true);
@@ -760,7 +761,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void LoadPage(Page? page)
     {
         _inkLayoutTimer.Stop();
-        FinishPageResize();
+        CancelPageResize();
         Save();
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
@@ -1047,6 +1048,7 @@ public sealed class PageEditor : Grid, IBlockHost
         v.ExpandRequested += ExpandInk;
         v.AddPageRequested += AddPdfPage;
         v.ResizeRequested += BeginPageResize;
+        v.ResizeEnded += (_, pages) => { if (pages is { } all) ApplyPageResize(all); else CancelPageResize(); };
         v.ExportPdfRequested += (view, choose) => _ = ExportPdfPagesAsync(view, choose);
         v.ExportRequested += (view, format) => _ = ExportInkImageAsync(view, format);
         return v;
@@ -1181,31 +1183,18 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private const double SpacerHeight = 420;
 
-    /// <summary>
-    /// A PDF page showing its corner button. Pressing anywhere else ends this and, for <c>All</c>, gives the other
-    /// pages of the PDF the same size. The whole thing is one undo step.
-    /// </summary>
-    private sealed record PageResizeMode(PdfPageResize Resize, bool All, UIElement? Root, PointerEventHandler OnPressed);
-    private PageResizeMode? _pageResize;
+    /// <summary>The PDF page showing its corner button. Its new size isn't final until one of the Apply buttons is pressed.</summary>
+    private PdfPageResize? _pageResize;
     /// <summary>Where the corner button was grabbed, and the page's width and height then.</summary>
     private (Point From, double Width, double Height)? _pageSizeDrag;
 
-    private void BeginPageResize(InkBlockView view, bool all)
+    private void BeginPageResize(InkBlockView view)
     {
-        FinishPageResize();
+        CancelPageResize();
         ClearSelection();
         if (NewPageResize(view.Block) is not { } resize) return;
-        var others = PdfPagesWith(view.Block).Count - 1;
-        all &= others > 0;
-        view.BeginResizeMode(all ? "Drag the corner. Click away to resize all the pages." : "Drag the corner. Click away when you're done.");
-        var root = XamlRoot?.Content;
-        var mode = new PageResizeMode(resize, all, root, (_, e) =>
-        {
-            if (_pageSizeDrag is null && !OnPageSizeHandle(e.GetCurrentPoint(_column).Position)) FinishPageResize();
-        });
-        _pageResize = mode;
-        // Not until the press that got us here is over, or it would count as a press somewhere else.
-        DispatcherQueue.TryEnqueue(() => { if (_pageResize == mode) root?.AddHandler(PointerPressedEvent, mode.OnPressed, true); });
+        _pageResize = resize;
+        view.BeginResizeMode(PdfPagesWith(view.Block).Count > 1);
         FocusInk();
     }
 
@@ -1213,7 +1202,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private List<Block> PdfPagesWith(Block block) => Core.Import.PdfGroups.SameImport(_views.Select(v => v.Block).ToList(), block);
 
     private bool OnPageSizeHandle(Point p) =>
-        _pageResize is { } m && ViewFor(m.Resize.Block) is InkBlockView { SizeHandle: { ActualWidth: > 0 } h } && BoundsInColumn(h).Contains(p);
+        _pageResize is { } m && ViewFor(m.Block) is InkBlockView { SizeHandle: { ActualWidth: > 0 } h } && BoundsInColumn(h).Contains(p);
 
     /// <summary>
     /// A drawing area's top left corner in the column, by the layout the write-over ink matches now: the blocks may not
@@ -1253,7 +1242,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void BeginPageSizeDrag(Point at)
     {
-        if (_pageResize is { } m) _pageSizeDrag = (at, PdfPageSize.Width(m.Resize.Block), PdfPageSize.Height(m.Resize.Block));
+        if (_pageResize is { } m) _pageSizeDrag = (at, PdfPageSize.Width(m.Block), PdfPageSize.Height(m.Block));
     }
 
     public void ContinuePageSizeDrag(PointerRoutedEventArgs e) => ContinuePageSizeDrag(e.GetCurrentPoint(_column).Position);
@@ -1264,10 +1253,10 @@ public sealed class PageEditor : Grid, IBlockHost
         // The page stays centered, so its corner moves half as far sideways as its width changes. The proportions stay
         // too: follow whichever direction the pointer went furthest in.
         double dx = 2 * (at.X - d.From.X) / d.Width, dy = (at.Y - d.From.Y) / d.Height;
-        SetPageWidth(m.Resize, d.Width * (1 + (Math.Abs(dx) >= Math.Abs(dy) ? dx : dy)));
+        SetPageWidth(m, d.Width * (1 + (Math.Abs(dx) >= Math.Abs(dy) ? dx : dy)));
         // Keep the note as long as it was while the page shrinks: near its end it would otherwise scroll up under the
         // pointer, which would shrink the page further.
-        _bottomSpacer.Height = SpacerHeight + Math.Max(0, d.Height - PdfPageSize.Height(m.Resize.Block));
+        _bottomSpacer.Height = SpacerHeight + Math.Max(0, d.Height - PdfPageSize.Height(m.Block));
     }
 
     public void EndPageSizeDrag()
@@ -1275,20 +1264,21 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_pageSizeDrag is null) return;
         _pageSizeDrag = null;
         _bottomSpacer.Height = SpacerHeight;
-        MarkDirty();
     }
 
-    /// <summary>Ends resizing, keeping the new size (and giving it to the PDF's other pages if that was chosen).</summary>
-    public void FinishPageResize()
+    /// <summary>Keeps the new size, on this page or on every page of its PDF. One undo step.</summary>
+    private void ApplyPageResize(bool all)
     {
-        if (EndPageResizeMode() is not { } m) return;
-        var width = PdfPageSize.Width(m.Resize.Block);
-        if (Math.Abs(width - m.Resize.StartWidth) < 0.5) { SetPageWidth(m.Resize, null); return; }
-        var pages = new List<PdfPageResize> { m.Resize };
-        if (m.All)
-            pages.AddRange(PdfPagesWith(m.Resize.Block)
-                .Where(b => b.Id != m.Resize.Block.Id && Math.Abs(PdfPageSize.Width(b) - width) >= 0.5)
+        if (EndPageResizeMode() is not { } resize) return;
+        var width = PdfPageSize.Width(resize.Block);
+        var pages = new List<PdfPageResize>();
+        if (Math.Abs(width - resize.StartWidth) >= 0.5) pages.Add(resize);
+        else SetPageWidth(resize, null);
+        if (all)
+            pages.AddRange(PdfPagesWith(resize.Block)
+                .Where(b => b.Id != resize.Block.Id && Math.Abs(PdfPageSize.Width(b) - width) >= 0.5)
                 .Select(NewPageResize).OfType<PdfPageResize>());
+        if (pages.Count == 0) return;
         void Set(bool apply)
         {
             ClearSelection();
@@ -1299,23 +1289,23 @@ public sealed class PageEditor : Grid, IBlockHost
         Undo.Push(() => Set(false), () => Set(true));
     }
 
-    /// <summary>Esc while resizing: back to the size it had.</summary>
-    private void CancelPageResize()
+    /// <summary>Drops a resize that hasn't been applied: back to the size the page had. False if there's none.</summary>
+    public bool CancelPageResize()
     {
-        if (EndPageResizeMode() is not { } m) return;
-        SetPageWidth(m.Resize, null);
+        if (EndPageResizeMode() is not { } resize) return false;
+        SetPageWidth(resize, null);
         MarkDirty();
+        return true;
     }
 
-    private PageResizeMode? EndPageResizeMode()
+    private PdfPageResize? EndPageResizeMode()
     {
-        if (_pageResize is not { } m) return null;
+        if (_pageResize is not { } resize) return null;
         _pageResize = null;
         _pageSizeDrag = null;
         _bottomSpacer.Height = SpacerHeight;
-        m.Root?.RemoveHandler(PointerPressedEvent, m.OnPressed);
-        (ViewFor(m.Resize.Block) as InkBlockView)?.EndResizeMode();
-        return m;
+        (ViewFor(resize.Block) as InkBlockView)?.EndResizeMode();
+        return resize;
     }
 
     /// <summary>The + on a PDF page: a blank page of the same size below it.</summary>
@@ -2320,8 +2310,8 @@ public sealed class PageEditor : Grid, IBlockHost
         if (_pageResize is not null)
         {
             e.Handled = true;
-            // Pressing anywhere else only ends the resizing; it doesn't leave a mark.
-            if (!OnPageSizeHandle(pp.Position)) { FinishPageResize(); return; }
+            // Until the size is applied or dropped, only the buttons take the pen: ink would shift with the page.
+            if (!OnPageSizeHandle(pp.Position)) { FooterActionAt(p)?.Invoke(); return; }
             Capture(e, pp);
             _gesture = Gesture.PageSize;
             BeginPageSizeDrag(pp.Position);
@@ -2415,7 +2405,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var p = ToPoint(pp);
         if (FooterActionAt(p) is not null) return; // their own buttons handle mouse and touch
         if (IsInGrip(e.OriginalSource)) return;   // a block's grip drags the block itself
-        if (OnPageSizeHandle(pp.Position)) return;
+        if (_pageResize is not null) return;      // no moving ink around while its page is being resized
 
         if (!TryBeginSelectionEdit(p, e.Pointer.PointerDeviceType))
         {

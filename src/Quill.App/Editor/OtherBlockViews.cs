@@ -74,8 +74,11 @@ public sealed class InkBlockView : Grid, IBlockView
     /// <summary>The + on a PDF page: add a blank page below it.</summary>
     public event Action<InkBlockView>? AddPageRequested;
 
-    /// <summary>Resize was chosen on a PDF page: every page of that PDF (true) or only this one.</summary>
-    public event Action<InkBlockView, bool>? ResizeRequested;
+    /// <summary>Resize on a PDF page: show the corner button to drag.</summary>
+    public event Action<InkBlockView>? ResizeRequested;
+
+    /// <summary>The new size was accepted, for every page of the PDF (true) or only this one; or dropped (null).</summary>
+    public event Action<InkBlockView, bool?>? ResizeEnded;
 
     /// <summary>
     /// Ink on a light background (an imported PDF page) keeps its real colour in dark mode. Ink beside or below the
@@ -86,9 +89,10 @@ public sealed class InkBlockView : Grid, IBlockView
     /// <summary>The corner button to drag while this PDF page is being resized, otherwise null.</summary>
     public PageSizeHandle? SizeHandle { get; private set; }
 
-    private readonly Button? _resizeButton, _resizeAll, _resizeThis;
-    private Border? _sizeFrame, _sizeHint;
-    private DispatcherQueueTimer? _choiceTimer;
+    private readonly Button? _resizeButton;
+    private Border? _sizeFrame;
+    private StackPanel? _sizeButtons;
+    private readonly List<(Button Button, Action Press)> _sizeActions = new();
 
     public InkBlockView(Block block, IBlockHost host)
     {
@@ -194,16 +198,11 @@ public sealed class InkBlockView : Grid, IBlockView
         };
         if (OnPaper)
         {
-            // Resize takes Trim's place: pressing it offers which pages to resize.
-            _resizeButton = FooterButton(IconPaths.Scaling, null, "Resize: make the PDF page smaller or bigger", () => ShowResizeChoices(_resizeAll!.Visibility != Visibility.Visible));
-            _resizeAll = FooterButton(null, "All pages in this PDF", "Resize every page of this PDF", () => ChooseResize(true));
-            _resizeThis = FooterButton(null, "This page only", "Resize only this page", () => ChooseResize(false));
-            _resizeAll.Visibility = _resizeThis.Visibility = Visibility.Collapsed;
+            // Resize takes Trim's place.
+            _resizeButton = FooterButton(IconPaths.Scaling, null, "Resize: make the PDF page smaller or bigger", () => ResizeRequested?.Invoke(this));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_resizeButton, "Resize");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_resizeButton, "PageResize"); // for the UI stress tests
             _footer.Children.Add(_resizeButton);
-            _footer.Children.Add(_resizeAll);
-            _footer.Children.Add(_resizeThis);
         }
         else _footer.Children.Add(_trimButton);
         _footer.Children.Add(_moreButton);
@@ -265,7 +264,6 @@ public sealed class InkBlockView : Grid, IBlockView
             if (IsLoaded) return; // already back in the page
             StopLayoutAnimation();
             DisarmDelete();
-            _choiceTimer?.Stop();
             if (_canvasReleased) return;
             _canvasReleased = true;
             _canvas.RemoveFromVisualTree();
@@ -392,53 +390,40 @@ public sealed class InkBlockView : Grid, IBlockView
         _footer.Opacity = FooterRestOpacity;
     }
 
-    // ---- resizing a PDF page: the button offers which pages, then a corner button appears on the page to drag.
+    // ---- resizing a PDF page: a corner button to drag, and buttons beside it to accept the size.
 
-    private void ShowResizeChoices(bool show)
-    {
-        if (_resizeAll is null || _resizeThis is null) return;
-        _resizeAll.Visibility = _resizeThis.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        // The others make way, so the pill stays short.
-        foreach (var b in new[] { _selectAllButton, _clearButton, _moreButton, _deleteButton }) b.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        _expandPlate.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        _choiceTimer?.Stop();
-        if (!show) return;
-        DisarmDelete();
-        if (_choiceTimer is null && DispatcherQueue?.CreateTimer() is { } t)
-        {
-            t.Interval = TimeSpan.FromSeconds(8);
-            t.IsRepeating = false;
-            t.Tick += (_, _) => ShowResizeChoices(false);
-            _choiceTimer = t;
-        }
-        _choiceTimer?.Start();
-    }
-
-    private void ChooseResize(bool all)
-    {
-        ShowResizeChoices(false);
-        ResizeRequested?.Invoke(this, all);
-    }
-
-    /// <summary>Shows the corner button and an outline around the page, with <paramref name="hint"/> beside the button.</summary>
-    public void BeginResizeMode(string hint)
+    /// <summary>Shows the corner button, an outline around the page, and the Apply buttons.</summary>
+    /// <param name="severalPages">The PDF has more pages in this note, so the size can go to all of them.</param>
+    public void BeginResizeMode(bool severalPages)
     {
         if (!OnPaper || SizeHandle is not null) return;
+        DisarmDelete();
         _sizeFrame = new Border
         {
             BorderBrush = Palette.Solid(0xFF005FB8), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(2),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,
         };
-        _sizeHint = new Border
+        _sizeButtons = new StackPanel
         {
-            Child = new TextBlock { Text = hint, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+            Orientation = Orientation.Horizontal, Spacing = 4, Padding = new Thickness(4), CornerRadius = new CornerRadius(12),
             Background = Palette.Get("PaperPillFill"), BorderBrush = Palette.Get("PaperPillStroke"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 0, 12, 0), Height = 28,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
         };
+        _sizeButtons.Resources.ThemeDictionaries["Light"] = Palette.LightToolbarButtons();
+        _sizeButtons.Resources.ThemeDictionaries["Default"] = Palette.DarkToolbarButtons();
+        void Add(string? icon, string? text, string tip, bool? pages)
+        {
+            void Press() => ResizeEnded?.Invoke(this, pages);
+            var b = FooterButton(icon, text, tip, Press);
+            _sizeActions.Add((b, Press));
+            _sizeButtons.Children.Add(b);
+        }
+        Add(null, "Apply to this page only", "Keep this size on this page", false);
+        if (severalPages) Add(null, "Apply to all pages", "Give every page of this PDF this size", true);
+        Add(IconPaths.Close, null, "Cancel: go back to the size it was (Esc)", null);
         SizeHandle = new PageSizeHandle(_host) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
         Children.Add(_sizeFrame);
-        Children.Add(_sizeHint);
+        Children.Add(_sizeButtons);
         Children.Add(SizeHandle);
         _footer.Visibility = _expandPlate.Visibility = Visibility.Collapsed;
         ApplyPageSize();
@@ -447,8 +432,10 @@ public sealed class InkBlockView : Grid, IBlockView
     public void EndResizeMode()
     {
         if (SizeHandle is null) return;
-        foreach (var el in new UIElement?[] { _sizeFrame, _sizeHint, SizeHandle }) if (el is not null) Children.Remove(el);
-        _sizeFrame = _sizeHint = null;
+        foreach (var el in new UIElement?[] { _sizeFrame, _sizeButtons, SizeHandle }) if (el is not null) Children.Remove(el);
+        _sizeFrame = null;
+        _sizeButtons = null;
+        _sizeActions.Clear();
         SizeHandle = null;
         _footer.Visibility = _expandPlate.Visibility = Visibility.Visible;
     }
@@ -460,15 +447,19 @@ public sealed class InkBlockView : Grid, IBlockView
         {
             double width = PdfPageSize.Width(Block), edge = PdfPageSize.Left(Block), height = PdfPageSize.Height(Block);
             _background.Width = width;
+            // The card is only as wide as the page, so nothing shows beside a smaller one.
+            _frame.HorizontalAlignment = HorizontalAlignment.Center;
+            _frame.Width = width;
+            Handle.Margin = new Thickness(edge - 28, 4, 0, 0);
             _footer.Margin = new Thickness(0, 0, edge + 8, 10);
             // On a narrow page the + would sit under the footer's buttons, so it goes above them.
             _expandPlate.Margin = new Thickness(0, 0, 0, width < 560 ? 54 : 8);
-            if (SizeHandle is not null && _sizeFrame is not null && _sizeHint is not null)
+            if (SizeHandle is not null && _sizeFrame is not null && _sizeButtons is not null)
             {
                 _sizeFrame.Width = width;
                 _sizeFrame.Height = height;
                 SizeHandle.Margin = new Thickness(0, Math.Max(0, height - PageSizeHandle.Size - 6), edge + 6, 0);
-                _sizeHint.Margin = new Thickness(0, Math.Max(0, height - PageSizeHandle.Size), edge + PageSizeHandle.Size + 14, 0);
+                _sizeButtons.Margin = new Thickness(0, Math.Max(0, height - PageSizeHandle.Size - 4), edge + PageSizeHandle.Size + 14, 0);
             }
         }
         ApplyHeight();
@@ -511,11 +502,13 @@ public sealed class InkBlockView : Grid, IBlockView
     /// </summary>
     public Action? FooterActionAt(Windows.Foundation.Point p)
     {
-        if (SizeHandle is not null) return null; // being resized: the buttons are hidden
+        if (SizeHandle is not null) // being resized: only these buttons show
+        {
+            foreach (var (button, press) in _sizeActions) if (Hit(button, p)) return press;
+            return null;
+        }
         if (Hit(_clearButton, p)) return () => ClearRequested?.Invoke(this);
-        if (_resizeButton is not null && Hit(_resizeButton, p)) return () => ShowResizeChoices(_resizeAll!.Visibility != Visibility.Visible);
-        if (_resizeAll is not null && Hit(_resizeAll, p)) return () => ChooseResize(true);
-        if (_resizeThis is not null && Hit(_resizeThis, p)) return () => ChooseResize(false);
+        if (_resizeButton is not null && Hit(_resizeButton, p)) return () => ResizeRequested?.Invoke(this);
         if (!OnPaper && Hit(_trimButton, p)) return () => TrimRequested?.Invoke(this);
         if (Hit(_selectAllButton, p)) return () => SelectAllRequested?.Invoke(this);
         if (Hit(_moreButton, p)) return ShowMoreMenu;
