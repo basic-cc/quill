@@ -69,20 +69,36 @@ public static class PageLayout
     /// <summary>Width (DIPs) of the page column in the editor. Ink coordinates are relative to this width.</summary>
     public const double ContentWidth = 800;
 
-    /// <summary>Page layout (see <see cref="Page.Paged"/>): the white space around the column on each side of the sheet.</summary>
-    public const double SheetMarginX = 48, SheetMarginTop = 40, SheetMarginBottom = 24;
+    /// <summary>Page view (see <see cref="Page.Paged"/>): the paper around the column, in DIPs. The sides leave room for the page numbers.</summary>
+    public const double SheetMarginX = 64, SheetMarginTop = 40, SheetMarginBottom = 24;
 
-    /// <summary>Width of a sheet in page layout: the column plus its side margins.</summary>
+    /// <summary>Width of the sheet of paper in page view: the column plus its side margins.</summary>
     public const double SheetWidth = ContentWidth + 2 * SheetMarginX;
 
-    /// <summary>Height of one sheet in page layout: US Letter proportions (8.5 × 11 in, as PDF export uses).</summary>
-    public const double SheetHeight = SheetWidth * 11 / 8.5;
+    /// <summary>How much of the column (DIPs) fits on one US Letter page of a PDF export: 11 in less the margins, at export scale.</summary>
+    public const double LetterHeight = (792 - 2 * 54) * ContentWidth / (612 - 2 * 54);
 
-    /// <summary>Where page breaks fall on a sheet <paramref name="totalHeight"/> tall, measured from its top.</summary>
-    public static IEnumerable<double> PageBreaks(double totalHeight)
+    /// <summary>
+    /// Which page of a note is on screen, and how many it has. A note that is mostly an imported PDF counts the PDF's
+    /// pages; any other note counts Letter pages. <paramref name="blocks"/> are the blocks from top to bottom, and
+    /// <paramref name="viewTop"/> and <paramref name="viewHeight"/> the visible part, all in column coordinates.
+    /// <paramref name="scrolled"/> runs from 0 (top of the note) to 1 (its end).
+    /// <paramref name="breaks"/> is where the page dividers are, if they're showing: then it's their pages that count.
+    /// </summary>
+    public static (int Page, int Count) PageAt(IReadOnlyList<(double Top, double Height, bool PdfPage)> blocks, double viewTop, double viewHeight, double scrolled,
+        IReadOnlyList<double>? breaks = null)
     {
-        if (double.IsNaN(totalHeight) || double.IsInfinity(totalHeight)) yield break;
-        for (var y = SheetHeight; y < totalHeight - 1; y += SheetHeight) yield return y;
+        if (blocks.Count == 0) return (1, 1);
+        // Look near the top of the view at the start of the note and near its bottom at the end, so scrolling always
+        // goes from the first page to the last.
+        var at = viewTop + viewHeight * Math.Clamp(scrolled, 0, 1);
+        if (breaks is not null) return (1 + breaks.Count(y => y <= at), 1 + breaks.Count);
+        var pdf = blocks.Where(b => b.PdfPage).ToList();
+        if (pdf.Sum(b => b.Height) > blocks.Sum(b => b.Height) / 2)
+            return (Math.Max(1, pdf.Count(b => b.Top <= at)), pdf.Count);
+        var end = blocks[^1].Top + blocks[^1].Height;
+        var count = Math.Max(1, (int)Math.Ceiling((end - 1) / LetterHeight));
+        return (Math.Clamp((int)Math.Floor(at / LetterHeight) + 1, 1, count), count);
     }
 
     public static double InkHeight(Block b) =>

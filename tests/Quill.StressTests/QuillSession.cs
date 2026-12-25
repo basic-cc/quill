@@ -32,7 +32,9 @@ public sealed class QuillSession : IDisposable
     /// <summary>Quill's top-level windows: the main window, then any pop-ups and dialogs.</summary>
     public Window[] TopLevelWindows() => _app.GetAllTopLevelWindows(_automation);
     public ConditionFactory Cf => _automation.ConditionFactory;
-    public IntPtr Hwnd => _window.Properties.NativeWindowHandle.ValueOrDefault;
+    /// <summary>The main window's handle, read once: asking a frozen window for it would time out.</summary>
+    public IntPtr Hwnd => _hwnd != IntPtr.Zero ? _hwnd : _hwnd = _window.Properties.NativeWindowHandle.ValueOrDefault;
+    private IntPtr _hwnd;
 
     private QuillSession(Application app, string dataDir)
     {
@@ -202,8 +204,19 @@ public sealed class QuillSession : IDisposable
         return nested?.AsWindow();
     }
 
-    public Rectangle PageArea =>
-        Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+    /// <summary>
+    /// Where the page is on screen. After zooming in, UI Automation can report it reaching far above the window; a pen
+    /// stroke placed by that lands on the title bar and drags the window. So it's cut off below the bars at the top.
+    /// </summary>
+    public Rectangle PageArea
+    {
+        get
+        {
+            const int bars = 112; // the title bar and the formatting bar
+            var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+            return Rectangle.FromLTRB(area.Left, Math.Max(area.Top, _window.BoundingRectangle.Top + bars), area.Right, area.Bottom);
+        }
+    }
 
     /// <summary>The page's text blocks that are on screen, top to bottom.</summary>
     public List<AutomationElement> VisibleTextBlocks()

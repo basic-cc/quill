@@ -14,26 +14,13 @@ public static class Ui
 
     // ------------------------------------------------------------------ pages
 
-    /// <summary>Makes a page with the New button (double-click, or the menu) and names it.</summary>
+    /// <summary>Makes a page with the New page button and names it.</summary>
     public static void NewPage(StressRun run, string title)
     {
         var s = run.Session;
-        var button = s.WaitFor(cf => cf.ByAutomationId("NewButton"), Short, "the New button");
-        if (run.Rng.Next(2) == 0)
-        {
-            run.Log($"new page via double-click: {title}");
-            var invoke = button.Patterns.Invoke.Pattern;
-            invoke.Invoke();
-            Thread.Sleep(60);
-            invoke.Invoke();
-        }
-        else
-        {
-            run.Log($"new page via menu: {title}");
-            button.Patterns.Invoke.Pattern.Invoke();
-            var item = s.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName("New page")), Short, "the New page menu item");
-            Invoke(item);
-        }
+        ShowSidebar(run);
+        run.Log($"new page: {title}");
+        Invoke(s.WaitFor(cf => cf.ByAutomationId("NewButton"), Short, "the New page button"));
         var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
         Thread.Sleep(400);
         // A new page puts the caret in its title.
@@ -48,6 +35,19 @@ public static class Ui
         run.CreatedPages.Add(title);
     }
 
+    /// <summary>Opens the menu beside New page, checks what it offers and closes it again.</summary>
+    public static void CheckNewMenu(StressRun run)
+    {
+        var s = run.Session;
+        run.Log("the menu beside New page");
+        Invoke(s.WaitFor(cf => cf.ByAutomationId("NewMenuButton"), Short, "the arrow beside New page"));
+        foreach (var name in new[] { "New notebook", "New folder", "Import PDF\u2026", "Import Markdown\u2026" })
+            s.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(name)), Short, $"\"{name}\" in the menu beside New page");
+        run.Screenshot("new-menu");
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(300);
+    }
+
     /// <summary>Opens a page from the sidebar (the page list) by its title.</summary>
     public static void OpenPage(StressRun run, string title)
     {
@@ -55,6 +55,7 @@ public static class Ui
         run.Log($"open page: {title}");
         var current = s.Find(cf => cf.ByAutomationId("PageTitle"));
         if (current is not null && GetText(current) == title && !current.Offscreen()) return;
+        ShowSidebar(run);
         var entry = SidebarEntry(s, title) ?? throw new StressFailure($"\"{title}\" isn't in the sidebar.");
         entry.Click();
         Thread.Sleep(500);
@@ -63,9 +64,21 @@ public static class Ui
         if (shown != title) throw new StressFailure($"Opened \"{title}\" but the page shows \"{shown}\".");
     }
 
+    /// <summary>Random keys or a stray pen stroke can close the sidebar, which has the page list and the New button.</summary>
+    private static void ShowSidebar(StressRun run)
+    {
+        if (run.Session.Find(cf => cf.ByAutomationId("NewButton")) is { } button && !button.Offscreen()) return;
+        if (run.Session.Find(cf => cf.ByAutomationId("PART_PaneToggleButton")) is not { } toggle) return;
+        run.Log("the sidebar is closed: opening it");
+        Invoke(toggle);
+        Thread.Sleep(500);
+    }
+
     public static AutomationElement? SidebarEntry(QuillSession s, string title) =>
         s.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(title)))
-            .Where(e => !e.Offscreen() && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320)
+            // Below the title bar, which shows the open page's name too.
+            .Where(e => !e.Offscreen() && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320
+                        && e.BoundingRectangle.Top > s.Window.BoundingRectangle.Top + 56)
             .OrderBy(e => e.BoundingRectangle.Top)
             .FirstOrDefault();
 
@@ -121,6 +134,42 @@ public static class Ui
         Thread.Sleep(200);
     }
 
+    /// <summary>Moves the mouse a little as a real one would. Setting its position alone doesn't always tell the app that it moved.</summary>
+    public static void Nudge()
+    {
+        for (var i = 0; i < 4; i++) { mouse_event(1 /* MOUSEEVENTF_MOVE */, i % 2 == 0 ? 2 : -2, 1, 0, 0); Thread.Sleep(30); }
+    }
+
+    /// <summary>Drags with the left button from where the mouse is, up (negative) or down.</summary>
+    public static void DragBy(int dy)
+    {
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        for (var i = 0; i < Math.Abs(dy) / 4; i++) { mouse_event(1, 0, Math.Sign(dy) * 4, 0, 0); Thread.Sleep(12); }
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
+    /// <summary>Drags with the left button from one point to another.</summary>
+    public static void Drag(Point from, Point to)
+    {
+        Mouse.Position = from;
+        Nudge();
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        for (var i = 0; i < 600; i++)
+        {
+            int dx = to.X - Mouse.Position.X, dy = to.Y - Mouse.Position.Y;
+            if (Math.Abs(dx) + Math.Abs(dy) < 8) break;
+            mouse_event(1 /* MOUSEEVENTF_MOVE */, Math.Clamp(dx, -5, 5), Math.Clamp(dy, -5, 5), 0, 0);
+            Thread.Sleep(10);
+        }
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
+
+    public static bool ZoomShown(StressRun run) => run.Session.Find(cf => cf.ByAutomationId("ZoomPill")) is { } pill && !pill.Offscreen();
+
+    /// <summary>The zoom level. Quill hides it when idle, which reads as "100%" here, so ask right after zooming.</summary>
     public static string ZoomLabel(StressRun run)
     {
         var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));
@@ -200,6 +249,20 @@ public static class Ui
         QuillSession.Press(VirtualKeyShort.RETURN);
         run.Log($"save as: {path}");
         WaitUntilClosed(run, dialog, "Save As");
+    }
+
+    /// <summary>Picks the file at <paramref name="path"/> in an Open dialog.</summary>
+    public static void OpenFile(StressRun run, string path)
+    {
+        var dialog = WaitForDialog(run, "Open") ?? throw new StressFailure("The Open dialog didn't open.");
+        run.Log($"dialog: {dialog.Describe()}");
+        var name = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1148").And(cf.ByControlType(ControlType.Edit)))
+                   ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(e => e.SafeName().StartsWith("File name"))
+                   ?? throw new StressFailure("No file name box in the Open dialog.");
+        TypeInto(name, path);
+        QuillSession.Press(VirtualKeyShort.RETURN);
+        run.Log($"open file: {path}");
+        WaitUntilClosed(run, dialog, "Open");
     }
 
     /// <summary>Picks <paramref name="folder"/> in a Select Folder dialog.</summary>
