@@ -13,6 +13,12 @@ Type and handwrite conveniently. All local, finally on Windows.
 | **[Quill-Setup-x64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe)** | Intel / AMD. Most Surface Pro models. **Use this if unsure.** |
 | [Quill-Setup-ARM64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe) | Snapdragon. Surface Pro 11 and later, Surface Laptop 7. |
 
+Or with [winget](https://learn.microsoft.com/windows/package-manager/winget/), which picks the right one for your PC:
+
+```powershell
+winget install quillnote
+```
+
 Windows 10 1809 or later.
 
 Not sure which? **Settings → System → About → System type.** "x64-based processor" means x64. "ARM-based processor" means ARM64.
