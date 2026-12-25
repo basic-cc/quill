@@ -603,6 +603,18 @@ public sealed class Scenarios(StressRun run)
             if (Position() != "Page 1 out of 1") throw new StressFailure($"A one-line page shows \"{Position()}\".");
         }
 
+        // The pill in the dark theme, zoomed in and then idle (for the screenshots).
+        Relaunch("dark");
+        Ui.OpenPage(run, wide);
+        Thread.Sleep(1000);
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.ADD);
+        Thread.Sleep(700);
+        run.Screenshot("pill-zoomed-dark");
+        Thread.Sleep(3500);
+        run.Screenshot("pill-idle-dark");
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0);
+        Relaunch("light");
+
         // The pill at the bottom: the zoom level shows while scrolling and goes when idle; the page number stays put.
         void Pill()
         {
@@ -972,16 +984,17 @@ public sealed class Scenarios(StressRun run)
         throw new StressFailure("Markdown export didn't write a file within 30 s.");
     }
 
+    private void Relaunch(string theme)
+    {
+        run.Close();
+        LibraryCheck.SetSettings(run.Options.Data!, new Dictionary<string, string> { ["app.theme"] = theme });
+        run.Launch();
+        _writeOverText = false;
+    }
+
     /// <summary>The Markdown options in the dark theme, for the screenshot.</summary>
     private void MarkdownOptionsInDark(string title)
     {
-        void Relaunch(string theme)
-        {
-            run.Close();
-            LibraryCheck.SetSettings(run.Options.Data!, new Dictionary<string, string> { ["app.theme"] = theme });
-            run.Launch();
-            _writeOverText = false;
-        }
         Relaunch("dark");
         Ui.OpenPage(run, title);
         Thread.Sleep(1500);
