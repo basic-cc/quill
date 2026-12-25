@@ -17,6 +17,7 @@ public static partial class Perf
 
     private static void RunWheel(Options options, List<(string Name, string Exe)> builds)
     {
+        Native.SetWindowsAnimations(true); // as on most PCs; GitHub's machines have them off
         var first = SeedWheel(options.Data!);
         for (var round = 0; round < Math.Max(1, options.Rounds); round++)
             foreach (var (name, exe) in round % 2 == 0 ? builds : Enumerable.Reverse(builds))

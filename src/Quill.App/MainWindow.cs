@@ -622,10 +622,10 @@ public sealed class MainWindow : Window
     /// <summary>Shows the page wheel at rest, or the sidebar, as a hint that scrolling here goes through the pages.</summary>
     private void PeekPages()
     {
-        if (_edgeStrip.Visibility != Visibility.Visible || _editor.Page is not { } page) return;
+        if (_edgeStrip.Visibility != Visibility.Visible || FlipPageId is not { } page) return;
         _edgePeeked = true;
         if (EdgeShowsPanel) PeekSidebar();
-        else Wheel().Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+        else Wheel().Turn(PageFlip.Around(App.Library.Store, page, PageWheel.Reach), 0);
     }
 
     /// <summary>The page wheel, placed clear of the pen bar.</summary>
@@ -711,14 +711,14 @@ public sealed class MainWindow : Window
     /// <param name="delta">Movement in mouse wheel units, positive for the next page.</param>
     private void ScrollPages(int delta)
     {
-        if (delta == 0 || _editor.Page is not { } page) return;
+        if (delta == 0 || FlipPageId is not { } page) return;
         var forward = delta > 0;
         var store = App.Library.Store;
-        if (PageFlip.Neighbour(store, page.Id, forward) is not { } next)
+        if (PageFlip.Neighbour(store, page, forward) is not { } next)
         {
             _flip.Reset();
             if (EdgeShowsPanel) PeekSidebar();
-            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
+            else Wheel().Turn(PageFlip.Around(store, page, PageWheel.Reach), forward ? 1 : -1);
             return;
         }
         if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
@@ -728,26 +728,57 @@ public sealed class MainWindow : Window
                 PeekSidebar();
                 _tree.ShowProgress(next.Page.Id, Math.Abs(_flip.Progress));
             }
-            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
+            else Wheel().Turn(PageFlip.Around(store, page, PageWheel.Reach), _flip.Progress);
             return;
         }
         FlipTo(next.Page.Id, forward ? 1 : -1);
     }
 
+    /// <summary>The page the wheel was turned to, until it is opened, and how many flips from the open one it is.</summary>
+    private (string PageId, int Offset)? _flipTo;
+
+    /// <summary>The page that scrolling goes on from: the open one, or the one about to be.</summary>
+    private string? FlipPageId => _flipTo?.PageId ?? _editor.Page?.Id;
+
     /// <summary>Opens a page on the page wheel, <paramref name="offset"/> flips from the open one, and turns the wheel to it.</summary>
     private void FlipTo(string pageId, int offset)
     {
         _flip.Reset();
-        OpenPage(pageId);
-        if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
-        if (_view != View.Editor) ShowView(View.Editor, animate: false);
-        if (offset != 0) Animate(_editor.PageView, fromX: 0, fromY: offset > 0 ? 24 : -24);
         if (EdgeShowsPanel)
         {
+            if (!OpenFlipped(pageId, offset)) return;
             PeekSidebar();
             _tree.FinishProgress(pageId);
+            return;
         }
-        else Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+        // Opening a page keeps this thread busy for a moment. The wheel turns without it, but only once it has been set
+        // going, so that goes first and the page follows as soon as the frame with it is on its way to the screen.
+        Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+        var waiting = _flipTo is not null;
+        _flipTo = (pageId, offset + (_flipTo?.Offset ?? 0));
+        if (waiting) return;
+        void OnFrame(object? sender, object e)
+        {
+            CompositionTarget.Rendering -= OnFrame;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_flipTo is not { } to) return; // another page was opened meanwhile
+                _flipTo = null;
+                if (!OpenFlipped(to.PageId, to.Offset) && _editor.Page is { } still)
+                    Wheel().Flip(PageFlip.Around(App.Library.Store, still.Id, PageWheel.Reach), -to.Offset);
+            });
+        }
+        CompositionTarget.Rendering += OnFrame;
+    }
+
+    /// <summary>Opens a page that was flipped to and slides it in. False if it couldn't be opened (OpenPage said why).</summary>
+    private bool OpenFlipped(string pageId, int offset)
+    {
+        OpenPage(pageId);
+        if (_editor.Page?.Id != pageId) return false;
+        if (_view != View.Editor) ShowView(View.Editor, animate: false);
+        if (offset != 0) Animate(_editor.PageView, fromX: 0, fromY: offset > 0 ? 24 : -24);
+        return true;
     }
 
     private AutoSuggestBox BuildSearchBox()
@@ -1123,6 +1154,7 @@ public sealed class MainWindow : Window
 
     private void OpenPage(string id)
     {
+        _flipTo = null;
         if (_editor.Page?.Id == id) { _tree.Reveal(id); return; }
         _editor.Save();
         var page = App.Library.Store.LoadPage(id);
