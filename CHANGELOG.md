@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · See what's new before you update
+- The "Update available" bar has a **See what's new** link that opens the release notes on GitHub, instead of a description that got cut off.
+
 ## 2026-12-24 · Floating sidebar and page thumbnails
 - The sidebar is now a floating panel. The button at the top left still hides it and brings it back.
 - Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page. Press Esc to go back.
