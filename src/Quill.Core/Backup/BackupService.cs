@@ -20,15 +20,21 @@ public sealed class BackupService
     private const string ManifestName = "quill-backup.json";
 
     private readonly Library _library;
+    private readonly string _defaultFolder;
 
-    public BackupService(Library library) => _library = library;
+    /// <param name="defaultFolder">Where backups go until another folder is picked. Defaults to <see cref="DefaultBackupFolder"/>.</param>
+    public BackupService(Library library, string? defaultFolder = null)
+    {
+        _library = library;
+        _defaultFolder = defaultFolder ?? DefaultBackupFolder;
+    }
 
     public static string DefaultBackupFolder =>
         System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Quill Backups");
 
     public string BackupFolder
     {
-        get => _library.Store.GetSetting("backup.folder") is { Length: > 0 } f ? f : DefaultBackupFolder;
+        get => _library.Store.GetSetting("backup.folder") is { Length: > 0 } f ? f : _defaultFolder;
         set => _library.Store.SetSetting("backup.folder", value);
     }
 
