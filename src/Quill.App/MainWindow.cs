@@ -1134,7 +1134,19 @@ public sealed class MainWindow : Window
     {
         _editor.SaveInkLayout();
         var store = App.Library.Store;
-        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1");
+        var inkOverText = false;
+        try
+        {
+            var check = new MarkdownExporter(App.Library);
+            inkOverText = await Task.Run(() => item.Kind switch
+            {
+                NavKind.Notebook => store.GetNotebook(item.Id) is { } notebook && check.HasInkOverText(notebook),
+                NavKind.Section => store.GetSection(item.Id) is { } section && check.HasInkOverText(section),
+                _ => store.LoadPage(item.Id) is { } page && MarkdownExporter.HasInkOverText(page),
+            });
+        }
+        catch (Exception ex) { App.Log("Couldn't check for writing over text: " + ex); }
+        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1", inkOverText);
         if (choice is not { } opts) return;
         store.SetSetting(MdSingleFileSetting, opts.SingleFile ? "1" : "0");
         store.SetSetting(MdZipSetting, opts.Zip ? "1" : "0");
@@ -1166,8 +1178,11 @@ public sealed class MainWindow : Window
         }
     }
 
-    /// <summary>Asks how drawings and pictures should travel with the Markdown. Null if cancelled.</summary>
-    private async Task<(bool SingleFile, bool Zip)?> AskMarkdownOptionsAsync(bool singleFile, bool zip)
+    /// <summary>
+    /// Asks how drawings and pictures should travel with the Markdown. Null if cancelled. <paramref name="inkOverText"/>
+    /// adds a warning that writing over text becomes separate pictures.
+    /// </summary>
+    private async Task<(bool SingleFile, bool Zip)?> AskMarkdownOptionsAsync(bool singleFile, bool zip, bool inkOverText)
     {
         static TextBlock Note(string text) => new()
         {
@@ -1175,20 +1190,21 @@ public sealed class MainWindow : Window
         };
 
         var zipBox = new CheckBox { Content = "Save as a .zip", IsChecked = zip && !singleFile, IsEnabled = !singleFile };
-        var singleBox = new CheckBox { Content = "Single file: embed drawings inside the .md", IsChecked = singleFile };
+        var singleBox = new CheckBox { Content = "Embed drawings in the .md", IsChecked = singleFile };
         singleBox.Checked += (_, _) => { zipBox.IsChecked = false; zipBox.IsEnabled = false; };
         singleBox.Unchecked += (_, _) => zipBox.IsEnabled = true;
 
         var panel = new StackPanel { Spacing = 6, MaxWidth = 440 };
         panel.Children.Add(new TextBlock
         {
-            Text = "Drawings are saved as PNG pictures in an images folder next to each .md file, so they show up in any Markdown app. Keep the folder with the file when you move it.",
+            Text = "Drawings are saved in an images folder. Keep it next to the .md file.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
         });
+        if (inkOverText) panel.Children.Add(OrangeWarning("Drawings over text will be saved to the side, as separate pictures."));
         panel.Children.Add(zipBox);
-        panel.Children.Add(Note("Packs the .md files and their images folders into one .zip that's easy to send or upload."));
+        panel.Children.Add(Note("Text and images in one file."));
         panel.Children.Add(singleBox);
-        panel.Children.Add(Note("No images folder to keep track of. GitHub and some other sites block embedded pictures, and the file gets larger."));
+        panel.Children.Add(Note("No images folder, but a larger file. GitHub and some sites won't show them."));
 
         var dlg = new ContentDialog
         {
@@ -1197,6 +1213,24 @@ public sealed class MainWindow : Window
         };
         if (await _dialogs.ShowAsync(dlg) != ContentDialogResult.Primary) return null;
         return (singleBox.IsChecked == true, zipBox.IsChecked == true);
+    }
+
+    /// <summary>An orange callout with a warning sign. (InfoBar's own warning colour is yellow.)</summary>
+    private static Border OrangeWarning(string text)
+    {
+        static SolidColorBrush Orange(byte alpha) => new(Windows.UI.Color.FromArgb(alpha, 0xF7, 0x63, 0x0C));
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new FontIcon { Glyph = "\uE7BA", FontSize = 16, Foreground = Orange(0xFF), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
+        var message = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(message, 1);
+        row.Children.Add(message);
+        return new Border
+        {
+            Child = row, Background = Orange(0x2E), BorderBrush = Orange(0xB0), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8),
+        };
     }
 
     // =====================================================================================  backups
