@@ -39,6 +39,10 @@ on:
         description: Collect garbage far more often, to bring out crashes that depend on its timing
         default: false
         type: boolean
+      compare:
+        description: With only=perf, a branch or commit to measure in turns with this one (e.g. main)
+        default: ''
+        type: string
       page_heap:
         description: Stop Quill at the first use of freed memory instead of some time later (slower)
         default: false
@@ -92,6 +96,19 @@ jobs:
       - name: Build Quill (x64)
         run: dotnet publish src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o artifacts/Quill-x64
 
+      - name: Build the version to compare with
+        if: inputs.compare != ''
+        shell: pwsh
+        env:
+          COMPARE: ${{ inputs.compare }}
+        run: |
+          git fetch --depth 1 origin $env:COMPARE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add ../other FETCH_HEAD
+          Copy-Item src/Quill.Shell/out ../other/src/Quill.Shell/out -Recurse
+          dotnet publish ../other/src/Quill.App/Quill.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o artifacts/Quill-other
+          exit $LASTEXITCODE
+
       - name: Build the stress tests
         run: dotnet build tests/Quill.StressTests/Quill.StressTests.csproj -c Release -o artifacts/stress
 
@@ -110,12 +127,14 @@ jobs:
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
           FREQUENT_GC: ${{ inputs.frequent_gc }}
+          COMPARE: ${{ inputs.compare }}
           DOTNET_STACK: ${{ github.workspace }}\artifacts\tools\dotnet-stack.exe
         run: |
           $testArgs = @('--app', (Resolve-Path artifacts/Quill-x64/Quill.exe).Path, '--out', $env:RESULTS,
                         '--minutes', $env:MINUTES, '--rounds', $env:ROUNDS)
           if ($env:SEED) { $testArgs += @('--seed', $env:SEED) }
           if ($env:ONLY) { $testArgs += @('--only', $env:ONLY) }
+          if ($env:COMPARE) { $testArgs += @('--compare', (Resolve-Path artifacts/Quill-other/Quill.exe).Path) }
           if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
           if ($env:FREQUENT_GC -eq 'true') { $env:DOTNET_GCgen0size = '80000' } # hex: 512 KB
           ./artifacts/stress/Quill.StressTests.exe @testArgs
