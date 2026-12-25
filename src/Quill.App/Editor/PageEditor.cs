@@ -2291,12 +2291,8 @@ public sealed class PageEditor : Grid, IBlockHost
     /// Opens a block's menu, one at a time. Until a menu has opened, the grip keeps the keyboard focus, so fast keys
     /// press it again and again; opening a menu for each press made WinUI use menus it had already freed and crash.
     /// </summary>
-    private static readonly string _exp = Environment.GetEnvironmentVariable("QUILL_EXP") ?? "";
-    private static readonly List<object> _expKeep = [];
-
     public void ShowBlockMenu(IBlockView view, FrameworkElement anchor)
     {
-        if (_exp == "nomenu") return;
         // One that isn't open 2 seconds later was dropped without ever opening, so it doesn't count.
         if (_blockMenu is { } current && (current.IsOpen || Environment.TickCount64 - _blockMenuAt < 2000))
         {
@@ -2307,7 +2303,6 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         if (anchor.XamlRoot is null || !anchor.IsLoaded) return; // its block is gone
         var menu = BuildBlockMenu(view);
-        if (_exp == "keep") _expKeep.Add(menu);
         _blockMenu = menu;
         _blockMenuView = view;
         _blockMenuClosing = false;
@@ -2351,8 +2346,7 @@ public sealed class PageEditor : Grid, IBlockHost
             Item(turn, "Quote", "", () => ChangeType(t, BlockType.Quote));
             Item(turn, "Code", "", () => ChangeType(t, BlockType.Code));
             Item(turn, "Math equation", "\uE8EF", () => { ChangeType(t, BlockType.Math); t.FocusText(); });
-            if (_exp == "nosub") { while (turn.Items.Count > 0) { var x = turn.Items[0]; turn.Items.RemoveAt(0); menu.Items.Add(x); } }
-            else menu.Items.Add(turn);
+            menu.Items.Add(turn);
         }
         if (view is InkBlockView ink)
         {

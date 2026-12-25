@@ -43,10 +43,6 @@ on:
         description: Stop Quill at the first use of freed memory instead of some time later (slower)
         default: false
         type: boolean
-      exp:
-        description: TEMP experiment
-        default: ''
-        type: string
 
 permissions:
   contents: read
@@ -113,7 +109,6 @@ jobs:
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
-          QUILL_EXP: ${{ inputs.exp }}
           FREQUENT_GC: ${{ inputs.frequent_gc }}
           DOTNET_STACK: ${{ github.workspace }}\artifacts\tools\dotnet-stack.exe
         run: |
