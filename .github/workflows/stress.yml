@@ -59,7 +59,6 @@ jobs:
         run: |
           # A bigger screen than the runner's default 1024x768, closer to a Surface (best effort).
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Couldn't change the resolution: $_" }
-          Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0 -Type DWord -Force
           Add-Type -AssemblyName System.Windows.Forms
           Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
           # Windows Error Reporting writes a dump when Quill.exe crashes.
@@ -121,9 +120,9 @@ jobs:
           $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
           $q = New-Object System.Drawing.Imaging.EncoderParameters 1
           $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 55L
-          Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Filter '*.png' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'fail|sidebar|flip|wheel' } | Select-Object -First 9 | ForEach-Object {
+          Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Filter '*fail*.png' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
             $img = [System.Drawing.Image]::FromFile($_.FullName)
-            $w = [Math]::Min(1400, $img.Width); $h = [int]($img.Height * $w / $img.Width)
+            $w = [Math]::Min(960, $img.Width); $h = [int]($img.Height * $w / $img.Width)
             $small = New-Object System.Drawing.Bitmap $img, $w, $h
             $ms = New-Object System.IO.MemoryStream
             $small.Save($ms, $jpeg, $q); $img.Dispose(); $small.Dispose()
