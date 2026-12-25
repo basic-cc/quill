@@ -63,6 +63,9 @@ public sealed class InkToolState
     /// <summary>Lets mouse and touch draw too (handy without a pen). Off by default: they scroll and select.</summary>
     public bool DrawWithMouseAndTouch { get; private set; }
 
+    /// <summary>Dashed lines on the page where a PDF export starts a new page. Off by default.</summary>
+    public bool ShowPageDividers { get; private set; }
+
     public PenButtonAction PenButton { get; private set; } = PenButtonAction.StraightLine;
 
     public ToolbarDock ToolbarDock { get; private set; } = ToolbarDock.Top;
@@ -140,6 +143,7 @@ public sealed class InkToolState
     public void SetLassoMode(LassoMode m) { LassoMode = m; SetTool(InkTool.Lasso); }
     public void SetWriteOverText(bool v) { WriteOverText = v; Save(); }
     public void SetDrawWithMouseAndTouch(bool v) { DrawWithMouseAndTouch = v; Save(); }
+    public void SetShowPageDividers(bool v) { ShowPageDividers = v; Save(); }
     public void SetPenButton(PenButtonAction a) { PenButton = a; Save(); }
     public void SetToolbarDock(ToolbarDock d) { ToolbarDock = d; Save(); }
     public void SetTrimMargin(float v) { TrimMargin = v; Save(); }
@@ -213,6 +217,7 @@ public sealed class InkToolState
         LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
+        ShowPageDividers = Get("pageDividers") == "1";
     }
 
     private static void LoadSizes(string? value, float[] into)
@@ -266,6 +271,7 @@ public sealed class InkToolState
         Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");
+        Set("pageDividers", ShowPageDividers ? "1" : "0");
         Changed?.Invoke();
     }
 }
