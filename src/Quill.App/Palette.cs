@@ -53,6 +53,8 @@ public static class Palette
         Def("SubtleFillColorSecondaryBrush", 0x140F172A, 0x0FFFFFFF);
         Def("SubtleFillColorTertiaryBrush", 0x0B0F172A, 0x0AFFFFFF);
         Def("AcrylicInAppFillColorDefaultBrush", Raised, 0xF22C2C2C);
+        Def("LayerSolidBrush", Chrome, 0xFF202020);
+        Def("SidebarHoverBrush", 0xFFFFFFFF, 0xFF383838); // the sidebar, a little lighter under the mouse
         Def("SurfaceStrokeColorFlyoutBrush", Stroke, 0x33000000);
         Def("SolidBackgroundFillColorBaseBrush", Page, 0xFF202020);
         Def("TextFillColorPrimaryBrush", Ink, 0xFFFFFFFF);

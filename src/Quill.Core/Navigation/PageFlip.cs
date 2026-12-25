@@ -16,7 +16,7 @@ public sealed class PageFlip
     /// <summary>A part-way scroll is forgotten after this long without moving.</summary>
     public const int ForgetMs = 1000;
 
-    private int _moved;
+    private int _moved, _threshold = PageStep;
     private long _lastMove = long.MinValue / 2, _lastFlip = long.MinValue / 2;
 
     /// <param name="delta">Wheel movement, positive for down (the next page).</param>
@@ -29,7 +29,8 @@ public sealed class PageFlip
         if (nowMs - _lastMove > ForgetMs || Math.Sign(delta) != Math.Sign(_moved)) _moved = 0;
         _lastMove = nowMs;
         _moved += delta;
-        if (Math.Abs(_moved) < (intoOtherFolder ? FolderStep : PageStep)) return false;
+        _threshold = intoOtherFolder ? FolderStep : PageStep;
+        if (Math.Abs(_moved) < _threshold) return false;
         _moved = 0;
         _lastFlip = nowMs;
         return true;
@@ -37,8 +38,35 @@ public sealed class PageFlip
 
     public void Reset() => _moved = 0;
 
-    /// <summary>Part-way to a flip (false during the pause after one).</summary>
-    public bool Moving => _moved != 0;
+    /// <summary>How far the scroll is towards the next flip: up to 1 forward, down to -1 back, 0 just after one.</summary>
+    public double Progress => Math.Clamp((double)_moved / _threshold, -1, 1);
+
+    /// <summary>A page on the page wheel, <paramref name="Offset"/> flips from the open one.</summary>
+    public sealed record Slice(int Offset, string Title, string FolderId, string Folder, int Number, int Count);
+
+    /// <summary>The open page and up to <paramref name="reach"/> pages either side, in the order the wheel flips through them.</summary>
+    public static List<Slice> Around(NotebookStore store, string pageId, int reach)
+    {
+        var slices = new List<Slice>();
+        void Add(int offset, string id, Section folder)
+        {
+            var pages = store.GetPages(folder.Id);
+            var i = pages.FindIndex(p => p.Id == id);
+            if (i >= 0) slices.Add(new Slice(offset, pages[i].DisplayTitle, folder.Id, folder.Title, i + 1, pages.Count));
+        }
+        if (store.GetPageHeader(pageId) is not { } open || store.GetSection(open.SectionId) is not { } here) return slices;
+        Add(0, pageId, here);
+        foreach (var forward in new[] { true, false })
+        {
+            var at = pageId;
+            for (var i = 1; i <= reach && Neighbour(store, at, forward) is { } next; i++)
+            {
+                Add(forward ? i : -i, next.Page.Id, next.Folder);
+                at = next.Page.Id;
+            }
+        }
+        return slices.OrderBy(s => s.Offset).ToList();
+    }
 
     /// <summary>
     /// The page after (or before) this one in its folder; past the folder's end, the first (or last) page of the nearest

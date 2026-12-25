@@ -525,6 +525,7 @@ public sealed class Scenarios(StressRun run)
                 Thread.Sleep(300);
             }
             if (Title() == before) throw new StressFailure("Scrolling at the left edge didn't change the page.");
+            Thread.Sleep(300);
             run.Screenshot($"flip-r{run.Round}");
         }
         Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ShowSidebarButton"), TimeSpan.FromSeconds(5), "the show-sidebar button"));

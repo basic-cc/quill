@@ -43,11 +43,11 @@ public sealed class MainWindow : Window
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
 
-    private const double SidebarWidth = 306, SidebarGap = 10;
+    private const double SidebarWidth = 310, SidebarGap = 10;
     /// <summary>Width of the bar that hides and shows the sidebar.</summary>
-    private const double SidebarBarWidth = 18;
-    /// <summary>How far the sidebar slides when the mouse is over it.</summary>
-    private const float SidebarHint = 8;
+    private const double SidebarBarWidth = 22;
+    /// <summary>How much wider the sidebar gets while the mouse is over it.</summary>
+    private const double SidebarHint = 14;
     /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
     private const double SidebarOverlapWidth = 900;
 
@@ -60,13 +60,12 @@ public sealed class MainWindow : Window
     private readonly Grid _sidebar;
     /// <summary>Runs down the window's left edge while the sidebar is hidden, to bring it back.</summary>
     private readonly Button _showSidebarBar;
-    /// <summary>Holds the sidebar and doesn't move when it slides on hover.</summary>
+    /// <summary>Holds the sidebar and the gap left of it, so the mouse at the window's edge counts as over it.</summary>
     private readonly Grid _sidebarHost;
     private readonly PageFlip _flip = new();
-    private readonly TextBlock _flipTitle = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _flipDetail = new() { FontSize = 12, Foreground = Palette.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Border _flipLabel;
-    private readonly DispatcherQueueTimer _flipTimer;
+    private readonly PageWheel _wheel = new();
+    /// <summary>Lightens the sidebar while the mouse is over it.</summary>
+    private readonly Border _sidebarGlow;
     private readonly Grid _body;
     private readonly StackPanel _bars;
     private bool _sidebarOpen = true;
@@ -155,21 +154,11 @@ public sealed class MainWindow : Window
 
         // ---------------- sidebar
         _search = BuildSearchBox();
-        var hideSidebarBar = SidebarBar("Hide sidebar", "HideSidebarButton", () => SetSidebarOpen(false));
-        _showSidebarBar = SidebarBar("Show sidebar (scroll here to flip through pages)", "ShowSidebarButton", () => SetSidebarOpen(true));
+        var hideSidebarBar = SidebarBar("Hide sidebar", "HideSidebarButton", "\uE76B", () => SetSidebarOpen(false));
+        _showSidebarBar = SidebarBar("Show sidebar (scroll here to flip through pages)", "ShowSidebarButton", "\uE76C", () => SetSidebarOpen(true));
         _showSidebarBar.HorizontalAlignment = HorizontalAlignment.Left;
         _showSidebarBar.Visibility = Visibility.Collapsed;
         _showSidebarBar.PointerWheelChanged += OnEdgeWheel;
-        _flipLabel = new Border
-        {
-            Child = new StackPanel { Spacing = 2, Children = { _flipTitle, _flipDetail } },
-            MaxWidth = 320, Margin = new Thickness(SidebarBarWidth + 10, 0, 0, 0), Padding = new Thickness(14, 10, 14, 10),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"), BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
-            Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 32),
-            Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) }, IsHitTestVisible = false,
-        };
 
         _homeRow = BuildHomeRow();
 
@@ -247,7 +236,6 @@ public sealed class MainWindow : Window
             CornerRadius = new CornerRadius(12),
             Shadow = new ThemeShadow(),
             Translation = new System.Numerics.Vector3(0, 0, 32),
-            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) }, // WinUI refuses a RenderTransform beside this
         };
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -255,6 +243,13 @@ public sealed class MainWindow : Window
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _sidebar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _sidebarGlow = new Border
+        {
+            Background = Palette.Get("SidebarHoverBrush"), CornerRadius = new CornerRadius(11), Opacity = 0, IsHitTestVisible = false,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) },
+        };
+        Grid.SetColumnSpan(_sidebarGlow, 2); Grid.SetRowSpan(_sidebarGlow, 4);
+        _sidebar.Children.Add(_sidebarGlow);
         Grid.SetColumn(hideSidebarBar, 1); Grid.SetRowSpan(hideSidebarBar, 4);
         _sidebar.Children.Add(hideSidebarBar);
         _sidebar.Tapped += OnSidebarTapped;
@@ -292,8 +287,8 @@ public sealed class MainWindow : Window
         _sidebarHost = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), Children = { _sidebar } };
         _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
         _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
-        _body = new Grid { Children = { content, _showSidebarBar, _flipLabel, _sidebarHost } };
-        _body.SizeChanged += (_, _) => UpdateSidebarLayout();
+        _body = new Grid { Children = { content, _showSidebarBar, _wheel, _sidebarHost } };
+        _body.SizeChanged += (_, e) => { UpdateSidebarLayout(); _wheel.FitHeight(e.NewSize.Height); };
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -308,11 +303,6 @@ public sealed class MainWindow : Window
         UpdateCaptionButtonColors();
         _sidebarOpen = App.Library.Store.GetSetting(SidebarSetting) != "0";
         UpdateSidebarLayout();
-
-        _flipTimer = dq.CreateTimer();
-        _flipTimer.Interval = TimeSpan.FromSeconds(1.2);
-        _flipTimer.IsRepeating = false;
-        _flipTimer.Tick += (_, _) => _flipLabel.Opacity = 0;
 
         _infoTimer = dq.CreateTimer();
         _infoTimer.Interval = TimeSpan.FromSeconds(7);
@@ -442,6 +432,7 @@ public sealed class MainWindow : Window
         var open = _sidebarOpen && !full;
         _sidebarHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (!open) HintSidebar(false);
+        if (open || _view != View.Editor) _wheel.Dismiss();
         _showSidebarBar.Visibility = open || full ? Visibility.Collapsed : Visibility.Visible;
 
         var inset = full || (open && SidebarCoversPage) ? 0 : open ? SidebarGap + SidebarWidth + SidebarHint + 4 : SidebarBarWidth;
@@ -449,17 +440,25 @@ public sealed class MainWindow : Window
         _home.Padding = _settings.Padding = _bars.Padding = new Thickness(inset, 0, 0, 0);
     }
 
-    /// <summary>A full-height bar that hides or shows the sidebar: on its right edge, or on the window's left edge.</summary>
-    private static Button SidebarBar(string tip, string automationId, Action click)
+    /// <summary>
+    /// A full-height bar that hides or shows the sidebar: on its right edge, or on the window's left edge. Its arrow
+    /// points the way the sidebar will move.
+    /// </summary>
+    private static Button SidebarBar(string tip, string automationId, string arrow, Action click)
     {
         var b = new Button
         {
-            Content = new Border
+            Content = new Grid
             {
-                Width = 4, CornerRadius = new CornerRadius(2), Background = Palette.Get("GripFill"), Opacity = 0.55,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
+                Width = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
+                Children =
+                {
+                    new Border { CornerRadius = new CornerRadius(6), Background = Palette.Get("GripFill"), Opacity = 0.35 },
+                    new FontIcon { Glyph = arrow, FontSize = 10, Foreground = Palette.TextPrimary },
+                },
             },
-            Width = SidebarBarWidth, MinWidth = 0, Padding = new Thickness(0, 14, 0, 14), CornerRadius = new CornerRadius(8),
+            Width = SidebarBarWidth, MinWidth = 0, Padding = new Thickness(0, 10, 0, 10), CornerRadius = new CornerRadius(8),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
             Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
         };
@@ -471,10 +470,24 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// Slides the sidebar right a little while the mouse is over it, hinting that it opens up. The host around it stays
-    /// put, so the pointer can't fall off the edge that moved away.
+    /// Stretches the sidebar outwards a little and lightens it while the mouse is over it, hinting that it opens up.
     /// </summary>
-    private void HintSidebar(bool on) => _sidebar.Translation = new System.Numerics.Vector3(on ? SidebarHint : 0, 0, 32);
+    private void HintSidebar(bool on)
+    {
+        if (_sidebarHinted == on) return;
+        _sidebarHinted = on;
+        _sidebarGlow.Opacity = on ? 1 : 0;
+        var stretch = new DoubleAnimation
+        {
+            To = SidebarWidth + (on ? SidebarHint : 0), Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true,
+        };
+        Storyboard.SetTarget(stretch, _sidebar);
+        Storyboard.SetTargetProperty(stretch, "Width");
+        new Storyboard { Children = { stretch } }.Begin();
+    }
+
+    private bool _sidebarHinted;
 
     /// <summary>A click on the sidebar that isn't on one of its controls or rows (those handle their own) expands it.</summary>
     private void OnSidebarTapped(object sender, TappedRoutedEventArgs e)
@@ -495,32 +508,22 @@ public sealed class MainWindow : Window
         if (delta == 0 || _view != View.Editor || _editor.Page is not { } page) return;
         e.Handled = true;
         var forward = delta > 0;
-        if (PageFlip.Neighbour(App.Library.Store, page.Id, forward) is not { } next)
+        var store = App.Library.Store;
+        if (PageFlip.Neighbour(store, page.Id, forward) is not { } next)
         {
             _flip.Reset();
-            ShowFlipLabel(page.DisplayTitle, forward ? "Last page in this notebook" : "First page in this notebook");
+            _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
             return;
         }
         if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
         {
-            // Not while the label still names the page just flipped to.
-            if (next.OtherFolder && _flip.Moving) ShowFlipLabel(next.Folder.Title, forward ? "Keep scrolling for the next folder" : "Keep scrolling for the previous folder");
+            _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
             return;
         }
         OpenPage(next.Page.Id);
         if (_editor.Page?.Id != next.Page.Id) return; // couldn't be opened; OpenPage said why
         Animate(_editor, fromX: 0, fromY: forward ? 24 : -24);
-        var pages = App.Library.Store.GetPages(next.Folder.Id);
-        ShowFlipLabel(next.Page.DisplayTitle, $"{next.Folder.Title}  ·  {pages.FindIndex(p => p.Id == next.Page.Id) + 1} of {pages.Count}");
-    }
-
-    private void ShowFlipLabel(string title, string detail)
-    {
-        _flipTitle.Text = title;
-        _flipDetail.Text = detail;
-        _flipLabel.Opacity = 1;
-        _flipTimer.Stop();
-        _flipTimer.Start();
+        _wheel.Flip(PageFlip.Around(store, next.Page.Id, PageWheel.Reach), forward ? 1 : -1);
     }
 
     private AutoSuggestBox BuildSearchBox()
