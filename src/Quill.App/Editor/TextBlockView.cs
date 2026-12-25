@@ -755,9 +755,21 @@ public sealed class TextBlockView : Grid, IBlockView
 
     // =====================================================================================  block style
 
+    private (BlockType Type, int Indent, bool Checked, int Number)? _styledAs;
+
+    /// <summary>
+    /// <see cref="ApplyStyle"/>, unless the block already looks like that. Adding or removing a block goes over the whole
+    /// page to renumber lists: restyling every block each time made a long page slower with every line.
+    /// </summary>
+    public void UpdateStyle(int listNumber = 0)
+    {
+        if (_styledAs != (Block.Type, Block.Indent, Block.Checked, listNumber)) ApplyStyle(listNumber);
+    }
+
     public void ApplyStyle(int listNumber = 0)
     {
         var b = Block;
+        _styledAs = (b.Type, b.Indent, b.Checked, listNumber);
         double top = b.Type switch
         {
             BlockType.Title => 16,
@@ -1262,14 +1274,45 @@ public sealed class TextBlockView : Grid, IBlockView
     private static bool IsDown(VirtualKey key) =>
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
+    /// <summary>Takes in characters the text box hasn't raised TextChanged for yet. True if there were any.</summary>
+    public bool CatchUp()
+    {
+        if (_updating || ReadDocumentText() == _lastText) return false;
+        OnTextChanged(_box, new RoutedEventArgs());
+        return true;
+    }
+
+    private static bool _waitingForFrame;
+    private static readonly System.Diagnostics.Stopwatch SinceFrame = new();
+
+    /// <summary>
+    /// Whether to ignore a key that would add or remove a block, because the page hasn't been drawn since the last one
+    /// that did. Windows hands over waiting keys before it draws, so on a long page they could pile up and leave the
+    /// window frozen until every one was done. A held key gets one block per drawn frame. Single presses always count,
+    /// except Enter on a line that's empty anyway once the window has been stuck for a second.
+    /// </summary>
+    private static bool TooFastToDraw(bool held, bool blankLine)
+    {
+        if (_waitingForFrame) return held || (blankLine && SinceFrame.ElapsedMilliseconds > 1000);
+        _waitingForFrame = true;
+        SinceFrame.Restart();
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFrame;
+        return false;
+
+        static void OnFrame(object? sender, object e)
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFrame;
+            _waitingForFrame = false;
+        }
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // The text box raises TextChanged a moment after typing, so a key that splits, joins or deletes blocks can
         // arrive before the block has the last few characters (a fast "word" + Enter). Catch up first, or the split
         // would write the older text back and lose them.
-        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && !_updating && ReadDocumentText() != _lastText)
+        if (e.Key is VirtualKey.Enter or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab && CatchUp())
         {
-            OnTextChanged(_box, new RoutedEventArgs());
             // A shortcut it ran ("---") can replace this block with a new one, which now has the caret.
             if (Parent is null) { e.Handled = true; return; }
         }
@@ -1318,6 +1361,15 @@ public sealed class TextBlockView : Grid, IBlockView
                 case 219 when !shift && Block.IsList: Indent(-1); e.Handled = true; return;              // Ctrl+[
             }
         }
+
+        var addsOrRemovesBlock = e.Key switch
+        {
+            VirtualKey.Enter => !shift && !ctrl && Block.Type != BlockType.Code,
+            VirtualKey.Back => caret == 0 && SelectionLength == 0,
+            VirtualKey.Delete => text.Length == 0,
+            _ => false,
+        };
+        if (addsOrRemovesBlock && TooFastToDraw(e.KeyStatus.WasKeyDown, e.Key == VirtualKey.Enter && text.Length == 0)) { e.Handled = true; return; }
 
         switch (e.Key)
         {
