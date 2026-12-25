@@ -37,7 +37,7 @@ public sealed class PagedBlocksPanel : Panel
 
     /// <summary>
     /// Blocks that start a sheet, from the PDF export's layout (<see cref="Quill.Core.Export.PdfExporter.PageBreaks"/>),
-    /// so the sheets and the PDF's pages break in the same places. A block that still doesn't fit on screen moves on too.
+    /// so the sheets and the PDF's pages break in the same places. A block that overruns its sheet by a lot moves on too.
     /// Null until that layout is known.
     /// </summary>
     public IReadOnlySet<UIElement>? SheetStarts
@@ -126,9 +126,13 @@ public sealed class PagedBlocksPanel : Panel
                 need += Math.Min(Children[i + 1].DesiredSize.Height, 60); // the heading and the start of what follows
             // Starts a page in the PDF, or doesn't fit in what's left: on to the next sheet, unless nothing is on this
             // one yet (the first sheet has the title on it, so even its first block can move on).
+            // Once the PDF's layout is known, its page starts decide: a sheet whose blocks come out a little taller on
+            // screen than in the PDF grows a little rather than break somewhere the PDF doesn't. Only a block that
+            // overruns the sheet by a lot (a quarter of a page) still moves on by itself.
             var starts = _sheetStarts?.Contains(Children[i]) == true;
+            var overrun = _sheetStarts is null ? 0.5 : page / 4;
             if (_sheetStarts is not null) need = h; // headings: the PDF's layout already keeps them with what follows
-            if ((starts || at + need > pageBottom + 0.5) && (onPage > 0 || at > pageTop + 0.5))
+            if ((starts || at + need > pageBottom + overrun) && (onPage > 0 || at > pageTop + 0.5))
             {
                 pages.Add((pageTop, pageBottom));
                 pageTop = pageBottom + SheetInterval;
