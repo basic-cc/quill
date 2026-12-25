@@ -173,7 +173,7 @@ public sealed class MainWindow : Window
         _edgeStrip.PointerWheelChanged += OnEdgeWheel;
         _edgeStrip.PointerPressed += OnEdgePressed;
         _edgeStrip.PointerMoved += OnEdgeDragged;
-        _edgeStrip.PointerReleased += (_, _) => EndEdgeDrag();
+        _edgeStrip.PointerReleased += (sender, e) => { OnEdgeDragged(sender, e); EndEdgeDrag(); };
         _edgeStrip.PointerCaptureLost += (_, _) => EndEdgeDrag();
         _edgeStrip.PointerExited += (_, _) => _edgeHover.Stop();
         _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
