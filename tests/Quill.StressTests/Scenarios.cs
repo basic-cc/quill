@@ -1117,6 +1117,7 @@ public sealed class Scenarios(StressRun run)
             if (prefix.Length > 0) lines.Add("");
         }
         lines.Add("Middle of the paper stress page");
+        Ui.FocusEnd(Ui.LastTextBlock(run)); // the … panel had the keyboard
         QuillSession.TypeLines(lines, delayMs: 2);
         run.Session.EnsureAlive("Fast typing in page view");
 
