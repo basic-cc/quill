@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>if (/Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) document.documentElement.classList.add('phone');</script>
 <title>Quill: stylus and text notes for Windows</title>
 <meta name="description" content="Type and handwrite on the same page. Quill is a free, open source notetaking app for Windows, and your notes stay on your PC as files.">
 <link rel="canonical" href="https://basic-cc.github.io/quill/">
@@ -89,6 +90,9 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .lede p{margin:0;font-size:clamp(17px,1.6vw,20px);color:var(--mute);max-width:34em}
 .lede p b{color:var(--ink);font-weight:600}
 .cta{display:flex;gap:12px;flex-wrap:wrap}
+/* Quill can't be installed on a phone, so phones get a link to send to a computer instead of the download buttons */
+html:not(.phone) .onphone,.phone .onpc{display:none!important}
+button.btn{border:0;font-size:inherit;cursor:pointer}
 /* hero window: built from the app's own layout (MainWindow, NavTree, FormatBar, PageEditor, InkToolbar) and Palette colours */
 :root{--qfont:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",Inter,system-ui,sans-serif;--qw:light-dark(#F3F5F8,#202020);--qp:light-dark(#FDFDFE,#202020);--qs:light-dark(#F9FAFB,#2b2b2b);--qr:light-dark(#F8F9FB,#2c2c2c);--qf:light-dark(#ffffff,#2d2d2d);--qk:light-dark(#D5DAE1,#3a3a3a);--qd:light-dark(#E0E4EA,#333333);--qi:light-dark(#1B1F24,#ffffff);--qm:light-dark(#4A5361,#c5c5c5);--qg:light-dark(#7F8897,#8b8b8b);--qa:light-dark(#005FB8,#60CDFF);--qaf:light-dark(#ffffff,#000000);--qsel:light-dark(rgba(0,95,184,.12),rgba(255,255,255,.07));--qsub:light-dark(rgba(0,0,0,.045),rgba(255,255,255,.07));--qcard:light-dark(#F6F7F9,#262626);--qblack:light-dark(#000000,#F2F2F2);--qdlg:light-dark(#ffffff,#2b2b2b);--qfoot:light-dark(#F3F5F8,#202020);--qcode:light-dark(#F3F5F8,#1b1b1b)}
 .stage{margin-top:clamp(36px,5vw,64px);position:relative}
@@ -220,7 +224,17 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .head p{margin:0;color:var(--mute);max-width:30em}
 .btn,nav .links,.dl,.dl h2{font-family:"Inter Tight",Inter,"Segoe UI",sans-serif}
 .dl h2{letter-spacing:-.03em;font-weight:700}
-.feats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,2.2vw,28px)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,2.2vw,28px)}
+/* scroll focus: the grid stays in view while the page scrolls, one row lit at a time, and each row takes a push to leave.
+   The script adds .focus and sets the height; without it, or with reduced motion, this is a plain grid. */
+.press{display:none}
+.focus .view{position:sticky;top:60px;overflow:clip;overflow-clip-margin:0;margin-inline:calc(-1 * max(5vw,16px));padding-inline:max(5vw,16px)}
+.focus .grid{padding-block:20px 28px;will-change:transform}
+.focus .feat{position:relative;will-change:transform}
+.focus .feat::after{content:"";position:absolute;inset:-1px;background:var(--bg);opacity:var(--veil,0);pointer-events:none}
+.focus .feat:not(.on) *{animation:none!important}
+.focus .press{display:block;position:absolute;left:50%;bottom:10px;width:120px;height:4px;margin-left:-60px;border-radius:2px;background:var(--line);box-shadow:0 0 0 3px var(--bg);overflow:hidden;opacity:0;transition:opacity .15s}
+.press i{display:block;height:100%;background:var(--bink);transform:scaleX(0);transform-origin:left}
 /* solid cards, so the background drawings never run behind the text */
 .feat{display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .feat .demo{border:0;border-radius:0;border-bottom:1px solid var(--line)}
@@ -389,21 +403,12 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 @keyframes xp{0%,28%{opacity:0;transform:translateY(10px) scale(.94)}36%,100%{opacity:1;transform:none}}
 @keyframes xm{0%,63%{opacity:0;transform:translateY(10px) scale(.94)}71%,100%{opacity:1;transform:none}}
 .xp,.xm{transform-box:fill-box;transform-origin:50% 50%}
-/* sidebar demo, 8s: the panel stretches into the full-window view */
-.anim .exv{animation:exv 8s infinite}
-@keyframes exv{0%,20%{clip-path:inset(0 268px 0 0);opacity:0}23%{clip-path:inset(0 268px 0 0);opacity:1}35%,94%{clip-path:inset(0 0 0 0);opacity:1}100%{clip-path:inset(0 0 0 0);opacity:0}}
-/* page wheel demo, 9s */
-.whl{fill:var(--qs);stroke:var(--qk);stroke-width:.7}
-.wdg{fill:var(--qf);stroke:var(--qk);stroke-width:.7}
-.w1,.w2{opacity:0}
-.anim .wrot{animation:wrot 9s infinite}
-.anim .w0{animation:w0 9s infinite}
-.anim .w1{animation:w1 9s infinite}
-.anim .w2{animation:w2 9s infinite}
-@keyframes wrot{0%,22%{transform:rotate(0)}30%,52%{transform:rotate(-23deg)}60%,88%{transform:rotate(-46deg)}98%,100%{transform:rotate(0)}}
-@keyframes w0{0%,24%{opacity:1}28%,92%{opacity:0}97%,100%{opacity:1}}
-@keyframes w1{0%,24%{opacity:0}28%,54%{opacity:1}58%,100%{opacity:0}}
-@keyframes w2{0%,54%{opacity:0}58%,90%{opacity:1}94%,100%{opacity:0}}
+/* import then export in one card: each half runs one 9s round of its own animation */
+.ioa{opacity:0}
+.anim .ioa{animation:ioa 18s infinite}
+.anim .iob{animation:iob 18s infinite}
+@keyframes ioa{0%,48.5%{opacity:1}50%,98.5%{opacity:0}100%{opacity:1}}
+@keyframes iob{0%,48.5%{opacity:0}50%,98.5%{opacity:1}100%{opacity:0}}
 /* free demo, 7s */
 .anim .fcirc{animation:fcirc 7s infinite}
 .anim .fwipe{animation:fwipe 7s infinite}
@@ -411,14 +416,14 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 @keyframes fwipe{0%,54%{clip-path:inset(0 100% 0 0)}72%,100%{clip-path:inset(0 0 0 0)}}
 @media(max-width:1100px){.itb .opt,.fbar .opt{display:none}}
 @media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.facts,.rel .facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:960px){.feats{grid-template-columns:repeat(2,minmax(0,1fr))}.feat:last-child{grid-column:1/-1}.feat:last-child{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}.feat:last-child .demo{border-bottom:0;border-right:1px solid var(--line)}}
-@media(max-width:720px){.feats{grid-template-columns:minmax(0,1fr);gap:20px}.feat:last-child{grid-column:auto;display:flex}.feat:last-child .demo{border-right:0;border-bottom:1px solid var(--line)}.facts,.rel .facts{grid-template-columns:minmax(0,1fr)}nav .links a:not(.btn){display:none}.app{min-height:380px}.itb{transform:translateX(-50%) scale(.78)}.page{padding-inline:20px}.ty{font-size:14.5px}}
+@media(max-width:960px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.grid{grid-template-columns:minmax(0,1fr);gap:20px}.facts,.rel .facts{grid-template-columns:minmax(0,1fr)}nav .links a:not(.btn){display:none}.app{min-height:380px}.itb{transform:translateX(-50%) scale(.78)}.page{padding-inline:20px}.ty{font-size:14.5px}}
 /* phones and upright tablets: text fills the width, so the background doodles would run through it */
 @media(max-width:860px){.doo{display:none}}
 @media(max-width:720px){footer nav a{padding-block:10px}footer nav{margin-block:-10px}}
 @media(max-width:420px){.itb{transform:translateX(-50%) scale(.6)}.facts div{padding-top:14px}}
 /* phones held sideways: still one feature per row, picture beside its text */
-@media(max-width:960px) and (max-height:500px){.feats{grid-template-columns:minmax(0,1fr)}.feat,.feat:last-child{grid-column:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}.feat .demo,.feat:last-child .demo{border-bottom:0;border-right:1px solid var(--line)}.facts,.rel .facts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:960px) and (max-height:500px){.grid{grid-template-columns:minmax(0,1fr)}.feat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}.feat .demo{border-bottom:0;border-right:1px solid var(--line)}.facts,.rel .facts{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
 </style>
 </head>
@@ -453,7 +458,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     <div class="links">
       <a href="#features">Features</a>
       <a href="https://github.com/basic-cc/quill">GitHub</a>
-      <a class="btn" href="#download">Download</a>
+      <a class="btn onpc" href="#download">Download</a><a class="btn onphone" href="#download">Get it on your PC</a>
     </div>
   </div>
 </nav>
@@ -511,7 +516,8 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     <div class="lede">
       <p>The parts of Notion, OneNote and Apple Notes that work, in one free Windows app. Type, pick up the pen, and write on the same page.</p>
       <div class="cta">
-        <a class="btn" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Windows</a>
+        <a class="btn onpc" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Windows</a>
+        <button class="btn onphone" type="button" data-send>Send to my computer</button>
         <a class="btn ghost" href="#features">See what it does</a>
       </div>
     </div>
@@ -591,7 +597,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     <div class="head">
       <h2>What Quill does.</h2>
     </div>
-    <div class="feats">
+    <div class="feats"><div class="view"><div class="grid">
 
       <article class="feat">
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, a drawing area opens under a typed line and a formula is handwritten. Then the Write over text button on the ink toolbar is switched on and the typed words are highlighted and circled."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><text x="54" y="16.5" font-size="7" class="mu">Gibbs free energy</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><g class="fbh"><rect class="qpg" x="0" y="26" width="400" height="22"/><rect class="qdiv" x="0" y="48" width="400" height=".8"/><rect class="qctl" x="12" y="30.5" width="66" height="13" rx="3"/><text x="18" y="39.6" font-size="7">Normal text</text><use href="#i-ChevronDown" x="67" y="34" width="6" height="6" class="ic thin" /><rect class="qctl" x="84" y="30.5" width="40" height="13" rx="3"/><use href="#i-Minus" x="87" y="34" width="6" height="6" class="ic thin" /><text x="104" y="39.6" font-size="7" text-anchor="middle">14</text><use href="#i-Plus" x="115" y="34" width="6" height="6" class="ic thin" /><use href="#i-Bold" x="136" y="32" width="10" height="10" class="ic " /><use href="#i-Italic" x="153" y="32" width="10" height="10" class="ic " /><use href="#i-Underline" x="170" y="32" width="10" height="10" class="ic " /><use href="#i-TextColor" x="187" y="32" width="10" height="10" class="ic " /><use href="#i-Highlighter" x="204" y="32" width="10" height="10" class="ic " /><rect class="tsep" x="220" y="32" width=".8" height="10"/><use href="#i-Link" x="227" y="32" width="10" height="10" class="ic " /><use href="#i-Picture" x="244" y="32" width="10" height="10" class="ic " /><rect class="tsep" x="260" y="32" width=".8" height="10"/><use href="#i-AlignLeft" x="267" y="32" width="10" height="10" class="ic " /><use href="#i-ListChecks" x="284" y="32" width="10" height="10" class="ic " /><use href="#i-ListBullets" x="301" y="32" width="10" height="10" class="ic " /><use href="#i-ListOrdered" x="318" y="32" width="10" height="10" class="ic " /></g>
@@ -612,19 +618,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       </article>
 
       <article class="feat">
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Quill's floating sidebar stretches across the window and turns into tiles, each with a picture of its page."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><text x="152" y="66" font-size="16" font-weight="600">Heat engines</text><text x="152" y="79" font-size="7" class="mu">Thursday, December 3, 2026  9:41 AM</text><rect class="ln" x="152" y="94" width="200" height="4" rx="2"/><rect class="ln" x="152" y="104" width="170" height="4" rx="2"/><rect class="qmenu qside" x="4" y="27" width="128" height="209" rx="5"/><use href="#i-Home" x="10" y="34.5" width="9" height="9" class="ic " /><rect class="qctl" x="24" y="32" width="100" height="14" rx="3"/><text x="29" y="41.5" font-size="6" class="mu">Search notes</text><rect class="qsub" x="8" y="90" width="118" height="16" rx="3"/><use href="#i-Book" x="18" y="61.5" width="9" height="9" class="ic " /><text x="31" y="68.8" font-size="7.5">Physics</text><use href="#i-Folder" x="27" y="77.5" width="9" height="9" class="ic " /><text x="40" y="84.8" font-size="7.5">Thermodynamics</text><use href="#i-Page" x="36" y="93.5" width="9" height="9" class="ic " /><text x="49" y="100.8" font-size="7.5">Heat engines</text><use href="#i-Page" x="36" y="109.5" width="9" height="9" class="ic " /><text x="49" y="116.8" font-size="7.5">Entropy</text><use href="#i-Folder" x="27" y="125.5" width="9" height="9" class="ic " /><text x="40" y="132.8" font-size="7.5">Waves</text><use href="#i-Book" x="18" y="141.5" width="9" height="9" class="ic " /><text x="31" y="148.8" font-size="7.5">Reading</text><use href="#i-Right" x="122" y="128" width="7" height="7" class="ic mu2" /><g class="exv"><rect class="qwin" x="0" y="26" width="400" height="214"/><text x="14" y="48" font-size="7.5" class="mu">All notebooks  ›  Physics  ›</text><text x="110" y="48" font-size="9" font-weight="600">Thermodynamics</text><rect class="qctl" x="284" y="37" width="64" height="15" rx="3"/><text x="290" y="47" font-size="6" class="mu">Search notes</text><rect class="qctl" x="354" y="37" width="32" height="15" rx="3"/><text x="370" y="47.2" font-size="7" text-anchor="middle">New</text><g transform="translate(14 62)"><rect class="qctl" width="69" height="102" rx="4"/><rect x="7" y="7" width="55" height="64" rx="2" class="pg"/><rect x="12" y="13" width="26" height="3" rx="1.5" class="gripb"/><rect x="12" y="20" width="42" height="2" rx="1" class="ln"/><path d="M8 30 c 6 -9, 11 9, 17 0 s 11 -9, 17 0" transform="translate(7 22)" class="bs" style="stroke-width:1.8"/><text x="7" y="83" font-size="6.8" font-weight="600">Heat engines</text><text x="7" y="93" font-size="5.6" class="mu">Edited 9:41 AM</text></g><g transform="translate(89 62)"><rect class="qctl" width="69" height="102" rx="4"/><rect x="7" y="7" width="55" height="64" rx="2" class="pg"/><rect x="12" y="13" width="26" height="3" rx="1.5" class="gripb"/><rect x="12" y="20" width="42" height="2" rx="1" class="ln"/><path d="M10 38 V 18 M10 38 H 44 M12 34 C 22 32, 30 28, 42 16" transform="translate(7 22)" class="bs" style="stroke-width:1.8"/><text x="7" y="83" font-size="6.8" font-weight="600">Entropy</text><text x="7" y="93" font-size="5.6" class="mu">Edited 9:34 AM</text></g><g transform="translate(164 62)"><rect class="qctl" width="69" height="102" rx="4"/><rect x="7" y="7" width="55" height="64" rx="2" class="pg"/><rect x="12" y="13" width="26" height="3" rx="1.5" class="gripb"/><rect x="12" y="20" width="42" height="2" rx="1" class="ln"/><path d="M14 34 C 18 16, 24 16, 40 14 C 36 28, 30 32, 14 34 Z" transform="translate(7 22)" class="bs" style="stroke-width:1.8"/><text x="7" y="83" font-size="6.8" font-weight="600">Carnot cycle</text><text x="7" y="93" font-size="5.6" class="mu">Edited 9:27 AM</text></g><g transform="translate(239 62)"><rect class="qctl" width="69" height="102" rx="4"/><rect x="7" y="7" width="55" height="64" rx="2" class="pg"/><rect x="12" y="13" width="26" height="3" rx="1.5" class="gripb"/><rect x="12" y="20" width="42" height="2" rx="1" class="ln"/><path d="M8 24 h 34 M8 32 c 8 -6, 14 6, 22 0" transform="translate(7 22)" class="bs" style="stroke-width:1.8"/><text x="7" y="83" font-size="6.8" font-weight="600">Gas laws</text><text x="7" y="93" font-size="5.6" class="mu">Edited 9:20 AM</text></g><g transform="translate(314 62)"><rect class="qctl" width="69" height="102" rx="4"/><rect x="7" y="7" width="55" height="64" rx="2" class="pg"/><rect x="12" y="13" width="26" height="3" rx="1.5" class="gripb"/><rect x="12" y="20" width="42" height="2" rx="1" class="ln"/><path d="M12 36 L 22 22 L 30 30 L 44 14" transform="translate(7 22)" class="bs" style="stroke-width:1.8"/><text x="7" y="83" font-size="6.8" font-weight="600">Lab, week 9</text><text x="7" y="93" font-size="5.6" class="mu">Edited 9:13 AM</text></g></g></svg></div>
-        <div class="txt"><h3>See every page at once.</h3>
-        <p>Click the sidebar's edge to open your notebooks across the whole window.</p></div>
-      </article>
-
-      <article class="feat">
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="A wheel of pages at the left edge of Quill turns from Week 2 to Week 4, and the open page changes with it."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><g class="w0"><text x="190" y="72" font-size="16" font-weight="600">Week 2</text><text x="190" y="85" font-size="7" class="mu">Monday, November 16, 2026</text></g><g class="w1"><text x="190" y="72" font-size="16" font-weight="600">Week 3</text><text x="190" y="85" font-size="7" class="mu">Monday, November 23, 2026</text></g><g class="w2"><text x="190" y="72" font-size="16" font-weight="600">Week 4</text><text x="190" y="85" font-size="7" class="mu">Monday, November 30, 2026</text></g><rect class="ln" x="190" y="100" width="170" height="4" rx="2"/><rect class="ln" x="190" y="110" width="140" height="4" rx="2"/><rect class="ln" x="190" y="120" width="156" height="4" rx="2"/><clipPath id="wclip"><rect y="26" width="400" height="214"/></clipPath><g clip-path="url(#wclip)"><g transform="translate(-50 133)"><circle r="220" class="whl"/><g class="wrot"><g transform="rotate(-46)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><text x="132" y="3.5" font-size="10" font-weight="600">Vectors</text></g><g transform="rotate(-23)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><text x="132" y="3.5" font-size="10" font-weight="600">Week 1</text></g><g transform="rotate(0)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="qaccf w0"/><text x="132" y="3.5" font-size="10" font-weight="600">Week 2</text><text x="132" y="3.5" font-size="10" font-weight="600" class="onacc w0">Week 2</text></g><g transform="rotate(23)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="qaccf w1"/><text x="132" y="3.5" font-size="10" font-weight="600">Week 3</text><text x="132" y="3.5" font-size="10" font-weight="600" class="onacc w1">Week 3</text></g><g transform="rotate(46)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="qaccf w2"/><text x="132" y="3.5" font-size="10" font-weight="600">Week 4</text><text x="132" y="3.5" font-size="10" font-weight="600" class="onacc w2">Week 4</text></g><g transform="rotate(69)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><text x="132" y="3.5" font-size="10" font-weight="600">Labs</text></g><g transform="rotate(92)"><path d="M116.0 -21.5 L208.5 -38.6 A212 212 0 0 1 208.5 38.6 L116.0 21.5 A118 118 0 0 0 116.0 -21.5 Z" class="wdg"/><text x="132" y="3.5" font-size="10" font-weight="600">Review</text></g></g></g></g></svg></div>
-        <div class="txt"><h3>Flip through your pages.</h3>
-        <p>With the sidebar hidden, point at the left edge and scroll.</p></div>
-      </article>
-
-      <article class="feat">
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, the arrow beside New page, then Import PDF opens the page picker. Typing 1-2, 4 in the pages box selects three of five pages, ready to import."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><text x="54" y="16.5" font-size="7" class="mu">Week 4</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><rect class="qmenu qside" x="4" y="27" width="124" height="209" rx="5"/>
+        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Importing a PDF into Quill and picking pages 1, 2 and 4, then exporting a page as a PDF and as Markdown."><g class="ioa"><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><text x="54" y="16.5" font-size="7" class="mu">Week 4</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><rect class="qmenu qside" x="4" y="27" width="124" height="209" rx="5"/>
 <use href="#i-Home" x="10" y="34.5" width="9" height="9" class="ic " /><rect class="qctl" x="24" y="32" width="96" height="14" rx="3"/><text x="29" y="41.5" font-size="6" class="mu">Search notes</text><use href="#i-Search" x="110" y="35.5" width="7" height="7" class="ic thin" />
 <g transform="translate(0 -16)"><use href="#i-ChevronDown" x="10" y="75" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="73.5" width="9" height="9" class="ic " /><text x="31" y="80.8" font-size="7.5">Physics</text><use href="#i-ChevronDown" x="19" y="91" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="89.5" width="9" height="9" class="ic " /><text x="40" y="96.8" font-size="7.5">Lectures</text><use href="#i-Page" x="36" y="105.5" width="9" height="9" class="ic " /><text x="49" y="112.8" font-size="7.5">Week 3</text><rect class="qsub" x="6" y="118" width="120" height="16" rx="3"/><rect class="qacc" x="6" y="122.5" width="1.8" height="7" rx=".9"/><use href="#i-Page" x="36" y="121.5" width="9" height="9" class="ic " /><text x="49" y="128.8" font-size="7.5">Week 4</text><use href="#i-Right" x="19" y="139" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="137.5" width="9" height="9" class="ic " /><text x="40" y="144.8" font-size="7.5">Labs</text><use href="#i-Right" x="10" y="155" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="153.5" width="9" height="9" class="ic " /><text x="31" y="160.8" font-size="7.5">Reading</text></g><rect class="qaccf" x="8" y="216" width="92" height="17" rx="3.5"/><use href="#i-Plus" x="15" y="220.5" width="8" height="8" class="ic onacc" /><text x="27" y="227.5" font-size="7.5" class="onacc">New page</text><rect x="84" y="219" width=".8" height="11" class="onaccf" opacity=".4"/><use href="#i-ChevronDown" x="88" y="221.5" width="6" height="6" class="ic onacc" /><rect class="qctl" x="105" y="216" width="20" height="17" rx="3.5"/><use href="#i-Gear" x="110.5" y="220.5" width="9" height="9" class="ic " />
 <text x="152" y="66" font-size="16" font-weight="600">Week 4</text><text x="152" y="79" font-size="7" class="mu">Monday, November 30, 2026  10:05 AM</text>
@@ -641,13 +635,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 <g><rect x="58" y="96" width="48" height="62" rx="2" fill="#fff" stroke="#d5dae1"/><rect x="64" y="104" width="24" height="4" rx="1" fill="#c9ced8"/><rect x="64" y="113" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="64" y="119" width="32" height="2.4" rx="1" fill="#e0e4ea"/><rect x="64" y="125" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="64" y="135" width="20" height="14" rx="1.5" fill="#e8ebf0"/><text x="82" y="170" font-size="7" text-anchor="middle" class="mu">1</text></g><g class="pk"><rect x="55" y="93" width="54" height="68" rx="4" fill="none" class="qaccs" stroke-width="1.6"/><rect x="96" y="95.5" width="9" height="9" rx="2" class="qaccf"/><use href="#i-Check" x="97.5" y="97" width="6" height="6" class="ic onacc" /></g><g><rect x="116" y="96" width="48" height="62" rx="2" fill="#fff" stroke="#d5dae1"/><rect x="122" y="104" width="24" height="4" rx="1" fill="#c9ced8"/><rect x="122" y="113" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="122" y="119" width="32" height="2.4" rx="1" fill="#e0e4ea"/><rect x="122" y="125" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="122" y="135" width="28" height="14" rx="1.5" fill="#e8ebf0"/><text x="140" y="170" font-size="7" text-anchor="middle" class="mu">2</text></g><g class="pk"><rect x="113" y="93" width="54" height="68" rx="4" fill="none" class="qaccs" stroke-width="1.6"/><rect x="154" y="95.5" width="9" height="9" rx="2" class="qaccf"/><use href="#i-Check" x="155.5" y="97" width="6" height="6" class="ic onacc" /></g><g><rect x="174" y="96" width="48" height="62" rx="2" fill="#fff" stroke="#d5dae1"/><rect x="180" y="104" width="24" height="4" rx="1" fill="#c9ced8"/><rect x="180" y="113" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="180" y="119" width="32" height="2.4" rx="1" fill="#e0e4ea"/><rect x="180" y="125" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="180" y="135" width="16" height="14" rx="1.5" fill="#e8ebf0"/><text x="198" y="170" font-size="7" text-anchor="middle" class="mu">3</text></g><g class="pk off"><rect x="171" y="93" width="54" height="68" rx="4" fill="none" class="qaccs" stroke-width="1.6"/><rect x="212" y="95.5" width="9" height="9" rx="2" class="qaccf"/><use href="#i-Check" x="213.5" y="97" width="6" height="6" class="ic onacc" /></g><g><rect x="232" y="96" width="48" height="62" rx="2" fill="#fff" stroke="#d5dae1"/><rect x="238" y="104" width="24" height="4" rx="1" fill="#c9ced8"/><rect x="238" y="113" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="238" y="119" width="32" height="2.4" rx="1" fill="#e0e4ea"/><rect x="238" y="125" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="238" y="135" width="24" height="14" rx="1.5" fill="#e8ebf0"/><text x="256" y="170" font-size="7" text-anchor="middle" class="mu">4</text></g><g class="pk"><rect x="229" y="93" width="54" height="68" rx="4" fill="none" class="qaccs" stroke-width="1.6"/><rect x="270" y="95.5" width="9" height="9" rx="2" class="qaccf"/><use href="#i-Check" x="271.5" y="97" width="6" height="6" class="ic onacc" /></g><g><rect x="290" y="96" width="48" height="62" rx="2" fill="#fff" stroke="#d5dae1"/><rect x="296" y="104" width="24" height="4" rx="1" fill="#c9ced8"/><rect x="296" y="113" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="296" y="119" width="32" height="2.4" rx="1" fill="#e0e4ea"/><rect x="296" y="125" width="36" height="2.4" rx="1" fill="#e0e4ea"/><rect x="296" y="135" width="30" height="14" rx="1.5" fill="#e8ebf0"/><text x="314" y="170" font-size="7" text-anchor="middle" class="mu">5</text></g><g class="pk off"><rect x="287" y="93" width="54" height="68" rx="4" fill="none" class="qaccs" stroke-width="1.6"/><rect x="328" y="95.5" width="9" height="9" rx="2" class="qaccf"/><use href="#i-Check" x="329.5" y="97" width="6" height="6" class="ic onacc" /></g>
 <g class="ibtn"><rect class="qaccf" x="204" y="201" width="74" height="19" rx="3.5"/><text x="241" y="213.3" font-size="7.2" text-anchor="middle" class="onacc st1">Import all pages</text><text x="241" y="213.3" font-size="7.2" text-anchor="middle" class="onacc st2">Import 3 pages</text></g>
 <rect class="qctl" x="282" y="201" width="68" height="19" rx="3.5"/><text x="316" y="213.3" font-size="7.2" text-anchor="middle">Cancel</text>
-</g></svg></div>
-        <div class="txt"><h3>Import PDFs and Markdown.</h3>
-        <p>Pick the PDF pages you need and write on them. Markdown opens as a note you can edit.</p></div>
-      </article>
-
-      <article class="feat">
-        <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, right-clicking a page shows Export page as PDF and Export page as Markdown. Each one makes a file: a typeset PDF and a Markdown file with $$ math."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><text x="54" y="16.5" font-size="7" class="mu">Heat engines</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><rect class="qmenu qside" x="4" y="27" width="142" height="209" rx="5"/><use href="#i-Home" x="10" y="34.5" width="9" height="9" class="ic " /><rect class="qctl" x="24" y="32" width="114" height="14" rx="3"/><text x="29" y="41.5" font-size="6" class="mu">Search notes and handwriting</text><use href="#i-Search" x="128" y="35.5" width="7" height="7" class="ic thin" /><use href="#i-ChevronDown" x="10" y="63" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="61.5" width="9" height="9" class="ic " /><text x="31" y="68.8" font-size="7.5">Physics</text><use href="#i-ChevronDown" x="19" y="79" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="77.5" width="9" height="9" class="ic " /><text x="40" y="84.8" font-size="7.5">Thermodynamics</text><rect class="qsub" x="6" y="90" width="138" height="16" rx="3"/><rect class="qacc" x="6" y="94.5" width="1.8" height="7" rx=".9"/><use href="#i-Page" x="36" y="93.5" width="9" height="9" class="ic " /><text x="49" y="100.8" font-size="7.5">Heat engines</text><use href="#i-Page" x="36" y="109.5" width="9" height="9" class="ic " /><text x="49" y="116.8" font-size="7.5">Entropy</text><use href="#i-Right" x="19" y="127" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="125.5" width="9" height="9" class="ic " /><text x="40" y="132.8" font-size="7.5">Waves</text><use href="#i-Right" x="10" y="143" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="141.5" width="9" height="9" class="ic " /><text x="31" y="148.8" font-size="7.5">Reading</text>
+</g></g><g class="iob"><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><text x="54" y="16.5" font-size="7" class="mu">Heat engines</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><rect class="qmenu qside" x="4" y="27" width="142" height="209" rx="5"/><use href="#i-Home" x="10" y="34.5" width="9" height="9" class="ic " /><rect class="qctl" x="24" y="32" width="114" height="14" rx="3"/><text x="29" y="41.5" font-size="6" class="mu">Search notes and handwriting</text><use href="#i-Search" x="128" y="35.5" width="7" height="7" class="ic thin" /><use href="#i-ChevronDown" x="10" y="63" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="61.5" width="9" height="9" class="ic " /><text x="31" y="68.8" font-size="7.5">Physics</text><use href="#i-ChevronDown" x="19" y="79" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="77.5" width="9" height="9" class="ic " /><text x="40" y="84.8" font-size="7.5">Thermodynamics</text><rect class="qsub" x="6" y="90" width="138" height="16" rx="3"/><rect class="qacc" x="6" y="94.5" width="1.8" height="7" rx=".9"/><use href="#i-Page" x="36" y="93.5" width="9" height="9" class="ic " /><text x="49" y="100.8" font-size="7.5">Heat engines</text><use href="#i-Page" x="36" y="109.5" width="9" height="9" class="ic " /><text x="49" y="116.8" font-size="7.5">Entropy</text><use href="#i-Right" x="19" y="127" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="125.5" width="9" height="9" class="ic " /><text x="40" y="132.8" font-size="7.5">Waves</text><use href="#i-Right" x="10" y="143" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="141.5" width="9" height="9" class="ic " /><text x="31" y="148.8" font-size="7.5">Reading</text>
 <g class="ib1"><rect class="qinfo" x="160" y="34" width="232" height="20" rx="4"/><circle cx="171" cy="44" r="4.5" class="qok"/><use href="#i-Check" x="168" y="41" width="6" height="6" class="ic onok" /><text x="181" y="47" font-size="7">Exported to Heat engines.pdf.</text></g>
 <g class="ib2"><rect class="qinfo" x="160" y="34" width="232" height="20" rx="4"/><circle cx="171" cy="44" r="4.5" class="qok"/><use href="#i-Check" x="168" y="41" width="6" height="6" class="ic onok" /><text x="181" y="47" font-size="7">Exported to Heat engines.md.</text></g>
 <g class="xp"><rect x="238" y="70" width="72" height="96" rx="3" fill="#fff" stroke="#d5dae1"/>
@@ -661,9 +649,9 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 <text class="mono" x="324" y="122" font-size="6"><tspan class="kw">$$</tspan>\eta=1-</text><text class="mono" x="324" y="130" font-size="6">T_c/T_h<tspan class="kw">$$</tspan></text>
 <text class="mono" x="324" y="146" font-size="6">![](images/1.png)</text>
 <text x="354" y="180" text-anchor="middle" font-size="7.5" font-weight="600">.md</text></g>
-<g class="ctx"><rect class="qmenu" x="96" y="98" width="128" height="120" rx="6"/><text x="108" y="114.3" font-size="7.5">Rename</text><text x="108" y="132.3" font-size="7.5">Open file location</text><rect class="qdiv" x="96" y="142" width="128" height=".7"/><rect class="qsub h1" x="99" y="146" width="122" height="17" rx="3"/><text x="108" y="157.3" font-size="7.5">Export page as PDF…</text><rect class="qsub h2" x="99" y="164" width="122" height="17" rx="3"/><text x="108" y="175.3" font-size="7.5">Export page as Markdown…</text><rect class="qdiv" x="96" y="185" width="128" height=".7"/><text x="108" y="200.3" font-size="7.5">Delete page</text></g></svg></div>
-        <div class="txt"><h3>Export to PDF or Markdown.</h3>
-        <p>PDFs keep your ink sharp. Markdown keeps headings, code and math.</p></div>
+<g class="ctx"><rect class="qmenu" x="96" y="98" width="128" height="120" rx="6"/><text x="108" y="114.3" font-size="7.5">Rename</text><text x="108" y="132.3" font-size="7.5">Open file location</text><rect class="qdiv" x="96" y="142" width="128" height=".7"/><rect class="qsub h1" x="99" y="146" width="122" height="17" rx="3"/><text x="108" y="157.3" font-size="7.5">Export page as PDF…</text><rect class="qsub h2" x="99" y="164" width="122" height="17" rx="3"/><text x="108" y="175.3" font-size="7.5">Export page as Markdown…</text><rect class="qdiv" x="96" y="185" width="128" height=".7"/><text x="108" y="200.3" font-size="7.5">Delete page</text></g></g></svg></div>
+        <div class="txt"><h3>Import and export PDFs and Markdown.</h3>
+        <p>Import just the PDF pages you need. Export sharp PDFs, or Markdown with your headings and math.</p></div>
       </article>
 
       <article class="feat">
@@ -746,21 +734,31 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
         <p>Every feature and update, with no subscription. Open source.</p></div>
       </article>
 
-    </div>
+    </div><div class="press" aria-hidden="true"><i></i></div></div></div>
   </div>
 </section>
 
 <section class="band dl" id="download">
   <div class="wrap">
     <div>
-      <h2>Download Quill.</h2>
-      <p>For Windows 10 1809 or later.</p>
-      <div class="cta">
-        <a class="btn" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Intel / AMD</a>
-        <a class="btn ghost" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe">ARM64 (Snapdragon)</a>
+      <div class="onpc">
+        <h2>Download Quill.</h2>
+        <p>For Windows 10 1809 or later.</p>
+        <div class="cta">
+          <a class="btn" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Intel / AMD</a>
+          <a class="btn ghost" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe">ARM64 (Snapdragon)</a>
+        </div>
+        <small id="dlversion" hidden></small>
+        <small>Windows warns about unsigned apps the first time you run one. Choose More info, then Run anyway. Zip files and checksums are on the <a href="https://github.com/basic-cc/quill/releases/latest">release page</a>.</small>
       </div>
-      <small id="dlversion" hidden></small>
-      <small>Windows warns about unsigned apps the first time you run one. Choose More info, then Run anyway. Zip files and checksums are on the <a href="https://github.com/basic-cc/quill/releases/latest">release page</a>.</small>
+      <div class="onphone">
+        <h2>Download it on your computer.</h2>
+        <p>Quill is a Windows app, so it can't be installed on this device. Send yourself the link, then open it on your PC.</p>
+        <div class="cta">
+          <button class="btn" type="button" data-send>Send to my computer</button>
+        </div>
+        <small>Or type <b>basic-cc.github.io/quill</b> into your PC's browser.</small>
+      </div>
     </div>
   </div>
 </section>
@@ -796,6 +794,98 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
   });
   flow(); document.fonts?.ready.then(flow);
   document.querySelectorAll('.anim').forEach(el => play.observe(el));
+
+  // phones: share the link (mail, messages, AirDrop), or copy it where sharing isn't available
+  const link = 'https://basic-cc.github.io/quill/';
+  document.querySelectorAll('[data-send]').forEach(button => button.addEventListener('click', async () => {
+    try {
+      if (navigator.share) return await navigator.share({ title: 'Quill for Windows', url: link });
+      await navigator.clipboard.writeText(link);
+      button.textContent = 'Link copied';
+    } catch (error) {
+      if (error.name !== 'AbortError') button.textContent = 'Type basic-cc.github.io/quill';   // AbortError: the share sheet was closed
+    }
+  }));
+
+  // scroll focus: a row of cards holds while you push, then hands over to the next row
+  const feats = document.querySelector('.feats'), view = feats.querySelector('.view'), grid = feats.querySelector('.grid');
+  const press = feats.querySelector('.press'), bar = press.firstElementChild, cards = [...feats.querySelectorAll('.feat')];
+  const still = matchMedia('(prefers-reduced-motion: reduce)'), NAV = 60, VEIL = 0.62;
+  let rows = [], start = 0, hold = 0;   // each row: its cards, the grid offset that shows it, and how far the page scrolls to reach it
+  const measure = () => {
+    feats.classList.toggle('focus', !still.matches);
+    view.style.height = 'calc(100lvh - 60px)';   // phones hide their address bar while scrolling
+    const room = view.offsetHeight, small = document.documentElement.clientHeight - NAV;
+    view.style.height = '';
+    rows = [];
+    for (const card of cards) {
+      if (rows.at(-1)?.top !== card.offsetTop) rows.push({ top: card.offsetTop, height: card.offsetHeight, cards: [] });
+      rows.at(-1).cards.push(card);
+    }
+    const full = grid.offsetHeight;
+    if (still.matches || rows.length < 2 || rows.some(row => row.height > small - 24)) {   // too short a window to hold a whole row
+      feats.classList.remove('focus'); rows = [];
+      feats.style.height = '';
+      grid.style.transform = '';
+      cards.forEach(card => { card.style.transform = ''; });
+      return;
+    }
+    const height = Math.min(room, full), first = rows[0].top;
+    hold = room * 0.35;
+    let at = 0;
+    rows.forEach((row, i) => {
+      row.shift = Math.min(full - height, Math.max(0, row.top - first + 20 - (height - row.height) / 2));
+      if (i) at += hold + Math.max(120, row.shift - rows[i - 1].shift);
+      row.at = at;
+    });
+    view.style.height = height + 'px';
+    feats.style.height = height + at + 'px';
+    start = feats.getBoundingClientRect().top + scrollY - NAV;
+  };
+  const paint = () => {
+    if (!rows.length) return;
+    const y = scrollY - start;
+    let i = rows.findLastIndex(row => y >= row.at);
+    if (i < 0) i = 0;
+    const row = rows[i], next = rows[i + 1], into = Math.max(0, y - row.at);
+    const p = next ? Math.min(1, into / hold) : 0;                                      // how hard you've pushed
+    const t = next ? Math.max(0, (into - hold) / (next.at - row.at - hold)) : 0;        // how far the hand-over has got
+    const give = 1 - (1 - p) ** 2;                                                      // resistance: quick give, then firm
+    const shift = next ? row.shift + (next.shift - row.shift) * t : row.shift;
+    grid.style.transform = `translateY(${-shift}px)`;
+    rows.forEach((r, k) => {
+      const veil = k === i ? give * 0.25 + t * (VEIL - 0.25) : k === i + 1 ? VEIL - give * 0.25 - t * (VEIL - 0.25) : VEIL;
+      const move = k === i && p ? `translateY(${-give * 26 * (1 - t)}px) scale(${1 - give * 0.03 * (1 - t)})` : '';
+      const on = k === (t > 0.5 ? i + 1 : i);
+      r.cards.forEach(card => { card.style.setProperty('--veil', veil.toFixed(3)); card.style.transform = move; card.classList.toggle('on', on); });
+    });
+    press.style.opacity = p > 0.02 && t < 0.5 ? 1 : 0;
+    bar.style.transform = `scaleX(${p})`;
+  };
+  // when scrolling stops: past the threshold, move on; short of it, spring back
+  let ticking = false, idle = 0, lastY = scrollY, down = true, touching = false;
+  const settle = () => {
+    if (!rows.length || touching) return;
+    const y = scrollY - start, i = rows.findLastIndex(row => y >= row.at), row = rows[i], next = rows[i + 1];
+    if (i < 0 || !next || y - row.at < 1 || next.at - y < 1) return;
+    const p = (y - row.at) / hold;
+    scrollTo({ top: Math.round(start + (p >= 1 ? (down ? next : row) : p >= 0.4 && down ? next : row).at), behavior: 'smooth' });
+  };
+  const rest = () => { clearTimeout(idle); idle = setTimeout(settle, 140); };
+  addEventListener('scroll', () => {
+    if (scrollY !== lastY) down = scrollY > lastY;
+    lastY = scrollY;
+    if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; paint(); }); }
+    rest();
+  }, { passive: true });
+  addEventListener('touchstart', () => { touching = true; }, { passive: true });
+  for (const end of ['touchend', 'touchcancel']) addEventListener(end, event => { touching = event.touches.length > 0; rest(); }, { passive: true });
+  const refit = () => { measure(); paint(); };
+  let queued = 0;
+  const sized = new ResizeObserver(() => { cancelAnimationFrame(queued); queued = requestAnimationFrame(refit); });
+  [document.documentElement, document.querySelector('.hero'), document.getElementById('release'), ...cards].forEach(el => sized.observe(el));
+  still.addEventListener('change', refit);
+  refit();
 }
 </script>
 <script>
