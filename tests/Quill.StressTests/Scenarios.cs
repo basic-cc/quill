@@ -769,8 +769,8 @@ public sealed class Scenarios(StressRun run)
             var settings = run.Session.WaitFor(cf => cf.ByAutomationId("SettingsButton"), wait, "the Settings button");
             Ui.Invoke(settings);
             Thread.Sleep(800);
-            var toggle = run.Session.WaitFor(cf => cf.ByName("Title and date in the top left corner").And(cf.ByControlType(ControlType.Button)), wait, "the title's setting");
-            if ((toggle.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On) != corner) toggle.Patterns.Toggle.Pattern.Toggle();
+            var toggle = run.Session.WaitFor(cf => cf.ByName("Show title and date on page").And(cf.ByControlType(ControlType.Button)), wait, "the title's setting");
+            if ((toggle.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On) == corner) toggle.Patterns.Toggle.Pattern.Toggle();
             Thread.Sleep(400);
             run.Screenshot($"title-setting-{(corner ? "corner" : "page")}-r{run.Round}");
             Ui.Invoke(settings);
