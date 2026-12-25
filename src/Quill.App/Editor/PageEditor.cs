@@ -1780,6 +1780,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         _blockPlaces = null;
         _blocksMoved = true;
+        if (_batching) return;
         UpdateCombineBars();
         var counters = new int[8];
         foreach (var v in _views)
@@ -1807,8 +1808,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private sealed record TextSelection(TextBlockView First, int Start, TextBlockView Last, int End);
 
     /// <summary>What deleting a selection across blocks changed, for Ctrl+Z.</summary>
-    private sealed record TextJoin(Block First, string Text, List<Quill.Core.Text.TextSpan> Spans,
-        List<(Block Block, bool JoinNext)> Joins, List<(int Offset, Block Block)> Removed);
+    private sealed record TextJoin(Block First, string Joined, string Text, List<Quill.Core.Text.TextSpan> Spans,
+        List<(Block Block, bool JoinNext)> Joins, List<(int Offset, TextBlockView View)> Removed);
 
     private TextBlockView? _dragText;   // the text box a mouse or pen drag started in
     private int _dragTextAnchor;        // where in it
@@ -2018,22 +2019,24 @@ public sealed class PageEditor : Grid, IBlockHost
         var fb = first.Block;
         var lb = last.Block;
         var joins = _views.Skip(r.Start.Block).Take(r.End.Block - r.Start.Block + 1).Select(v => (v.Block, v.Block.JoinNext)).ToList();
-        var removed = new List<(int Offset, Block Block)>();
+        var removed = new List<(int Offset, TextBlockView View)>();
         for (int i = r.Start.Block + 1; i <= r.End.Block; i++)
-            if (_views[i] is TextBlockView t) removed.Add((i - r.Start.Block, t.Block));
-        var undo = new TextJoin(fb, fb.Text, fb.Spans.ToList(), joins, removed);
-
+            if (_views[i] is TextBlockView t) removed.Add((i - r.Start.Block, t));
         var (text, spans) = Quill.Core.Text.CrossBlockSelection.Join(fb.Text, fb.Spans, fb.IsRich, lb.Text, lb.Spans, lb.IsRich, r.End.Offset);
+        var undo = new TextJoin(fb, text, fb.Text, fb.Spans.ToList(), joins, removed);
         var selStart = r.Start.Offset;
         var selEnd = fb.Text.Length;
         ClearTextSelection();
-        foreach (var (_, b) in removed) if (ViewFor(b) is { } v) RemoveBlock(v);
+        Batch(() => { foreach (var (_, v) in removed) RemoveBlock(v); });
         first.SetText(text, spans);
         _lastJoin = undo;
         first.SelectRange(selStart, selEnd);
         MarkDirty();
         return first;
     }
+
+    public string? JoinedText(TextBlockView view) =>
+        _lastJoin is { } j && ReferenceEquals(view.Block, j.First) ? j.Joined : null;
 
     public bool UndoTextJoin(TextBlockView view)
     {
@@ -2043,7 +2046,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _lastJoin = null;
         ClearTextSelection();
         view.SetText(j.Text, j.Spans);
-        foreach (var (offset, block) in j.Removed) InsertBlockAt(at + offset, block);
+        // The same text boxes go back in: making a new one for every line made undo slow on a long page.
+        Batch(() => { foreach (var (offset, v) in j.Removed) InsertViewAt(at + offset, v); });
         foreach (var (block, joinNext) in j.Joins) block.JoinNext = joinNext;
         MarkDirty();
         view.SelectRange(j.Text.Length, j.Text.Length);
@@ -2060,11 +2064,28 @@ public sealed class PageEditor : Grid, IBlockHost
         index = Math.Clamp(index, 0, _views.Count);
         block.PageId = _page?.Id ?? "";
         var view = CreateView(block);
+        InsertViewAt(index, view);
+        return view;
+    }
+
+    private void InsertViewAt(int index, IBlockView view)
+    {
+        index = Math.Clamp(index, 0, _views.Count);
         _views.Insert(index, view);
         _blocksPanel.Children.Insert(index, view.Element);
         Renumber();
         MarkDirty();
-        return view;
+    }
+
+    private bool _batching;
+
+    /// <summary>Adds or removes many blocks, going over the whole page once at the end instead of after each one.</summary>
+    private void Batch(Action change)
+    {
+        _batching = true;
+        try { change(); }
+        finally { _batching = false; }
+        Renumber();
     }
 
     private void RemoveBlock(IBlockView view)

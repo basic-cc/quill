@@ -4,14 +4,17 @@ using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
+using Quill.Core;
+using Quill.Core.Ink;
 using Quill.Core.Model;
+using Quill.Core.Text;
 
 namespace Quill.StressTests;
 
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, title, navigate, text-size, export-pdf, page-dividers, page-view, page-view-stress, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// undo-after-typing, select-all-undo, title, navigate, text-size, export-pdf, page-dividers, page-view, page-view-stress, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -35,6 +38,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("slash-menu", SlashMenu);
         run.Step("delete-blank-line", DeleteBlankLine);
         run.Step("undo-after-typing", UndoAfterTyping);
+        run.Step("select-all-undo", SelectAllUndo);
         run.Step("title", Title);
         run.Step("navigate", Navigate);
         run.Step("text-size", TextSize);
@@ -565,6 +569,100 @@ public sealed class Scenarios(StressRun run)
         if (page is null || !Right(page))
             throw new StressFailure($"Undoing a stroke changed other blocks. Expected 1 drawing with 1 stroke and \"{expected}\"; the page has " +
                 (page is null ? "gone." : $"{page.Blocks.Count(b => b.Type == BlockType.Ink)} drawing(s) with {LibraryProbe.InkStrokes(page)} stroke(s) and \"{Lines(page)}\"."));
+    }
+
+    /// <summary>
+    /// Everything on a page selected, then deleted, cut or typed over: Ctrl+Z brings back every line as it was, with its
+    /// formatting and list number, around the drawings (which stay).
+    /// </summary>
+    private void SelectAllUndo()
+    {
+        var title = $"Select all {run.Round}-{run.Rng.Next(1000, 9999)}";
+        if (!run.Close()) throw new StressFailure("Quill didn't close within 30 s of being asked to (it was killed).");
+        using (var library = new Library(run.Options.Data!, Path.Combine(run.Options.Data!, Library.HiddenFolderName, "cache"), legacyPath: run.Options.Data!))
+        {
+            var section = library.Store.GetNotebooks().SelectMany(n => library.Store.GetSections(n.Id))
+                .First(f => library.Store.GetPages(f.Id).Any(p => p.DisplayTitle == Ui.WelcomeTitle));
+            var made = new Page { SectionId = section.Id, Title = title };
+            var bold = new TextStyle { Bold = true, Color = 0xFFD93025 };
+            for (var i = 0; i < 5; i++)
+            {
+                var ink = new Block { Type = BlockType.Ink, Height = 90 };
+                var stroke = new Stroke();
+                for (var k = 0; k < 30; k++) stroke.Points.Add(new StrokePoint(60 + k * 8, 45 + 20 * MathF.Sin(k / 4f), 0.5f));
+                ink.Strokes.Add(stroke);
+                made.Blocks.AddRange(new[]
+                {
+                    new Block { Type = BlockType.Heading2, Text = $"Part {i + 1}" },
+                    new Block { Text = "Some bold words and a big one", Spans = { new TextSpan(5, 10, bold), new TextSpan(26, 3, new TextStyle { Size = 20, Italic = true }) } },
+                    new Block { Type = BlockType.Numbered, Text = "first step" },
+                    new Block { Type = BlockType.Numbered, Text = "a smaller step", Indent = 1 },
+                    new Block { Type = BlockType.Numbered, Text = "second step" },
+                    ink,
+                    new Block { Type = BlockType.Checklist, Text = "done already", Checked = true },
+                    new Block { Type = BlockType.Quote, Text = "In the middle", Align = TextAlign.Center },
+                    new Block { Type = BlockType.Code, Text = "for (;;)\n{\n}" },
+                });
+            }
+            library.Store.SavePage(made);
+        }
+        run.Launch();
+        Ui.OpenPage(run, title);
+        run.CreatedPages.Add(title);
+        Thread.Sleep(1500);
+
+        static string Saved(Page p) => string.Join("\n", p.Blocks.Select(b =>
+            $"{b.Type} {b.Indent} {b.Checked} {b.Align} {b.LineSpacing} {b.JoinNext} [{b.Text}] {string.Join(" ", b.Spans)} {b.Strokes.Count} stroke(s)"));
+        // What's on screen: each text box's text and height, and the list numbers beside them, in the page's order.
+        string Shown() => string.Join("\n", run.Session.FindAll(cf => cf.ByAutomationId("PageScroll"))[0]
+            .FindAllDescendants(cf => cf.ByAutomationId("TextBlock").Or(cf.ByControlType(ControlType.Text)))
+            .Select(e => e.SafeId() == "TextBlock" ? $"[{Ui.GetText(e)}] {e.BoundingRectangle.Height} px" : e.SafeName())
+            .Where(t => t.StartsWith('[') || (t.EndsWith('.') && t.Length < 4)));
+
+        var before = Saved(SavedPage(title));
+        var shownBefore = Shown();
+        SetWindowsTheme(light: false);
+        Thread.Sleep(1500);
+        SetWindowsTheme(light: true);
+        Thread.Sleep(4000); // past the save
+        if (Saved(SavedPage(title)) is var recoloured && recoloured != before)
+            throw new StressFailure($"Switching Windows between light and dark changed the page. Before:\n{before}\nAfter:\n{recoloured}");
+        foreach (var (what, act, presses) in new (string, Action, int)[]
+        {
+            ("deleting", () => QuillSession.Press(VirtualKeyShort.BACK), 1),
+            ("cutting", () => QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_X), 1),
+            ("typing over", () => QuillSession.Press(VirtualKeyShort.KEY_H), 1),
+            ("deleting again", () => QuillSession.Press(VirtualKeyShort.DELETE), 1),
+        })
+        {
+            Ui.ScrollTo(run, 0);
+            Ui.FocusEnd(run.Session.VisibleTextBlocks()[0]);
+            QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+            Thread.Sleep(300);
+            act();
+            var gone = LibraryProbe.WaitForPage(run.Options.Data!, title, p => p.Blocks.Count == 6, SaveWait);
+            if (gone?.Blocks.Count != 6 || LibraryProbe.InkStrokes(gone) != 5)
+                throw new StressFailure($"After {what} everything, the page should have one line and its 5 drawings; it has {gone?.Blocks.Count} blocks.");
+            if (what == "deleting") SetWindowsTheme(light: false); // recolours the first line, which is one more step in its undo
+            for (var i = 0; i < presses; i++) { QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z); Thread.Sleep(300); }
+            var back = LibraryProbe.WaitForPage(run.Options.Data!, title, p => Saved(p) == before, SaveWait);
+            if (back is null || Saved(back) != before)
+                throw new StressFailure($"Ctrl+Z after {what} everything didn't bring the page back. Before:\n{before}\nAfter:\n{(back is null ? "gone" : Saved(back))}");
+            Ui.ScrollTo(run, 0);
+            Thread.Sleep(500);
+            var shown = Shown();
+            if (shown != shownBefore) throw new StressFailure($"Ctrl+Z after {what} everything brought the page back looking different. Before:\n{shownBefore}\nAfter:\n{shown}");
+        }
+        SetWindowsTheme(light: true);
+        run.Screenshot("select-all-undo");
+    }
+
+    /// <summary>Switches Windows' app theme, which Quill follows, as Settings > Personalization > Colors does.</summary>
+    private static void SetWindowsTheme(bool light)
+    {
+        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", light ? 1 : 0);
+        Native.SettingChanged("ImmersiveColorSet");
+        Thread.Sleep(1000);
     }
 
     /// <summary>Titles keep their full width when switching pages, and the title bar follows the open page.</summary>
