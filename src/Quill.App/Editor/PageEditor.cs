@@ -38,11 +38,15 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private readonly ScrollViewer _scroll;
     private readonly Grid _column;
-    /// <summary>Page view: the sheet of paper behind the column (see <see cref="ApplyPageLayout"/>).</summary>
-    private readonly Border _sheet;
+    /// <summary>Page view: the sheets of paper behind the column, one per page (see <see cref="DrawSheets"/>).</summary>
+    private readonly Canvas _sheets = new() { IsHitTestVisible = false };
+    private bool _sheetsShown;
+    /// <summary>Page view: the writing area the pen started on. The stroke ends at its edge (no ink across two sheets).</summary>
+    private (double Top, double Bottom)? _strokeBand;
+    private bool _strokeCut;
     private bool _paged;
     private Brush? _pagelessBackground;
-    private readonly StackPanel _blocksPanel;
+    private readonly PagedBlocksPanel _blocksPanel;
     private readonly TextBox _title;
     /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
     private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
@@ -320,7 +324,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _titleEditButton.HorizontalAlignment = HorizontalAlignment.Left;
 
         _dateLine = new TextBlock { Margin = new Thickness(32, 0, 0, 16), Foreground = Palette.TextSecondary, FontSize = 12 };
-        _blocksPanel = new StackPanel { Spacing = 0 };
+        _blocksPanel = new PagedBlocksPanel
+        {
+            KeepsWithNext = el => el is TextBlockView { Block.Type: BlockType.Title or BlockType.Subtitle or BlockType.Heading1 or BlockType.Heading2 or BlockType.Heading3 },
+        };
+        _blocksPanel.PagesChanged += DrawSheets;
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
         _blocksPanel.LayoutUpdated += (_, _) =>
         {
@@ -328,6 +336,9 @@ public sealed class PageEditor : Grid, IBlockHost
             ReconcileInk();
         };
         _blocksPanel.SizeChanged += (_, _) => { _blockPlaces = null; QueuePlaceDividers(); };
+        // Page view: the panel needs to know where it starts on the first sheet (under the title and date).
+        _blocksPanel.LayoutUpdated += (_, _) => _blocksPanel.OriginY = _blocksPanel.ActualOffset.Y;
+        _blocksPanel.SizeChanged += (_, _) => { if (_paged) DrawSheets(); };
         _bottomSpacer = new Border { Height = SpacerHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _bottomSpacer.Tapped += (_, _) => FocusEndOfPage();
 
@@ -352,17 +363,9 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // Centred (but at least viewport-wide) so that when zoomed out below 100% the page shrinks into the middle
         // instead of hugging the left edge.
-        _sheet = new Border
-        {
-            Width = PageLayout.SheetWidth, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
-            MinHeight = PageLayout.SheetMarginTop + PageLayout.LetterHeight + PageLayout.SheetMarginBottom,
-            Margin = new Thickness(0, SheetGap, 0, SheetGap), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
-            Background = Palette.Get("PageSheet"), BorderBrush = Palette.Get("PageSheetStroke"),
-            Visibility = Visibility.Collapsed, IsHitTestVisible = false,
-        };
         _scrollContent = new Grid
         {
-            Children = { _sheet, _column }, Padding = new Thickness(16, 0, 16, 0),
+            Children = { _column }, Padding = new Thickness(16, 0, 16, 0),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
         };
         _scroll = new ScrollViewer
@@ -419,6 +422,9 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         _overlay.RegionsInvalidated += OnOverlayRegions;
         // Over the blocks (a divider can cross a drawing area) but under ink written over text.
+        Canvas.SetZIndex(_sheets, -1);
+        _column.Children.Add(_sheets);
+        SetRowSpan(_sheets, 4);
         Canvas.SetZIndex(_dividerLayer, 9);
         _column.Children.Add(_dividerLayer);
         SetRowSpan(_dividerLayer, 4);
@@ -847,10 +853,10 @@ public sealed class PageEditor : Grid, IBlockHost
         SyncPageDividers();
     }
 
-    /// <summary>Page breaks show when the dividers are switched on, and always in page view (one set of lines, not two).</summary>
+    /// <summary>Page breaks show when the dividers are switched on, in pageless only: page view has real sheets instead.</summary>
     private void SyncPageDividers(bool update = true)
     {
-        var want = Tools.ShowPageDividers || _paged;
+        var want = Tools.ShowPageDividers && !_paged;
         if (_dividersShown == want) return;
         _dividersShown = want;
         if (update) UpdatePageDividers();
@@ -1036,7 +1042,11 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             var zoom = Math.Max(0.01, _scroll.ZoomFactor);
             var scrolled = _scroll.ScrollableHeight > 0 ? _scroll.VerticalOffset / _scroll.ScrollableHeight : 0;
-            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled, _dividerYs);
+            // Page view: the sheets are the pages, so a page starts halfway across the gap above its sheet.
+            var breaks = _paged && _blocksPanel.Pages.Count > 0
+                ? _blocksPanel.Pages.Skip(1).Select(p => p.Top - PagedBlocksPanel.SheetInterval / 2).ToList()
+                : _dividerYs;
+            return PageLayout.PageAt(blocks, _scroll.VerticalOffset / zoom - _column.ActualOffset.Y, _scroll.ViewportHeight / zoom, scrolled, breaks);
         }
     }
 
@@ -1345,7 +1355,7 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private InkBlockView NewInkView(Block b)
     {
-        var v = new InkBlockView(b, this);
+        var v = new InkBlockView(b, this) { RoomOnPage = RoomOnPage };
         v.ClearRequested += ClearInk;
         v.TrimRequested += TrimInk;
         v.DeleteRequested += DeleteInk;
@@ -2752,8 +2762,18 @@ public sealed class PageEditor : Grid, IBlockHost
             _shapeStart = p;
             _live.Add(p);
         }
+        else if (_paged && PageBandAt(p.Y) is null)
+        {
+            // Page view: between sheets or on a margin. Nothing to write on.
+            _gesture = Gesture.None;
+            _inputLayer.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            return;
+        }
         else
         {
+            _strokeBand = PageBandAt(p.Y);
+            _strokeCut = false;
             ClearSelection();
             _liveStroke = Tools.NewStroke();
             _liveAdaptive = !StartsOnLightBackground(p);
@@ -3200,6 +3220,8 @@ public sealed class PageEditor : Grid, IBlockHost
             {
                 case Gesture.Stroke:
                     {
+                        if (_strokeCut) break;
+                        if (_strokeBand is { } band && (p.Y < band.Top || p.Y > band.Bottom)) { _strokeCut = true; break; }
                         var last = _live[^1];
                         if ((p.X - last.X) * (p.X - last.X) + (p.Y - last.Y) * (p.Y - last.Y) >= 0.25f) _live.Add(p);
                         break;
@@ -3230,6 +3252,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 {
                     _live.Clear();
                     float ex = cp.X, ey = cp.Y;
+                    if (_strokeBand is { } shapeBand) ey = (float)Math.Clamp(ey, shapeBand.Top, shapeBand.Bottom);
                     // Lines and arrows snap to horizontal, vertical or 45° when drawn close to one.
                     if (_shapeKind is ShapeKind.Line or ShapeKind.Arrow)
                         (ex, ey) = InkGeometry.SnapLineEnd(_shapeStart.X, _shapeStart.Y, ex, ey);
@@ -3867,10 +3890,19 @@ public sealed class PageEditor : Grid, IBlockHost
                     newTop = r.Bottom + 4;
                 }
             }
+            // Page view: the stroke is on a later sheet than the block above it, so the new area starts that sheet.
+            var band = PageBandAt(start.Y);
+            if (band is { } b0 && newTop < b0.Top) newTop = b0.Top + 4;
             var block = new Block { Type = BlockType.Ink };
             float shift = 0;
             if (bounds.Y < newTop + 8) shift = (float)(newTop + 12 - bounds.Y); // started on text: nudge it into the new area
             block.Height = Math.Max(220, bounds.Bottom + shift - newTop + 160);
+            if (band is { } b1)
+            {
+                // ...and ends on it: as tall as the room left, or the whole area would move to the next sheet.
+                shift = (float)Math.Min(shift, Math.Max(0, b1.Bottom - 8 - bounds.Bottom));
+                block.Height = Math.Max(80, Math.Min(block.Height, b1.Bottom - newTop - 4));
+            }
             target = (InkBlockView)InsertBlockAt(insertAt, block);
             originX = 0;
             originY = (float)newTop - shift;
@@ -4637,23 +4669,6 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         if (_dividers.Count == 0) return;
         double left, right, labelRight;
-        if (_paged)
-        {
-            // Page view: across the sheet only, with the number in its right margin.
-            left = -PageLayout.SheetMarginX + 1;
-            right = PageLayout.ContentWidth + PageLayout.SheetMarginX - 1;
-            if (Math.Abs(left - _dividerSpan.Left) < 0.5 && Math.Abs(right - _dividerSpan.Right) < 0.5) return;
-            _dividerSpan = (left, right);
-            foreach (var (line, label) in _dividers)
-            {
-                Canvas.SetLeft(line, left);
-                line.X2 = right - left;
-                label.Background = null; // on the paper's margin, clear of the text
-                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Canvas.SetLeft(label, right - 4 - label.DesiredSize.Width);
-            }
-            return;
-        }
         try
         {
             var column = _column.TransformToVisual(_scroll).TransformPoint(new Point(0, 0)).X;
@@ -4682,9 +4697,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
     // =====================================================================================  page view
 
-    /// <summary>Space between the edge of the desk and the sheet in page view.</summary>
-    private const double SheetGap = 24;
-
     /// <summary>Settings key for the layout of notes whose … menu hasn't picked one: "page" or "pageless".</summary>
     public const string PagedSetting = "page.layout";
 
@@ -4698,8 +4710,11 @@ public sealed class PageEditor : Grid, IBlockHost
         ApplyPageLayout();
     }
 
-    /// <summary>The … menu's Layout choice, for this note only. Saved in its file, so it travels with the note.</summary>
-    private void SetPagePaged(bool paged)
+    /// <summary>
+    /// The sidebar's "Switch to paged / pageless (This document only)" for the open note. Saved in its file, so it
+    /// travels with the note.
+    /// </summary>
+    public void SetPagePaged(bool? paged)
     {
         if (_page is not null && _page.Paged != paged)
         {
@@ -4710,21 +4725,94 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>
-    /// Shows the open note on a sheet of paper (page view) or as one continuous canvas (pageless). Only the
-    /// surroundings change: the column keeps its width, so text wraps the same and ink stays where it was written.
-    /// Page view shows the page dividers, across the sheet.
+    /// Shows the open note on separate sheets of paper (page view) or as one continuous canvas (pageless). The column
+    /// keeps its width, so text wraps the same; in page view a block that doesn't fit on a sheet moves to the next one.
     /// </summary>
     private void ApplyPageLayout(bool updateDividers = true)
     {
         _paged = _page is not null && (_page.Paged ?? DefaultPaged);
-        _sheet.Visibility = _paged ? Visibility.Visible : Visibility.Collapsed;
+        _blocksPanel.Paged = _paged;
         _scroll.Background = _paged ? Palette.Get("PageDesk") : _pagelessBackground;
         _column.Margin = _paged
-            ? new Thickness(0, SheetGap + PageLayout.SheetMarginTop, 0, SheetGap + PageLayout.SheetMarginBottom)
+            ? new Thickness(0, PageLayout.SheetGap + PageLayout.SheetMarginTop, 0, PageLayout.SheetGap + PageLayout.SheetMarginBottom)
             : new Thickness(0);
         _dividerSpan = default;
         SyncPageDividers(updateDividers);
         FitDividersToWindow();
+        DrawSheets();
+        _blockPlaces = null;
+        PageInfoChanged?.Invoke();
+    }
+
+    /// <summary>Page view: the writing area (column coordinates) of the sheet at column y, or null in a gap or margin.</summary>
+    private (double Top, double Bottom)? PageBandAt(double y)
+    {
+        if (!_paged) return null;
+        var i = _blocksPanel.PageAt(y);
+        if (i < 0) return null;
+        var band = _blocksPanel.Pages[i];
+        return y >= band.Top && y <= band.Bottom ? band : null;
+    }
+
+    /// <summary>Page view: the tallest a drawing area can grow and still end on its sheet.</summary>
+    private double RoomOnPage(InkBlockView view)
+    {
+        if (!_paged || !view.IsLoaded) return double.PositiveInfinity;
+        try
+        {
+            var r = BoundsInColumn(view);
+            var i = _blocksPanel.PageAt(r.Top + 1);
+            if (i < 0) return double.PositiveInfinity;
+            return Math.Max(80, _blocksPanel.Pages[i].Bottom - r.Top - view.Margin.Bottom);
+        }
+        catch { return double.PositiveInfinity; }
+    }
+
+    /// <summary>
+    /// Page view: one sheet of paper per page, behind the column, with the desk showing between them. The last sheet
+    /// runs to the end of the column, so there's always room to write under the note.
+    /// </summary>
+    private void DrawSheets()
+    {
+        var pages = _paged ? _blocksPanel.Pages : Array.Empty<(double Top, double Bottom)>();
+        while (_sheets.Children.Count > pages.Count) _sheets.Children.RemoveAt(_sheets.Children.Count - 1);
+        while (_sheets.Children.Count < pages.Count)
+            _sheets.Children.Add(new Border
+            {
+                Width = PageLayout.SheetWidth, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
+                Background = Palette.Get("PageSheet"), BorderBrush = Palette.Get("PageSheetStroke"),
+                // The page number, small in the bottom margin, as on a printed page.
+                Child = new TextBlock
+                {
+                    Text = $"Page {_sheets.Children.Count + 1}", FontSize = 11, Foreground = Palette.TextSecondary, Opacity = 0.8,
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, PageLayout.SheetMarginX - 4, (PageLayout.SheetMarginBottom - 15) / 2),
+                },
+            });
+        if (pages.Count == 0)
+        {
+            if (_sheetsShown) _bottomSpacer.Height = SpacerHeight;
+            _sheetsShown = false;
+            return;
+        }
+        _sheetsShown = true;
+        // The canvas sits inside the column's padding; the pages are in column coordinates.
+        var offset = _sheets.ActualOffset.Y;
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var (top, bottom) = pages[i];
+            var sheet = (Border)_sheets.Children[i];
+            Canvas.SetLeft(sheet, -PageLayout.SheetMarginX);
+            Canvas.SetTop(sheet, top - PageLayout.SheetMarginTop - offset);
+            sheet.Height = bottom - top + PageLayout.SheetMarginTop + PageLayout.SheetMarginBottom;
+        }
+        // The space under the last block fills the rest of the last sheet (some room to tap below the note, at least).
+        var end = _blocksPanel.OriginY + _blocksPanel.DesiredSize.Height;
+        _bottomSpacer.Height = Math.Max(48, pages[^1].Bottom - end);
+        var last = (Border)_sheets.Children[^1];
+        last.Height = end + _bottomSpacer.Height - pages[^1].Top + PageLayout.SheetMarginTop + PageLayout.SheetMarginBottom;
+        _blockPlaces = null;
+        PageInfoChanged?.Invoke();
     }
 
     // =====================================================================================  menus
@@ -4780,10 +4868,8 @@ public sealed class PageEditor : Grid, IBlockHost
         Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
 
         Header("Page");
-        // Refreshes the panel too: "Show page dividers" below follows the layout.
-        Choice("Layout", new[] { "Page", "Pageless" }, () => _paged ? 0 : 1, i => { SetPagePaged(i == 0); foreach (var r in refresh) r(); });
-        Toggle("Show page dividers", () => Tools.ShowPageDividers || _paged, Tools.SetShowPageDividers);
-        // Page view always shows where pages split, so the switch only matters for pageless notes.
+        Toggle("Show page dividers", () => Tools.ShowPageDividers && !_paged, Tools.SetShowPageDividers);
+        // Page view has separate sheets instead, so the switch only matters for pageless notes.
         var dividerSwitch = (ToggleSwitch)((Grid)panel.Children[^1]).Children[1];
         refresh.Add(() => dividerSwitch.IsEnabled = !_paged);
 

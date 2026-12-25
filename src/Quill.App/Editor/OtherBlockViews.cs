@@ -524,6 +524,9 @@ public sealed class InkBlockView : Grid, IBlockView
 
     private double BackgroundHeight => PdfPageSize.Height(Block);
 
+    /// <summary>Page view: the tallest this area can be and still end on its sheet (null in pageless).</summary>
+    public Func<InkBlockView, double>? RoomOnPage { get; set; }
+
     public void SetHeight(double h)
     {
         Block.Height = Math.Max(80, h);
@@ -599,7 +602,10 @@ public sealed class InkBlockView : Grid, IBlockView
         var needed = Core.Ink.InkGeometry.MaxY(Block.Strokes) + 40;
         if (needed > Block.Height - 40)
         {
-            SetHeight(needed + padding);
+            // Page view: no further than the bottom of its sheet, or the area would jump to the next one.
+            var room = RoomOnPage?.Invoke(this) ?? double.PositiveInfinity;
+            var grown = Math.Min(needed + padding, Math.Max(room, Block.Height));
+            if (grown > Block.Height) SetHeight(grown);
         }
     }
 

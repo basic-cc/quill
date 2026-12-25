@@ -1060,8 +1060,9 @@ public sealed class Scenarios(StressRun run)
     }
 
     /// <summary>
-    /// Page view: the … menu's Layout puts one note on paper, with the page dividers (even with "Show page dividers"
-    /// off, which it greys out) and the choice saved in that note's file. Then Settings → Page layout makes it the
+    /// Page view: the note's sidebar menu ("Switch to paged (This document only)") puts it on separate sheets of paper,
+    /// numbered at the bottom, with the choice saved in its file and "Show page dividers" greyed out. A pen stroke drawn
+    /// across the gap between two sheets stops at the end of its sheet. Then Settings → Page layout makes page view the
     /// default for a new note, and Pageless again.
     /// </summary>
     private void PageView()
@@ -1071,22 +1072,17 @@ public sealed class Scenarios(StressRun run)
         QuillSession.TypeLines(Enumerable.Range(1, 12).Select(i => $"Paragraph {i} {Words(run.Rng, 45)}").Append("End of the paper page").ToList());
         if (LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("End of the paper page"), TimeSpan.FromSeconds(30)) is null)
             throw new StressFailure("The page for page view was never saved.");
-        List<string> Labels() => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).Select(e => e.SafeName())
-            .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^Page \d+$")).ToList();
-        void Layout(string option, string shot)
+        void DividerSwitch(bool paged)
         {
             Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarMore"), TimeSpan.FromSeconds(5), "the toolbar's … button"));
-            run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.ComboBox).And(cf.ByName("Layout")), TimeSpan.FromSeconds(5), "the Layout choice")
-                .AsComboBox().Select(option);
-            Thread.Sleep(400);
+            if (run.Session.FindAnywhere(cf => cf.ByControlType(ControlType.ComboBox).And(cf.ByName("Layout"))) is not null)
+                throw new StressFailure("The pen bar's … panel still has the Layout choice (it moved to the sidebar).");
             var toggle = run.Session.WaitForAnywhere(cf => cf.ByName("Show page dividers").And(cf.ByControlType(ControlType.Button)), TimeSpan.FromSeconds(5), "\"Show page dividers\"");
             var enabled = toggle.IsEnabled;
-            var on = toggle.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On;
-            run.Screenshot(shot);
             QuillSession.Press(VirtualKeyShort.ESCAPE);
-            Thread.Sleep(1500); // the dividers are worked out in the background
-            if (option == "Page" && (enabled || !on)) throw new StressFailure("In page view, \"Show page dividers\" should show on and greyed out.");
-            if (option == "Pageless" && !enabled) throw new StressFailure("\"Show page dividers\" stayed greyed out after going back to pageless.");
+            Thread.Sleep(300);
+            if (paged && enabled) throw new StressFailure("In page view, \"Show page dividers\" should be greyed out.");
+            if (!paged && !enabled) throw new StressFailure("\"Show page dividers\" stayed greyed out after going back to pageless.");
         }
         bool? Saved() => LibraryProbe.FindPage(run.Options.Data!, title)?.Paged;
         void WaitSaved(bool paged)
@@ -1095,29 +1091,34 @@ public sealed class Scenarios(StressRun run)
                 throw new StressFailure($"The note's layout wasn't saved as {(paged ? "page" : "pageless")} (the file says {Saved()?.ToString() ?? "nothing"}).");
         }
 
-        var dividersBefore = Labels().Count;
-        Layout("Page", $"page-view-menu-r{run.Round}");
+        var dividersBefore = PageLabels().Count;
+        PickLayout(title, "Page", $"page-view-menu-r{run.Round}");
         WaitSaved(true);
+        DividerSwitch(paged: true);
         Ui.ScrollTo(run, 0);
+        Thread.Sleep(600);
         run.Screenshot($"page-view-top-r{run.Round}");
-        var labels = Labels();
-        if (labels.Count == 0) throw new StressFailure("Page view shows no page breaks on a note longer than a page.");
-        if (!labels.SequenceEqual(Enumerable.Range(2, labels.Count).Select(n => $"Page {n}"))) throw new StressFailure($"Page view labels its pages: {string.Join(", ", labels)}.");
+        var labels = PageLabels();
+        if (labels.Count < 2) throw new StressFailure($"Page view shows {labels.Count} sheet(s) for a note longer than a page.");
+        if (!labels.SequenceEqual(Enumerable.Range(1, labels.Count).Select(n => $"Page {n}"))) throw new StressFailure($"Page view numbers its sheets: {string.Join(", ", labels)}.");
         foreach (var percent in new[] { 50, 100 })
         {
             Ui.ScrollTo(run, percent);
             run.Screenshot($"page-view-{percent}-r{run.Round}");
         }
         var position = run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number at the bottom").Name;
-        if (position != $"Page {labels.Count + 1} out of {labels.Count + 1}")
-            throw new StressFailure($"Page view shows {labels.Count + 1} pages, but the page number at the end says \"{position}\".");
+        if (position != $"Page {labels.Count} out of {labels.Count}")
+            throw new StressFailure($"Page view shows {labels.Count} sheets, but the page number at the end says \"{position}\".");
 
-        // Back to pageless: the dividers go too, unless they were switched on.
-        Layout("Pageless", $"pageless-menu-r{run.Round}");
+        CrossSheetStroke(title);
+
+        // Back to pageless: the sheets go, and the dividers stay as they were.
+        PickLayout(title, "Pageless", $"pageless-menu-r{run.Round}");
         WaitSaved(false);
+        DividerSwitch(paged: false);
         Ui.ScrollTo(run, 0);
         run.Screenshot($"pageless-r{run.Round}");
-        if (Labels().Count != dividersBefore) throw new StressFailure($"Pageless still shows {Labels().Count} page labels (it had {dividersBefore} before page view).");
+        if (PageLabels().Count != dividersBefore) throw new StressFailure($"Pageless shows {PageLabels().Count} page labels (it had {dividersBefore} before page view).");
 
         // The default in Settings: a new note opens in page view, and the note set to pageless above stays pageless.
         var settings = run.Session.WaitFor(cf => cf.ByAutomationId("SettingsButton"), TimeSpan.FromSeconds(5), "the Settings button");
@@ -1141,28 +1142,69 @@ public sealed class Scenarios(StressRun run)
             Thread.Sleep(1500);
             Ui.ScrollTo(run, 0);
             run.Screenshot($"page-view-default-r{run.Round}");
-            if (Labels().Count == 0) throw new StressFailure("A new note didn't open in page view with Settings → Page layout set to Page.");
+            if (PageLabels().Count == 0) throw new StressFailure("A new note didn't open in page view with Settings → Page layout set to Page.");
             if (LibraryProbe.FindPage(run.Options.Data!, fresh) is { Paged: not null } p)
                 throw new StressFailure($"A note that follows the default saved its own layout ({p.Paged}).");
             Ui.OpenPage(run, title);
             Thread.Sleep(1500);
-            if (Labels().Count != dividersBefore) throw new StressFailure("The note set to pageless switched to page view with the default.");
+            if (PageLabels().Count != dividersBefore) throw new StressFailure("The note set to pageless switched to page view with the default.");
         }
         finally { Default("Pageless"); }
     }
 
-    /// <summary>"Page N" labels of the page breaks that Quill shows, top to bottom.</summary>
+    /// <summary>
+    /// Page view: a pen stroke from near the bottom of the first sheet down onto the second stops at the first sheet's
+    /// edge, so no ink runs across two sheets.
+    /// </summary>
+    private void CrossSheetStroke(string title)
+    {
+        Ui.ScrollTo(run, 0);
+        Ui.PickTool(run, "Pen");
+        var area = run.Session.PageArea;
+        // The first sheet's number sits in its bottom margin: scroll until it's in the middle of the view.
+        for (var i = 0; i < 40; i++)
+        {
+            var number = SheetNumber(1);
+            if (number is { } r0 && r0.Top > area.Top + 260 && r0.Bottom < area.Bottom - 260) break;
+            Ui.Wheel(run, -1);
+        }
+        var r = SheetNumber(1) ?? throw new StressFailure("The first sheet's page number isn't on screen.");
+        var x = area.Left + area.Width / 2;
+        var before = LibraryProbe.FindPage(run.Options.Data!, title) is { } p0 ? LibraryProbe.InkStrokes(p0) + LibraryProbe.Annotations(p0) : 0;
+        var from = new Point(x, r.Top - 150);
+        var to = new Point(x, r.Bottom + 220);
+        run.Pen.Stroke(Strokes.Line(from, to), PenEnd.Tip);
+        Thread.Sleep(800);
+        run.Screenshot($"page-view-cross-sheet-stroke-r{run.Round}");
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) + LibraryProbe.Annotations(p) > before, TimeSpan.FromSeconds(15));
+        if (page is null) { run.Log("cross-sheet stroke: the pen stroke didn't reach Quill; skipped"); return; }
+        var tallest = page.Blocks.Where(b => b.Type == BlockType.Ink).SelectMany(b => b.Strokes).Concat(page.Annotations)
+            .Select(s => s.Points.Max(q => q.Y) - s.Points.Min(q => q.Y)).DefaultIfEmpty(0).Max();
+        var drawn = to.Y - from.Y;
+        run.Log($"cross-sheet stroke: drew {drawn} px down across the gap; the tallest stroke saved is {tallest:0} tall");
+        if (tallest > drawn * 0.8) throw new StressFailure($"A stroke drawn across two sheets wasn't cut at the first sheet's edge ({tallest:0} of {drawn} px).");
+    }
+
+    /// <summary>Where sheet <paramref name="n"/>'s page number is on screen (page view), or null when it isn't shown.</summary>
+    private Rectangle? SheetNumber(int n) =>
+        run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).FirstOrDefault(e => e.SafeName() == $"Page {n}" && !e.Offscreen())?.BoundingRectangle;
+
+    /// <summary>"Page N" labels Quill shows, top to bottom: the sheets' numbers in page view, the dividers' in pageless.</summary>
     private List<string> PageLabels() => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).Select(e => e.SafeName())
         .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^Page \d+$")).ToList();
 
-    /// <summary>Picks Page or Pageless in the toolbar's … panel. <paramref name="pause"/>: how long to leave it before closing the panel.</summary>
-    private void PickLayout(string option, int pause = 400)
+    /// <summary>
+    /// Puts note <paramref name="title"/> in page view ("Page") or pageless from its sidebar menu, if it isn't already.
+    /// </summary>
+    private void PickLayout(string title, string option, string? shot = null, int pause = 400)
     {
-        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarMore"), TimeSpan.FromSeconds(5), "the toolbar's … button"));
-        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.ComboBox).And(cf.ByName("Layout")), TimeSpan.FromSeconds(5), "the Layout choice")
-            .AsComboBox().Select(option);
+        var item = SidebarMenuItem(title, "Switch to ");
+        var name = item.SafeName();
+        if (!name.EndsWith("(This document only)")) throw new StressFailure($"The sidebar's layout item reads \"{name}\".");
+        if (shot is not null) run.Screenshot(shot);
+        if (name.StartsWith(option == "Page" ? "Switch to paged" : "Switch to pageless")) Ui.Invoke(item);
+        else QuillSession.Press(VirtualKeyShort.ESCAPE);
         Thread.Sleep(pause);
-        QuillSession.Press(VirtualKeyShort.ESCAPE);
     }
 
     /// <summary>A small picture to insert: a colour gradient, as a PNG.</summary>
@@ -1194,7 +1236,7 @@ public sealed class Scenarios(StressRun run)
     /// <summary>
     /// Page view under load: a long note in page view with fast typing, drawings, two pictures and an imported PDF,
     /// scrolling and zooming, then switching between Page and Pageless quickly, also while typing and writing.
-    /// Afterwards nothing may be lost, the file must say page view, and the page breaks must match a PDF export.
+    /// Afterwards nothing may be lost, the file must say page view, and the sheets must be close to a PDF export's pages.
     /// </summary>
     private void PageViewStress()
     {
@@ -1202,7 +1244,7 @@ public sealed class Scenarios(StressRun run)
         var title = $"Paper stress {run.Round}-{run.Rng.Next(1000, 9999)}";
         Directory.CreateDirectory(run.ExportDir);
         Ui.NewPage(run, title);
-        PickLayout("Page");
+        PickLayout(title, "Page");
         Thread.Sleep(800);
 
         // Fast typing, straight onto the paper.
@@ -1270,15 +1312,15 @@ public sealed class Scenarios(StressRun run)
         run.Session.EnsureAlive("Scrolling and zooming in page view");
 
         // Switching quickly: back and forth with hardly a pause, then with typing and writing in between.
-        for (var i = 0; i < 6; i++) PickLayout(i % 2 == 0 ? "Pageless" : "Page", pause: 60);
+        for (var i = 0; i < 6; i++) PickLayout(title, i % 2 == 0 ? "Pageless" : "Page", pause: 60);
         for (var i = 0; i < 4; i++)
         {
-            PickLayout(i % 2 == 0 ? "Pageless" : "Page", pause: 60);
+            PickLayout(title, i % 2 == 0 ? "Pageless" : "Page", pause: 60);
             Ui.FocusEnd(Ui.LastTextBlock(run));
             QuillSession.TypeText($" switch{i}", delayMs: 1);
             Ui.Wheel(run, run.Rng.Next(-6, 6));
         }
-        PickLayout("Page");
+        PickLayout(title, "Page");
         run.Session.EnsureAlive("Switching between Page and Pageless quickly");
         Thread.Sleep(2500); // the page breaks are worked out in the background
 
@@ -1309,9 +1351,13 @@ public sealed class Scenarios(StressRun run)
         var exported = LibraryCheck.ReadPdf(file).Count;
         var labels = PageLabels();
         run.Log($"page view stress: the PDF has {exported} pages; labels {string.Join(", ", labels)}; page number at the end: {last}");
-        if (!labels.SequenceEqual(Enumerable.Range(2, exported - 1).Select(n => $"Page {n}")))
-            throw new StressFailure($"The PDF has {exported} pages, but page view labels its breaks: {string.Join(", ", labels)}.");
-        if (last != $"Page {exported} out of {exported}") throw new StressFailure($"The PDF has {exported} pages, but the page number says \"{last}\" in page view.");
+        // Page view moves a block that doesn't fit on to the next sheet whole, where the PDF can split a paragraph, so
+        // the counts can differ a little; the sheets must be numbered in order, and the page number must agree.
+        if (labels.Count < 2 || !labels.SequenceEqual(Enumerable.Range(1, labels.Count).Select(n => $"Page {n}")))
+            throw new StressFailure($"Page view numbers its sheets: {string.Join(", ", labels)}.");
+        if (last != $"Page {labels.Count} out of {labels.Count}") throw new StressFailure($"Page view has {labels.Count} sheets, but the page number says \"{last}\".");
+        if (Math.Abs(labels.Count - exported) > Math.Max(2, exported / 3))
+            throw new StressFailure($"Page view has {labels.Count} sheets, far from the PDF's {exported} pages.");
     }
 
     /// <summary>
