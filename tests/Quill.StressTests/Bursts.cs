@@ -61,6 +61,7 @@ public sealed class Bursts(StressRun run)
     /// How long Quill goes on working after the input stopped, or null after a minute. Asking its window for an answer
     /// doesn't show this: that question jumps the queue of waiting keys, while drawing comes after all of them.
     /// </summary>
+    private bool _sampled; // TEMP
     private long? CatchUp()
     {
         using var p = Process.GetProcessById(run.Session.ProcessId);
@@ -72,6 +73,14 @@ public sealed class Bursts(StressRun run)
             Thread.Sleep(400);
             p.Refresh();
             if ((p.TotalProcessorTime - cpu).TotalMilliseconds < 200) return at;
+            if (sw.ElapsedMilliseconds > 1500 && !_sampled)
+            {
+                _sampled = true;
+                Dictionary<int, double> Cpu() { p.Refresh(); var d = new Dictionary<int, double>(); foreach (ProcessThread t in p.Threads) try { d[t.Id] = t.TotalProcessorTime.TotalMilliseconds; } catch { } return d; }
+                var one = Cpu(); Thread.Sleep(500); var two = Cpu();
+                foreach (var (id, ms) in two.Select(x => (x.Key, x.Value - one.GetValueOrDefault(x.Key))).OrderByDescending(x => x.Item2).Take(6)) Console.WriteLine($"  TEMP thread 0x{id:x}: {ms:0} ms of CPU in 500 ms");
+                run.SaveHangEvidence("catch-up");
+            }
         }
         return null;
     }
