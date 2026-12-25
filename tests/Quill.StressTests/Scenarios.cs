@@ -756,7 +756,7 @@ public sealed class Scenarios(StressRun run)
         if (add.Left > area.Left + 200) throw new StressFailure("The pen bar didn't dock on the left.");
         Mouse.Position = new Point(area.Left + 400, middle); // away from the edge first, then to it
         Ui.Nudge();
-        Mouse.Position = new Point(Math.Max(area.Left, 0) + 4, middle);
+        Mouse.Position = new Point(Math.Max(run.Session.Window.BoundingRectangle.Left, 0) + 6, middle);
         Ui.Nudge();
         Thread.Sleep(900);
         run.Screenshot($"edge-penbar-{picker}-r{run.Round}");
