@@ -7,7 +7,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - The pen bar's write-over-text button is now orange on an orange background while it's on, so you can tell at a glance that the pen will write on top of text. It looks the same as before when you write only in drawing areas.
 
 ## 2026-12-25 · Title and date off the page
-- New switch in **Settings → General**: **Title and date in the top left corner**. It takes the title and date off the page and shows them at the top left, beside the formatting bar. Exports still start with the title.
+- New switch in **Settings → General**: **Show title and date on page**. Turn it off to take them off the page and show them in the top left corner, beside the formatting bar. Exports still start with the title.
 - To change it for one page, right-click it in the sidebar, or press its **⋯**, and choose **Move title to the corner (This document only)**.
 
 ## 2026-12-25 · A short tour
