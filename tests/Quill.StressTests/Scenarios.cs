@@ -830,36 +830,6 @@ public sealed class Scenarios(StressRun run)
         run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Import PDF into this page…")), TimeSpan.FromSeconds(3), $"the pen bar's + menu, with the {picker} out");
         QuillSession.Press(VirtualKeyShort.ESCAPE);
         Thread.Sleep(400);
-        // TEMP>
-        void Burst(string what, int frames)
-        {
-            var shots = new List<(long, FlaUI.Core.Capturing.CaptureImage)>();
-            var w = run.Session.Window.BoundingRectangle;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            for (var i = 0; i < frames; i++)
-            {
-                shots.Add((sw.ElapsedMilliseconds, FlaUI.Core.Capturing.Capture.Rectangle(new System.Drawing.Rectangle(Math.Max(w.Left, 0), Math.Max(w.Top, 0), 900, 700))));
-                Thread.Sleep(8);
-            }
-            foreach (var (ms, shot) in shots) shot.ToFile(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(run.Screenshot("x"))!, $"burst-{picker}-{what}-{ms:0000}.png"));
-        }
-        Mouse.Position = new Point(area.Left + 400, middle);
-        Ui.Nudge();
-        Thread.Sleep(2500);
-        Mouse.Position = new Point(Math.Max(run.Session.Window.BoundingRectangle.Left, 0) + 6, middle);
-        Ui.Nudge();
-        Burst("open", 16);
-        Thread.Sleep(500);
-        Mouse.Scroll(1);
-        Burst("flip", 14);
-        Thread.Sleep(600);
-        Mouse.Scroll(-1);
-        Burst("flipback", 14);
-        Mouse.Position = new Point(area.Left + area.Width / 2, middle);
-        Ui.Nudge();
-        Thread.Sleep(350);
-        Burst("close", 22);
-        // <TEMP
         Mouse.Position = new Point(area.Left + area.Width / 2, middle);
         Ui.Nudge();
         Thread.Sleep(2500);
