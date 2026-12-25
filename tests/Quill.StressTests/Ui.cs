@@ -142,10 +142,10 @@ public static class Ui
     }
 
     /// <summary>Drags with the left button from where the mouse is, up (negative) or down.</summary>
-    public static void DragBy(int dy)
+    public static void DragBy(int dy, int pace = 12)
     {
         mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
-        for (var i = 0; i < Math.Abs(dy) / 4; i++) { mouse_event(1, 0, Math.Sign(dy) * 4, 0, 0); Thread.Sleep(12); }
+        for (var i = 0; i < Math.Abs(dy) / 4; i++) { mouse_event(1, 0, Math.Sign(dy) * 4, 0, 0); Thread.Sleep(pace); }
         mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
     }
 
