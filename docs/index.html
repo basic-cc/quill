@@ -308,47 +308,41 @@ footer nav{all:unset;display:flex;gap:20px;margin-left:auto}
 @keyframes draw{from{stroke-dashoffset:1.05}to{stroke-dashoffset:0}}
 html.js .anim:not(.in) *{animation-play-state:paused!important}
 .anim *{animation-fill-mode:both}
-/* hero, 16s: typing, a drawing area, more typing, then drawing over the typed lines */
-.anim .t1 span{animation:type1 16s steps(43,end) infinite}
-.anim .t1 i{animation:car1 16s infinite}
-.anim .t2 span{animation:type2 16s steps(40,end) infinite}
-.anim .t2 i{animation:car2 16s infinite}
-.anim .inkz{animation:grow 16s infinite}
-.anim .wipe{animation:wipe 16s infinite}
-.anim .circ{animation:circ 16s infinite}
-.anim .hpen{animation:hpen 16s infinite}
-.anim .pagefx{animation:pfade 16s infinite}
-@keyframes type1{0%,3%{clip-path:inset(0 100% 0 0)}16.5%,100%{clip-path:inset(0 0 0 0)}}
-@keyframes car1{0%,18%{opacity:1}18.75%,100%{opacity:0}}
-@keyframes type2{0%,48%{clip-path:inset(0 100% 0 0)}60%,100%{clip-path:inset(0 0 0 0)}}
-@keyframes car2{0%,47%{opacity:0}48%,61%{opacity:1}62%,100%{opacity:0}}
-@keyframes grow{0%,18%{max-height:0}22.5%,100%{max-height:200px}}
-@keyframes wipe{0%,22.5%{clip-path:inset(0 100% 0 0)}37.5%,100%{clip-path:inset(0 0 0 0)}}
-@keyframes circ{0%,37.5%{stroke-dashoffset:1.05}45%,100%{stroke-dashoffset:0}}
-@keyframes hpen{0%,19.5%{opacity:0;transform:translate(40px,60px)}22.5%{opacity:1;transform:translate(40px,60px)}37.5%{opacity:1;transform:translate(430px,60px)}39%{opacity:1;transform:translate(70px,20px)}41.25%{transform:translate(120px,40px)}42.75%{transform:translate(60px,105px)}45%{opacity:1;transform:translate(22px,40px)}48%,100%{opacity:0;transform:translate(10px,10px)}}
-@keyframes pfade{0%,96%{opacity:1}98%{opacity:0}100%{opacity:1}}
-.anim .fbar>*{animation:fbarh 16s infinite}
-@keyframes fbarh{0%,19%{opacity:1}21%,46%{opacity:0}48%,61%{opacity:1}63%,98%{opacity:0}100%{opacity:1}}
-.anim .mhl i{animation:mhl 16s infinite}
-.anim .mhl .mpen{animation:mhlpen 16s infinite}
-.anim .mcirc ellipse{animation:mcirc 16s infinite}
-.anim .mcirc .mpen{animation:mcircpen 16s infinite}
-.anim .marrow{animation:marrow 16s infinite}
-.anim .mnote text{animation:mnote 16s infinite}
-.anim .thl::before{animation:thl 16s infinite}
-.anim .tpen::before{animation:tpen 16s infinite}
-.anim .tover::before,.anim .tover .o1{animation:tover 16s infinite}
-.anim .tover .o0{animation:tbox 16s infinite}
-@keyframes mhl{0%,65%{clip-path:inset(0 100% 0 0)}71%,100%{clip-path:inset(0)}}
-@keyframes mhlpen{0%,63%{opacity:0;left:0}65%{opacity:1;left:0}71%{opacity:1;left:100%}73%,100%{opacity:0;left:100%}}
-@keyframes mcirc{0%,76%{stroke-dashoffset:1.05}83%,100%{stroke-dashoffset:0}}
-@keyframes mcircpen{0%,74%{opacity:0;left:106%;top:50%}76%{opacity:1;left:106%;top:50%}77.75%{left:50%;top:112%}79.5%{left:-6%;top:50%}81.25%{left:50%;top:-12%}83%{opacity:1;left:106%;top:50%}85%,100%{opacity:0;left:120%;top:20%}}
-@keyframes marrow{0%,84%{stroke-dashoffset:1.05}86%,100%{stroke-dashoffset:0}}
-@keyframes mnote{0%,86%{clip-path:inset(-10px 100% -10px 0)}91%,100%{clip-path:inset(-10px -4px -10px 0)}}
-@keyframes thl{0%,62.5%{opacity:0}63.5%,73%{opacity:1}74%,100%{opacity:0}}
-@keyframes tpen{0%,62.5%{opacity:1}63.5%,73%{opacity:0}74%,100%{opacity:1}}
-@keyframes tover{0%,61%{opacity:0}62%,98%{opacity:1}100%{opacity:0}}
-@keyframes tbox{0%,61%{opacity:1}62%,98%{opacity:0}100%{opacity:1}}
+/* hero, 12.5s: a formula in the drawing area, a typed line, then drawing over the typed lines */
+.anim .t2 span{animation:type2 12.5s steps(40,end) infinite}
+.anim .t2 i{animation:car2 12.5s infinite}
+.anim .wipe{animation:wipe 12.5s infinite}
+.anim .circ{animation:circ 12.5s infinite}
+.anim .hpen{animation:hpen 12.5s infinite}
+.anim .da svg,.anim .t2,.anim .ov{animation:pfade 12.5s infinite}
+@keyframes type2{0%,33.44%{clip-path:inset(0 100% 0 0)}48.8%,100%{clip-path:inset(0 0 0 0)}}
+@keyframes car2{0%,32.16%{opacity:0}33.44%,50.08%{opacity:1}51.36%,100%{opacity:0}}
+@keyframes wipe{0%,0.8%{clip-path:inset(0 100% 0 0)}20%,100%{clip-path:inset(0 0 0 0)}}
+@keyframes circ{0%,20%{stroke-dashoffset:1.05}29.6%,100%{stroke-dashoffset:0}}
+@keyframes hpen{0%{opacity:0;transform:translate(40px,60px)}0.8%{opacity:1;transform:translate(40px,60px)}20%{opacity:1;transform:translate(430px,60px)}21.92%{opacity:1;transform:translate(70px,20px)}24.8%{transform:translate(120px,40px)}26.72%{transform:translate(60px,105px)}29.6%{opacity:1;transform:translate(22px,40px)}33.44%,100%{opacity:0;transform:translate(10px,10px)}}
+@keyframes pfade{0%,95%{opacity:1}98%,100%{opacity:0}}
+.anim .fbar>*{animation:fbarh 12.5s infinite}
+@keyframes fbarh{0%,30.88%{opacity:0}33.44%,50.08%{opacity:1}52.64%,100%{opacity:0}}
+.anim .mhl i{animation:mhl 12.5s infinite}
+.anim .mhl .mpen{animation:mhlpen 12.5s infinite}
+.anim .mcirc ellipse{animation:mcirc 12.5s infinite}
+.anim .mcirc .mpen{animation:mcircpen 12.5s infinite}
+.anim .marrow{animation:marrow 12.5s infinite}
+.anim .mnote text{animation:mnote 12.5s infinite}
+.anim .thl::before{animation:thl 12.5s infinite}
+.anim .tpen::before{animation:tpen 12.5s infinite}
+.anim .tover::before,.anim .tover .o1{animation:tover 12.5s infinite}
+.anim .tover .o0{animation:tbox 12.5s infinite}
+@keyframes mhl{0%,55.2%{clip-path:inset(0 100% 0 0)}62.88%,100%{clip-path:inset(0)}}
+@keyframes mhlpen{0%,52.64%{opacity:0;left:0}55.2%{opacity:1;left:0}62.88%{opacity:1;left:100%}65.44%,100%{opacity:0;left:100%}}
+@keyframes mcirc{0%,69.28%{stroke-dashoffset:1.05}78.24%,100%{stroke-dashoffset:0}}
+@keyframes mcircpen{0%,66.72%{opacity:0;left:106%;top:50%}69.28%{opacity:1;left:106%;top:50%}71.52%{left:50%;top:112%}73.76%{left:-6%;top:50%}76%{left:50%;top:-12%}78.24%{opacity:1;left:106%;top:50%}80.8%,100%{opacity:0;left:120%;top:20%}}
+@keyframes marrow{0%,79.52%{stroke-dashoffset:1.05}82.08%,100%{stroke-dashoffset:0}}
+@keyframes mnote{0%,82.08%{clip-path:inset(-10px 100% -10px 0)}88.48%,100%{clip-path:inset(-10px -4px -10px 0)}}
+@keyframes thl{0%,52%{opacity:0}53.28%,65.44%{opacity:1}66.72%,100%{opacity:0}}
+@keyframes tpen{0%,52%{opacity:1}53.28%,65.44%{opacity:0}66.72%,100%{opacity:1}}
+@keyframes tover{0%,50.08%{opacity:0}51.36%,97.44%{opacity:1}100%{opacity:0}}
+@keyframes tbox{0%,50.08%{opacity:1}51.36%,97.44%{opacity:0}100%{opacity:1}}
 /* handwriting demo, 9s: the format bar hides while the pen writes; drawing area opens and pushes the next line down */
 .anim .fbh{animation:fbh 9s infinite}
 .anim .push{animation:push 9s infinite}
@@ -579,7 +573,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     </div>
 
     <div class="stage">
-      <div class="win anim" role="img" aria-label="The Quill window: a typed line, then a drawing area opens where the pen lands and a formula is handwritten, more typing, then a highlight and a circle drawn over the typed lines.">
+      <div class="win anim" role="img" aria-label="The Quill window: a formula is handwritten in a drawing area under a typed line, more is typed below, then a highlight and a circle drawn over the typed lines.">
         <div class="qtb"><b class="qb"><svg class="ic "><use href="#i-Menu"/></svg></b>Quill<span class="pname">Heat engines</span><span class="cap"><i><svg class="ic "><use href="#i-Minus"/></svg></i><i><svg class="ic "><use href="#i-Max"/></svg></i><i><svg class="ic "><use href="#i-Close"/></svg></i></span></div>
         <div class="app">
           <aside class="side">
