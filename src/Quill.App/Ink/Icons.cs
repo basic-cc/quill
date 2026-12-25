@@ -39,6 +39,7 @@ public static class IconPaths
     public const string Fountain = "M 15.707 21.293 a 1 1 0 0 1 -1.414 0 l -1.586 -1.586 a 1 1 0 0 1 0 -1.414 l 5.586 -5.586 a 1 1 0 0 1 1.414 0 l 1.586 1.586 a 1 1 0 0 1 0 1.414 z M 18 13 l -1.375 -6.874 a 1 1 0 0 0 -0.746 -0.776 L 3.235 2.028 a 1 1 0 0 0 -1.207 1.207 L 5.35 15.879 a 1 1 0 0 0 0.776 0.746 L 13 18 M 2.3 2.3 l 7.286 7.286 M 9 11 a 2 2 0 1 0 4 0 a 2 2 0 1 0 -4 0";
     public const string Keyboard = "M 4 5 H 20 A 2 2 0 0 1 22 7 V 17 A 2 2 0 0 1 20 19 H 4 A 2 2 0 0 1 2 17 V 7 A 2 2 0 0 1 4 5 Z M 6 9 h 0.01 M 10 9 h 0.01 M 14 9 h 0.01 M 18 9 h 0.01 M 6 13 h 0.01 M 18 13 h 0.01 M 10 13 h 4 M 8 16 h 8";
     public const string Type = "M 12 4 v 16 M 4 7 V 5 a 1 1 0 0 1 1 -1 h 14 a 1 1 0 0 1 1 1 v 2 M 9 20 h 6";
+    public const string ResizeCorner = "M 21 14 v 7 h -7 M 21 21 L 14 14 M 3 10 V 3 h 7 M 3 3 L 10 10";
     public const string Scaling = "M 12 3 H 5 a 2 2 0 0 0 -2 2 v 14 a 2 2 0 0 0 2 2 h 14 a 2 2 0 0 0 2 -2 v -7 M 14 15 H 9 v -5 M 16 3 h 5 v 5 M 21 3 L 9 15";
     public const string ChevronUp = "M 18 15 l -6 -6 l -6 6";
     public const string Line = "M 5 19 L 19 5";

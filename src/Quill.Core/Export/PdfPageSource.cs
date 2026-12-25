@@ -40,6 +40,7 @@ internal sealed class PdfPageSource : IDisposable
     /// <summary>Draws the page behind <paramref name="b"/> into <paramref name="box"/>.</summary>
     public void Draw(XGraphics g, Block b, XRect box)
     {
+        if (b.PdfBlank) return; // the paper is white already
         if (!DrawOriginal(g, b, box)) DrawPicture(g, b, box);
     }
 

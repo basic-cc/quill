@@ -56,16 +56,16 @@ public sealed class PdfExporter
         var over = InkOver(page);
         foreach (var b in blocks)
         {
-            const double width = PageLayout.ContentWidth;
+            double width = PdfPageSize.Width(b), pageLeft = PdfPageSize.Left(b);
             var height = source.Aspect(b) * width;
             if (height <= 0) height = PageLayout.InkHeight(b);
             var ink = b.Strokes.Concat(over.GetValueOrDefault(b.Id) ?? []).Where(s => s.Points.Count > 0).ToList();
-            double left = 0, top = 0, right = width, bottom = height;
+            double left = pageLeft, top = 0, right = pageLeft + width, bottom = height;
             if (ink.Count > 0)
             {
                 const double around = 8;
                 var r = InkGeometry.Bounds(ink);
-                if (r.X < 0) left = r.X - around;
+                if (r.X < left) left = r.X - around;
                 if (r.Y < 0) top = r.Y - around;
                 if (r.Right > right) right = r.Right + around;
                 if (r.Bottom > bottom) bottom = r.Bottom + around;
@@ -77,7 +77,7 @@ public sealed class PdfExporter
             using var g = XGraphics.FromPdfPage(p);
             g.ScaleTransform(scale);
             g.TranslateTransform(-left, -top);
-            source.Draw(g, b, new XRect(0, 0, width, height));
+            source.Draw(g, b, new XRect(pageLeft, 0, width, height));
             foreach (var s in ink) Writer.DrawStroke(g, s);
         }
         Save(doc, file);
@@ -394,7 +394,7 @@ public sealed class PdfExporter
 
         private void WriteInk(Block b)
         {
-            var bgH = PageLayout.ContentWidth * _source.Aspect(b);
+            var bgH = PdfPageSize.Width(b) * _source.Aspect(b);
             var blockH = Math.Max(PageLayout.InkHeight(b), bgH);
             var (left, scale) = (Margin, InkScale);
             if (bgH > 0)
@@ -421,7 +421,7 @@ public sealed class PdfExporter
                 G.IntersectClip(new XRect(left, _y, PageLayout.ContentWidth * scale, slice));
                 G.TranslateTransform(left, _y - offsetPt);
                 G.ScaleTransform(scale);
-                if (bgH > 0 && offsetPt < bgH * scale - 0.5) _source.Draw(G, b, new XRect(0, 0, PageLayout.ContentWidth, bgH));
+                if (bgH > 0 && offsetPt < bgH * scale - 0.5) _source.Draw(G, b, new XRect(PdfPageSize.Left(b), 0, PdfPageSize.Width(b), bgH));
                 foreach (var s in b.Strokes) DrawStroke(G, s);
                 G.Restore(state);
                 offsetPt += slice;

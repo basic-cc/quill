@@ -115,6 +115,17 @@ public sealed class Block
     public string? PdfName { get; set; }
 
     /// <summary>
+    /// A blank page added below an imported one, for more notes. It belongs with that PDF and has the size of its page
+    /// <see cref="PdfPage"/>, but none of its content.
+    /// </summary>
+    public bool PdfBlank { get; set; }
+
+    /// <summary>
+    /// How wide the PDF page behind a drawing area is shown, in DIPs. 0 until it's resized. See <see cref="Ink.PdfPageSize"/>.
+    /// </summary>
+    public double DisplayWidth { get; set; }
+
+    /// <summary>
     /// Where the editor last laid this block out: its slot's top (column coordinates, margins included) and height,
     /// in DIPs. Recorded for pages with "write over text" ink so exports can put that ink back over the right block
     /// (see <see cref="Export.OverTextInk"/>). Null when unknown, e.g. a page not opened since this was added.

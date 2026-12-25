@@ -569,12 +569,12 @@ public sealed class Scenarios(StressRun run)
             var p = LibraryProbe.WaitForPage(data, first, check, TimeSpan.FromSeconds(30));
             return p is not null && check(p) ? p : throw new StressFailure(failure);
         }
-        void More(int index, string item)
+        void More(int index, string item, int total)
         {
             Ui.ScrollTo(run, index * 25);
             // In the page's order already. Not by position: a button that's scrolled off has an empty rectangle.
             var buttons = run.Session.FindAll(cf => cf.ByAutomationId("InkMore"));
-            if (buttons.Length != 5) throw new StressFailure($"Expected a More button on each of the 5 PDF pages, found {buttons.Length}.");
+            if (buttons.Length != total) throw new StressFailure($"Expected a More button on each of the {total} PDF pages, found {buttons.Length}.");
             Ui.Invoke(buttons[index]);
             run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(5), "the More menu of a PDF page");
             Thread.Sleep(300);
@@ -583,13 +583,13 @@ public sealed class Scenarios(StressRun run)
                 throw new StressFailure("A PDF page's menu still offers to export the drawing.");
             Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName(item)), TimeSpan.FromSeconds(5), $"\"{item}\""));
         }
-        void Check(string file, int pages, int titlePages = 0)
+        void Check(string file, int pages, int? blank = 0)
         {
             WaitForFile(file, "%PDF");
             var got = LibraryCheck.ReadPdf(file);
             var text = string.Join(", ", got.Select(g => $"{g.Originals} original + {g.Pictures} picture(s)"));
             run.Log($"{Path.GetFileName(file)}: {text}");
-            if (got.Sum(g => g.Originals) != pages || got.Any(g => g.Pictures > 0) || (titlePages == 0 && got.Count != pages))
+            if (got.Sum(g => g.Originals) != pages || got.Any(g => g.Pictures > 0) || (blank is { } b && got.Count != pages + b))
                 throw new StressFailure($"{Path.GetFileName(file)} should have {pages} original PDF page(s) and no pictures of them, but has: {text}.");
         }
 
@@ -618,24 +618,68 @@ public sealed class Scenarios(StressRun run)
         Wait(p => Pdf(p)[beta].Strokes.Count == 1, "Writing on an imported PDF page didn't land on it.");
         run.Screenshot("pdf-pages");
 
+        // Resize all of Beta's pages: the corner is dragged, then a press elsewhere gives the others the same size.
+        List<Block> Betas(Page p) => Pdf(p).Where(b => b.PdfName!.StartsWith("Beta")).ToList();
+        string Widths() => string.Join(", ", Pdf(LibraryProbe.FindPage(data, first)!).Select(b => $"{b.DisplayWidth:0.#}"));
+        void Resize(string which, string shot)
+        {
+            Ui.Invoke(run.Session.FindAll(cf => cf.ByAutomationId("PageResize"))[beta]);
+            var choice = run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(which)), TimeSpan.FromSeconds(5), $"\"{which}\"");
+            run.Screenshot(shot + "-choices");
+            Ui.Invoke(choice);
+            var r = run.Session.WaitForAnywhere(cf => cf.ByAutomationId("PageSizeHandle"), TimeSpan.FromSeconds(5), "the corner button").BoundingRectangle;
+            var from = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+            run.Log($"drag the corner button from {from}");
+            Native.MouseMove(from);
+            Thread.Sleep(100);
+            Mouse.Down(MouseButton.Left);
+            for (var i = 1; i <= 25; i++) { Native.MouseMove(new Point(from.X - 100 * i / 25, from.Y)); Thread.Sleep(20); }
+            Mouse.Up(MouseButton.Left);
+            Thread.Sleep(400);
+            run.Screenshot(shot + "-dragged");
+            if (run.Session.FindAnywhere(cf => cf.ByAutomationId("PageSizeHandle")) is null) throw new StressFailure("The corner button went away before pressing somewhere else.");
+            var area = run.Session.PageArea;
+            Mouse.Click(new Point(area.Left + 60, area.Top + area.Height / 2));
+            Thread.Sleep(400);
+            if (run.Session.FindAnywhere(cf => cf.ByAutomationId("PageSizeHandle")) is not null) throw new StressFailure("Pressing somewhere else didn't end the resizing.");
+        }
+        var inkX = Betas(LibraryProbe.FindPage(data, first)!)[0].Strokes[0].Points[0].X;
+        Resize("All pages in this PDF", "pdf-resize-all");
+        page = LibraryProbe.WaitForPage(data, first, p => Betas(p).All(b => b.DisplayWidth is > 500 and < 700), SaveWait)!;
+        if (Betas(page).Select(b => Math.Round(b.DisplayWidth)).Distinct().Count() != 1 || Betas(page)[0].DisplayWidth is <= 500 or >= 700 || Pdf(page).Any(b => b.PdfName!.StartsWith("Alpha") && b.DisplayWidth != 0))
+            throw new StressFailure($"Resizing all pages of one PDF should change only its 3 pages. Widths: {Widths()}.");
+        var now = Betas(page)[0];
+        if (Math.Abs(now.Strokes[0].Points[0].X - (400 + (inkX - 400) * now.DisplayWidth / 800)) > 1) throw new StressFailure("The writing didn't stay in place on the resized page.");
+        run.Screenshot("pdf-resize-all-done");
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_Z);
+        Wait(p => Pdf(p).All(b => b.DisplayWidth == 0), "Ctrl+Z didn't undo the resizing in one step.");
+        Resize("This page only", "pdf-resize-one");
+        Wait(p => Betas(p)[0].DisplayWidth is > 500 and < 700 && Pdf(p).Count(b => b.DisplayWidth != 0) == 1, $"\"This page only\" didn't resize just that page. Widths: {Widths()}.");
+
+        // The + adds a blank page below, which belongs with the same PDF.
+        Ui.Invoke(run.Session.FindAll(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Add page below")))[beta]);
+        Wait(p => Pdf(p).Count == 6 && Pdf(p)[beta + 1].PdfBlank && Pdf(p)[beta + 1].PdfPath == Pdf(p)[beta].PdfPath, "The + didn't add a blank page below.");
+        Thread.Sleep(600);
+        run.Screenshot("pdf-added-page");
+
         var one = File1($"one-{first}");
-        More(beta, "Export this page as PDF…");
+        More(beta, "Export this page as PDF…", 6);
         Ui.SaveAs(run, one);
         Check(one, 1);
 
         var all = File1($"all-{first}");
-        More(beta, "Export PDF pages…");
+        More(beta, "Export PDF pages…", 6);
         Press("Select all");
         Thread.Sleep(500);
         run.Screenshot("pdf-picker");
         Press("Export all pages");
         Ui.SaveAs(run, all);
-        Check(all, 3);
+        Check(all, 3, blank: 1);
 
         var note = File1($"note-{first}");
         Ui.Invoke(SidebarMenuItem(first, "Export page as PDF"));
         Ui.SaveAs(run, note);
-        Check(note, 5, titlePages: 1);
+        Check(note, 5, blank: null);
 
         // The buttons on PDF pages in the other colours too (for the screenshot).
         run.Close();

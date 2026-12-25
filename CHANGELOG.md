@@ -8,6 +8,9 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Your handwriting is included, and pages keep their original size.
 - Text in imported PDFs can still be selected and searched in PDFs you export, both single pages and whole notes. This works for PDFs you import from now on; import an older one again to get it.
 - When you export a whole note, each PDF page stays on one page instead of being cut across two.
+- Resize PDF pages: press the resize button on a page, choose **All pages in this PDF** or **This page only**, and drag the corner. The page stays centered and your writing scales with it. Click anywhere else to finish. It takes the place of Trim, which is still in the right-click menu.
+- **Add page below** on a PDF page adds a blank page of the same size, for more notes. It exports along with the PDF.
+- Writing near the end of a PDF page no longer adds empty space below it.
 - The buttons on a PDF page are easy to see in dark mode too.
 - Importing a file or picking a search result while on Home now opens the note, instead of leaving you on Home.
 
