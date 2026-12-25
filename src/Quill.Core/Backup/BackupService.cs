@@ -6,6 +6,9 @@ namespace Quill.Core.Backup;
 
 public sealed record BackupInfo(string Path, DateTimeOffset CreatedAt, long SizeBytes)
 {
+    /// <summary>Files that couldn't be read (open in another app), so the backup is without them.</summary>
+    public IReadOnlyList<string> Skipped { get; init; } = Array.Empty<string>();
+
     public string Name => System.IO.Path.GetFileName(Path);
 }
 
@@ -61,7 +64,10 @@ public sealed class BackupService
     public bool IsBackupDue(DateTimeOffset now) =>
         IntervalHours > 0 && (LastBackup is null || now - LastBackup.Value >= TimeSpan.FromHours(IntervalHours));
 
-    /// <summary>Creates a backup zip in <see cref="BackupFolder"/> (or <paramref name="folder"/>) and prunes old ones.</summary>
+    /// <summary>
+    /// Creates a backup zip in <see cref="BackupFolder"/> (or <paramref name="folder"/>) and prunes old ones, unless some
+    /// files couldn't be read: an older backup may be the only one that has them.
+    /// </summary>
     public BackupInfo CreateBackup(string? folder = null, bool prune = true)
     {
         folder ??= BackupFolder;
@@ -73,20 +79,20 @@ public sealed class BackupService
 
         var root = _library.RootPath;
         var tmpZip = zipPath + ".partial";
-        using (var zip = ZipFile.Open(tmpZip, ZipArchiveMode.Create))
+        var skipped = new List<string>();
+        using (var zip = new ZipArchive(new FileStream(tmpZip, FileMode.Create, FileAccess.Write), ZipArchiveMode.Create))
         {
-            foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-            {
-                if (!ShouldBackUp(f)) continue;
-                var rel = System.IO.Path.GetRelativePath(root, f).Replace('\\', '/');
-                try
+            var done = new HashSet<string>(StringComparer.Ordinal);
+            // Twice: a page renamed while the first pass runs can be missed under both its names.
+            for (var pass = 0; pass < 2; pass++)
+                foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
                 {
+                    if (!ShouldBackUp(f) || !done.Add(f)) continue;
+                    var rel = System.IO.Path.GetRelativePath(root, f).Replace('\\', '/');
                     var level = f.EndsWith(Storage.PageFile.Extension, StringComparison.OrdinalIgnoreCase) || f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                         ? CompressionLevel.Optimal : CompressionLevel.Fastest;
-                    zip.CreateEntryFromFile(f, rel, level);
+                    if (!TryAdd(zip, f, rel, level) && File.Exists(f)) skipped.Add(f);
                 }
-                catch (IOException) { /* file vanished or is locked mid-backup: skip it */ }
-            }
             var manifest = zip.CreateEntry(ManifestName);
             using var w = new StreamWriter(manifest.Open());
             w.Write(JsonSerializer.Serialize(new { app = "Quill", schema = Storage.NotebookStore.SchemaVersion, created = now.ToString("O", CultureInfo.InvariantCulture) }));
@@ -94,15 +100,44 @@ public sealed class BackupService
         File.Move(tmpZip, zipPath);
 
         LastBackup = now;
-        if (prune) Prune(folder);
-        return new BackupInfo(zipPath, now, new FileInfo(zipPath).Length);
+        if (prune && skipped.Count == 0) Prune(folder);
+        return new BackupInfo(zipPath, now, new FileInfo(zipPath).Length) { Skipped = skipped };
     }
 
-    /// <summary>Everything in the notes folder except temp files and the settings/index cache (if it lives there).</summary>
+    /// <summary>Adds a file, trying for about a second if another app (a sync app uploading it) has it locked.</summary>
+    private static bool TryAdd(ZipArchive zip, string file, string name, CompressionLevel level)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            byte[] data;
+            // Read first, so a file that fails halfway never leaves a cut-off entry in the zip.
+            try { data = File.ReadAllBytes(file); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 6 || !File.Exists(file)) return false;
+                Thread.Sleep(50 * attempt);
+                continue;
+            }
+            var entry = zip.CreateEntry(name, level);
+            var time = new DateTimeOffset(File.GetLastWriteTime(file));
+            if (time.Year is >= 1980 and <= 2107) entry.LastWriteTime = time; // what a zip can hold
+            using var stream = entry.Open();
+            stream.Write(data);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Everything in the notes folder except temp files, backups and the settings/index cache (if they live there).
+    /// Backups are told by their names, not by <see cref="BackupFolder"/>: that can be a folder with notes in it too, such
+    /// as Documents when the notes are in Documents\Quill.
+    /// </summary>
     private bool ShouldBackUp(string file)
     {
-        if (IsUnder(file, _library.DataPath) || IsUnder(file, BackupFolder)) return false;
+        if (IsUnder(file, _library.DataPath)) return false;
         var name = System.IO.Path.GetFileName(file);
+        if (name.StartsWith(FilePrefix, StringComparison.OrdinalIgnoreCase)
+            && (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".partial", StringComparison.OrdinalIgnoreCase))) return false;
         if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) return false;
         if (name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) || name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)) return false;
         return true;
@@ -149,10 +184,20 @@ public sealed class BackupService
     {
         if (!IsValidBackup(zipPath)) throw new InvalidDataException("That file is not a Quill backup.");
 
-        var safety = CreateBackup(System.IO.Path.Combine(BackupFolder, "Before restore"), prune: false);
-
         var staging = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"quill-restore-{Guid.NewGuid():N}");
-        ZipFile.ExtractToDirectory(zipPath, staging);
+        BackupInfo safety;
+        try
+        {
+            Extract(zipPath, staging);
+            safety = CreateBackup(System.IO.Path.Combine(BackupFolder, "Before restore"), prune: false);
+            if (safety.Skipped.Count > 0)
+                throw new IOException($"\"{System.IO.Path.GetFileName(safety.Skipped[0])}\" is open in another app, so your current notes couldn't be backed up first. Nothing was changed.");
+        }
+        catch
+        {
+            DeleteStaging(staging);
+            throw;
+        }
         try
         {
             var root = _library.RootPath;
@@ -188,12 +233,57 @@ public sealed class BackupService
                 }
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"{ex.Message} Your notes from before are safe in {safety.Path}.", ex);
+        }
         finally
         {
             _library.Refresh();
-            try { Directory.Delete(staging, recursive: true); } catch (IOException) { }
+            DeleteStaging(staging);
         }
         return safety;
+    }
+
+    /// <summary>
+    /// Unpacks a backup and checks every file against the checksum stored with it (.NET doesn't), so a damaged backup is
+    /// refused before any current note is touched.
+    /// </summary>
+    private static void Extract(string zipPath, string staging)
+    {
+        const string damaged = "This backup is damaged, so it wasn't restored. Nothing was changed.";
+        try
+        {
+            ZipFile.ExtractToDirectory(zipPath, staging);
+            using var zip = ZipFile.OpenRead(zipPath);
+            foreach (var entry in zip.Entries)
+            {
+                if (entry.Name.Length == 0) continue; // a folder
+                if (Crc32(File.ReadAllBytes(System.IO.Path.Combine(staging, entry.FullName))) != entry.Crc32)
+                    throw new InvalidDataException($"{damaged} (\"{entry.FullName}\" can't be read.)");
+            }
+        }
+        catch (InvalidDataException ex) when (!ex.Message.StartsWith(damaged, StringComparison.Ordinal)) { throw new InvalidDataException(damaged, ex); }
+    }
+
+    private static uint Crc32(ReadOnlySpan<byte> data)
+    {
+        var crc = 0xFFFFFFFFu;
+        foreach (var b in data) crc = CrcTable[(byte)(crc ^ b)] ^ (crc >> 8);
+        return ~crc;
+    }
+
+    private static readonly uint[] CrcTable = Enumerable.Range(0, 256).Select(i =>
+    {
+        var c = (uint)i;
+        for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        return c;
+    }).ToArray();
+
+    private static void DeleteStaging(string staging)
+    {
+        try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static void TryDelete(string path)

@@ -950,7 +950,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         _inkLayoutTimer.Stop();
         CancelPageResize();
-        Save();
+        SaveBeforeLeaving();
         RefreshPreviewsInBackground(); // the page being left
         ClearSelection();
         Undo.Clear();
@@ -1122,6 +1122,25 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>
+    /// Saves a page that's about to be closed. If that fails (its file is locked by another app), the edits would go with
+    /// it, so they're kept as a page of their own.
+    /// </summary>
+    private void SaveBeforeLeaving()
+    {
+        Save();
+        if (!_dirty || _page is null) return;
+        _dirty = false;
+        try
+        {
+            var kept = App.Library.Store.KeepUnsaved(_page, System.IO.Path.Combine(App.Library.DataPath, "unsaved"));
+            App.Log($"A page couldn't be saved; its latest version was kept in {kept}");
+            Message?.Invoke($"Couldn't save \"{_page.Title}\". Your latest version was kept as \"{System.IO.Path.GetFileNameWithoutExtension(kept)}\", in {System.IO.Path.GetDirectoryName(kept)}.",
+                InfoBarSeverity.Warning);
+        }
+        catch (Exception ex) { App.Log("Unsaved changes couldn't be kept: " + ex); }
+    }
+
+    /// <summary>
     /// Saves pending changes, plus where each block sits on a page with write-over-text ink if that has changed,
     /// without touching the page's modified time. Exports call this first so the ink lands over the right text.
     /// </summary>
@@ -1273,7 +1292,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         CancelPageResize();
         FocusedText?.CatchUp(); // the last letters, typed just before closing
-        Save();
+        SaveBeforeLeaving();
         FlushPreview();
         foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _reconcileTimer, _inkBorderTimer, _dividerTimer }) t.Stop();
         _recognizeQueue.Clear();
