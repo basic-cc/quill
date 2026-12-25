@@ -59,6 +59,7 @@ jobs:
         run: |
           # A bigger screen than the runner's default 1024x768, closer to a Surface (best effort).
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Couldn't change the resolution: $_" }
+          Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0 -Type DWord -Force
           Add-Type -AssemblyName System.Windows.Forms
           Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
           # Windows Error Reporting writes a dump when Quill.exe crashes.
