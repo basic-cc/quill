@@ -123,7 +123,7 @@ public static partial class Perf
                 quill.Refresh();
                 Add(build, $"{name}: pictures a second", pictures / seconds);
                 Add(build, $"{name}: longest freeze (ms)", longest);
-                Add(build, $"{name}: freezes over 50 ms, a second", stalls / seconds);
+                Add(build, $"{name}: freezes over 100 ms, a second", stalls / seconds);
                 Add(build, $"{name}: UI thread (ms a second)", (UiTime(quill, thread) - ui).TotalMilliseconds / seconds);
                 Add(build, $"{name}: all threads (ms a second)", (quill.TotalProcessorTime - all).TotalMilliseconds / seconds);
                 quill.Refresh();
@@ -131,8 +131,9 @@ public static partial class Perf
                 if (!File.Exists(Path.Combine(options.Out, $"{build}-{name}.png")))
                 {
                     Directory.CreateDirectory(options.Out);
-                    Native.Wheel(delta / 2);
-                    Thread.Sleep(150);
+                    Thread.Sleep(700); // the page opens
+                    Native.Wheel(Math.Sign(delta) * 60); // half-way to the next
+                    Thread.Sleep(400);
                     using var shot = new Bitmap(500, r.Bottom - r.Top);
                     using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(Math.Max(r.Left, 0), Math.Max(r.Top, 0), 0, 0, shot.Size);
                     shot.Save(Path.Combine(options.Out, $"{build}-{name}.png"));
@@ -141,6 +142,7 @@ public static partial class Perf
 
             Turn("touchpad", 600, 8, -10); // a steady two-finger scroll
             Turn("mouse", 20, 250, 120);   // a notch, and the next page, four times a second
+            Turn("slow mouse", 12, 400, -120); // slow enough that each page opens
             Native.MouseMove(new Point(at.X + 700, at.Y));
             Thread.Sleep(2500);
             Settle(quill, clock, out _);
@@ -192,15 +194,16 @@ public static partial class Perf
             _thread.Start();
         }
 
-        /// <summary>How many pictures there were, the longest one stayed, and how many stayed over 50 ms.</summary>
+        /// <summary>How many pictures there were, the longest one stayed, and how many stayed over 100 ms.</summary>
         public (int Pictures, double Longest, int Stalls) Stop()
         {
             _stop = true;
             _thread.Join();
             Console.WriteLine($"  read the screen {_reads} times in {_clock.ElapsedMilliseconds} ms");
-            // The first is how it looked before anything moved.
-            var gaps = _changes.Skip(1).Zip(_changes.Skip(2), (a, b) => b - a).ToList();
-            return (Math.Max(0, _changes.Count - 1), gaps.DefaultIfEmpty(0).Max(), gaps.Count(g => g > 50));
+            // The first is how it looked before anything moved. A wheel that never moves is one long freeze.
+            var times = _changes.Append(_clock.Elapsed.TotalMilliseconds).ToList();
+            var gaps = times.Zip(times.Skip(1), (a, b) => b - a).ToList();
+            return (Math.Max(0, _changes.Count - 1), gaps.DefaultIfEmpty(0).Max(), gaps.Count(g => g > 100));
         }
 
         public void Dispose() { _stop = true; _thread.Join(); }

@@ -5,6 +5,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 
 ## 2026-12-25 · Smoother page wheel
 - The page wheel turns smoothly while you scroll through your pages. It used to stop for a moment each time a page opened.
+- Scroll quickly past several pages and only the one you stop on is opened, which takes much less work. Its title is on the wheel all the way.
 
 ## 2026-12-25 · Title and date off the page
 - New switch in **Settings → General**: **Title and date in the top left corner**. It takes the title and date off the page and shows them at the top left, beside the formatting bar. Exports still start with the title.

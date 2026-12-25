@@ -179,6 +179,9 @@ public sealed class MainWindow : Window
         _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
         _edgeHover.IsRepeating = false;
         _edgeHover.Tick += (_, _) => PeekPages();
+        _flipRest.Interval = TimeSpan.FromMilliseconds(FlipRestMs);
+        _flipRest.IsRepeating = false;
+        _flipRest.Tick += (_, _) => OpenFlipTarget();
         _peekEnd.IsRepeating = false;
         _peekEnd.Tick += (_, _) => EndSidebarPeek();
         _wheel.PointerWheelChanged += OnEdgeWheel;
@@ -437,6 +440,7 @@ public sealed class MainWindow : Window
 
     private void ShowView(View view, bool animate = true)
     {
+        _flipTo = null;
         if (view != View.Editor)
         {
             _editor.Save();
@@ -734,11 +738,18 @@ public sealed class MainWindow : Window
         FlipTo(next.Page.Id, forward ? 1 : -1);
     }
 
-    /// <summary>The page the wheel was turned to, until it is opened, and how many flips from the open one it is.</summary>
-    private (string PageId, int Offset)? _flipTo;
+    /// <summary>
+    /// The page the wheel was turned to, until it is opened: how many flips from the open one it is, and which that was.
+    /// </summary>
+    private (string PageId, int Offset, string? From)? _flipTo;
+    private long _lastFlip = long.MinValue / 2;
+    /// <summary>Flips closer together than this are on the way to a page further on, so only the last one is opened.</summary>
+    private const int FlipRestMs = 300;
+    /// <summary>Runs from a quick flip until the wheel has rested on its page.</summary>
+    private readonly DispatcherQueueTimer _flipRest = DispatcherQueue.GetForCurrentThread().CreateTimer();
 
     /// <summary>The page that scrolling goes on from: the open one, or the one about to be.</summary>
-    private string? FlipPageId => _flipTo?.PageId ?? _editor.Page?.Id;
+    private string? FlipPageId => _flipTo is { } to && to.From == _editor.Page?.Id ? to.PageId : _editor.Page?.Id;
 
     /// <summary>Opens a page on the page wheel, <paramref name="offset"/> flips from the open one, and turns the wheel to it.</summary>
     private void FlipTo(string pageId, int offset)
@@ -753,22 +764,30 @@ public sealed class MainWindow : Window
         }
         // Opening a page keeps this thread busy for a moment. The wheel turns without it, but only once it has been set
         // going, so that goes first and the page follows as soon as the frame with it is on its way to the screen.
+        var before = FlipPageId == _flipTo?.PageId ? _flipTo?.Offset ?? 0 : 0;
         Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
-        var waiting = _flipTo is not null;
-        _flipTo = (pageId, offset + (_flipTo?.Offset ?? 0));
-        if (waiting) return;
-        void OnFrame(object? sender, object e)
-        {
-            CompositionTarget.Rendering -= OnFrame;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_flipTo is not { } to) return; // another page was opened meanwhile
-                _flipTo = null;
-                if (!OpenFlipped(to.PageId, to.Offset) && _editor.Page is { } still)
-                    Wheel().Flip(PageFlip.Around(App.Library.Store, still.Id, PageWheel.Reach), -to.Offset);
-            });
-        }
-        CompositionTarget.Rendering += OnFrame;
+        _flipTo = (pageId, before + offset, _editor.Page?.Id);
+        var quick = Environment.TickCount64 - _lastFlip < FlipRestMs;
+        _lastFlip = Environment.TickCount64;
+        _flipRest.Stop();
+        CompositionTarget.Rendering -= OnFlipFrame;
+        if (quick) _flipRest.Start();
+        else CompositionTarget.Rendering += OnFlipFrame;
+    }
+
+    private void OnFlipFrame(object? sender, object e)
+    {
+        CompositionTarget.Rendering -= OnFlipFrame;
+        DispatcherQueue.TryEnqueue(OpenFlipTarget);
+    }
+
+    private void OpenFlipTarget()
+    {
+        if (_flipTo is not { } to) return;
+        _flipTo = null;
+        if (to.From != _editor.Page?.Id) return; // another page was opened meanwhile
+        if (!OpenFlipped(to.PageId, to.Offset) && _editor.Page is { } still)
+            Wheel().Flip(PageFlip.Around(App.Library.Store, still.Id, PageWheel.Reach), -to.Offset);
     }
 
     /// <summary>Opens a page that was flipped to and slides it in. False if it couldn't be opened (OpenPage said why).</summary>
