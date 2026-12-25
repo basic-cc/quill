@@ -2279,9 +2279,15 @@ public sealed class PageEditor : Grid, IBlockHost
         await Task.CompletedTask;
     }
 
+    private static readonly string _exp = Environment.GetEnvironmentVariable("QUILL_EXP") ?? "";
+    private static readonly List<object> _expKeep = [];
+
     public void ShowBlockMenu(IBlockView view, FrameworkElement anchor)
     {
+        App.Log($"TEMP block menu {view.GetType().Name}");
+        if (_exp == "nomenu") return;
         var menu = new MenuFlyout();
+        if (_exp == "keepmenu") _expKeep.Add(menu);
         void Item(MenuFlyoutSubItem? parent, string text, string glyph, Action a)
         {
             var it = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };

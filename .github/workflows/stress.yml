@@ -43,6 +43,10 @@ on:
         description: Stop Quill at the first use of freed memory instead of some time later (slower)
         default: false
         type: boolean
+      exp:
+        description: TEMP experiment
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -109,6 +113,7 @@ jobs:
           SEED: ${{ inputs.seed }}
           ONLY: ${{ inputs.only }}
           MOUSE_INK: ${{ inputs.mouse_ink }}
+          QUILL_EXP: ${{ inputs.exp }}
           FREQUENT_GC: ${{ inputs.frequent_gc }}
           DOTNET_STACK: ${{ github.workspace }}\artifacts\tools\dotnet-stack.exe
         run: |
@@ -136,7 +141,7 @@ jobs:
           if ((Test-Path $events) -and (Get-Item $events).Length -gt 0) { Write-Host '===== Windows event log (Quill)'; Get-Content $events -TotalCount 150 }
           Get-ChildItem $env:DUMPS -ErrorAction SilentlyContinue | Format-Table Name, Length
           $appLog = Join-Path $env:RESULTS 'quill-logs/quill.log'
-          if (Test-Path $appLog) { Write-Host '===== quill.log (end)'; Get-Content $appLog -Tail 25 }
+          if (Test-Path $appLog) { Write-Host '===== quill.log (end)'; Get-Content $appLog -Tail 60 }
           # What crashed, from the dumps: a native crash leaves no Quill crash log.
           $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
           if (Test-Path $cdb) {
