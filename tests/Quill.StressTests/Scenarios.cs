@@ -11,7 +11,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, title, navigate, text-size, export-pdf, page-dividers, page-view, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// undo-after-typing, title, navigate, text-size, export-pdf, page-dividers, page-view, page-view-stress, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -41,6 +41,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("export-pdf", ExportPdf);
         run.Step("page-dividers", PageDividers);
         run.Step("page-view", PageView);
+        run.Step("page-view-stress", PageViewStress);
         run.Step("pdf-pages", PdfPages);
         run.Step("export-markdown", ExportMarkdown);
         run.Step("big-page", BigPage);
@@ -1050,6 +1051,167 @@ public sealed class Scenarios(StressRun run)
             if (Labels().Count != dividersBefore) throw new StressFailure("The note set to pageless switched to page view with the default.");
         }
         finally { Default("Pageless"); }
+    }
+
+    /// <summary>"Page N" labels of the page breaks that Quill shows, top to bottom.</summary>
+    private List<string> PageLabels() => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).Select(e => e.SafeName())
+        .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^Page \d+$")).ToList();
+
+    /// <summary>Picks Page or Pageless in the toolbar's … panel. <paramref name="pause"/>: how long to leave it before closing the panel.</summary>
+    private void PickLayout(string option, int pause = 400)
+    {
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarMore"), TimeSpan.FromSeconds(5), "the toolbar's … button"));
+        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.ComboBox).And(cf.ByName("Layout")), TimeSpan.FromSeconds(5), "the Layout choice")
+            .AsComboBox().Select(option);
+        Thread.Sleep(pause);
+        QuillSession.Press(VirtualKeyShort.ESCAPE);
+    }
+
+    /// <summary>A small picture to insert: a colour gradient, as a PNG.</summary>
+    private static void MakePng(string path, int w, int h)
+    {
+        static byte[] Chunk(string type, byte[] data)
+        {
+            var t = System.Text.Encoding.ASCII.GetBytes(type);
+            var all = t.Concat(data).ToArray();
+            uint crc = 0xFFFFFFFF;
+            foreach (var b in all) { crc ^= b; for (var k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1; }
+            crc ^= 0xFFFFFFFF;
+            static byte[] Be(uint v) => new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v };
+            return Be((uint)data.Length).Concat(all).Concat(Be(crc)).ToArray();
+        }
+        var raw = new MemoryStream();
+        for (var y = 0; y < h; y++)
+        {
+            raw.WriteByte(0);
+            for (var x = 0; x < w; x++) { raw.WriteByte((byte)(40 + x * 200 / w)); raw.WriteByte((byte)(90 + y * 120 / h)); raw.WriteByte(210); }
+        }
+        var z = new MemoryStream();
+        using (var zs = new System.IO.Compression.ZLibStream(z, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true)) raw.WriteTo(zs);
+        var ihdr = new byte[] { (byte)(w >> 24), (byte)(w >> 16), (byte)(w >> 8), (byte)w, (byte)(h >> 24), (byte)(h >> 16), (byte)(h >> 8), (byte)h, 8, 2, 0, 0, 0 };
+        File.WriteAllBytes(path, new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }
+            .Concat(Chunk("IHDR", ihdr)).Concat(Chunk("IDAT", z.ToArray())).Concat(Chunk("IEND", Array.Empty<byte>())).ToArray());
+    }
+
+    /// <summary>
+    /// Page view under load: a long note in page view with fast typing, drawings, two pictures and an imported PDF,
+    /// scrolling and zooming, then switching between Page and Pageless quickly, also while typing and writing.
+    /// Afterwards nothing may be lost, the file must say page view, and the page breaks must match a PDF export.
+    /// </summary>
+    private void PageViewStress()
+    {
+        var data = run.Options.Data!;
+        var title = $"Paper stress {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Directory.CreateDirectory(run.ExportDir);
+        Ui.NewPage(run, title);
+        PickLayout("Page");
+        Thread.Sleep(800);
+
+        // Fast typing, straight onto the paper.
+        var lines = new List<string>();
+        string[] prefixes = { "", "", "", "# ", "## ", "- ", "1. ", "[] ", "> " };
+        for (var i = 0; i < 50; i++)
+        {
+            var prefix = prefixes[run.Rng.Next(prefixes.Length)];
+            lines.Add($"{prefix}Line {i} {Words(run.Rng, run.Rng.Next(3, 22))}");
+            if (prefix.Length > 0) lines.Add("");
+        }
+        lines.Add("Middle of the paper stress page");
+        QuillSession.TypeLines(lines, delayMs: 2);
+        run.Session.EnsureAlive("Fast typing in page view");
+
+        // Drawings at random places.
+        Ui.PickTool(run, "Pen");
+        var area = run.Session.PageArea;
+        var drawn = 0;
+        for (var i = 0; i < 3; i++)
+        {
+            Ui.ScrollTo(run, run.Rng.Next(0, 100));
+            drawn += Ui.Handwrite(run, new Point(area.Left + 140 + run.Rng.Next(200), area.Top + 150 + run.Rng.Next(Math.Max(1, area.Height - 350))), 2);
+        }
+        drawn += Ui.Handwrite(run, Ui.SpaceBelowText(run), 2);
+
+        // Two pictures and a two-page PDF, from the pen bar's + menu.
+        var png = Path.Combine(run.ExportDir, $"picture-{run.Rng.Next(100000)}.png");
+        MakePng(png, 480, 300);
+        var pdf = Path.Combine(run.ExportDir, $"paper-{run.Rng.Next(100000)}.pdf");
+        LibraryCheck.MakePdf(pdf, "Paper", 2);
+        void AddMenu(string item)
+        {
+            Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarAdd"), TimeSpan.FromSeconds(10), "the toolbar's + button"));
+            Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(item)), TimeSpan.FromSeconds(5), $"\"{item}\""));
+        }
+        for (var i = 0; i < 2; i++)
+        {
+            AddMenu("Image…");
+            Ui.OpenFile(run, png);
+            Thread.Sleep(800);
+        }
+        AddMenu("Import PDF into this page…");
+        Ui.OpenFile(run, pdf);
+        Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Import all pages")), TimeSpan.FromSeconds(15), "the \"Import all pages\" button"));
+        Thread.Sleep(1500);
+        Ui.FocusEnd(Ui.LastTextBlock(run));
+        QuillSession.TypeLines(new[] { "", "End of the paper stress page" }, delayMs: 2);
+        run.Screenshot($"page-view-stress-full-r{run.Round}");
+
+        // Scrolling and zooming on paper.
+        for (var i = 0; i < 12; i++) { Ui.ScrollTo(run, run.Rng.Next(0, 100)); Ui.Wheel(run, run.Rng.Next(-8, 8)); }
+        for (var i = 0; i < 3; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.OEM_MINUS);
+        Thread.Sleep(700);
+        run.Screenshot($"page-view-stress-zoomed-out-r{run.Round}");
+        for (var i = 0; i < 6; i++) QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.OEM_PLUS);
+        Thread.Sleep(700);
+        Native.MouseMove(new Point(area.Left + area.Width / 2, area.Top + area.Height / 3));
+        using (Keyboard.Pressing(VirtualKeyShort.CONTROL)) for (var i = 0; i < 6; i++) { Mouse.Scroll(i % 2 == 0 ? 1 : -1); Thread.Sleep(60); }
+        drawn += Ui.Handwrite(run, Ui.SpaceBelowText(run), 1, scale: 1.4);
+        run.Screenshot($"page-view-stress-zoomed-in-r{run.Round}");
+        QuillSession.Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0);
+        Thread.Sleep(700);
+        run.Session.EnsureAlive("Scrolling and zooming in page view");
+
+        // Switching quickly: back and forth with hardly a pause, then with typing and writing in between.
+        for (var i = 0; i < 6; i++) PickLayout(i % 2 == 0 ? "Pageless" : "Page", pause: 60);
+        for (var i = 0; i < 4; i++)
+        {
+            PickLayout(i % 2 == 0 ? "Pageless" : "Page", pause: 60);
+            Ui.FocusEnd(Ui.LastTextBlock(run));
+            QuillSession.TypeText($" switch{i}", delayMs: 1);
+            Ui.Wheel(run, run.Rng.Next(-6, 6));
+        }
+        PickLayout("Page");
+        run.Session.EnsureAlive("Switching between Page and Pageless quickly");
+        Thread.Sleep(2500); // the page breaks are worked out in the background
+
+        // Nothing lost, and the file says page view.
+        var page = LibraryProbe.WaitForPage(data, title, p => LibraryProbe.AllText(p).Contains("End of the paper stress page") && p.Paged == true
+            && LibraryProbe.AllText(p).Contains("switch3"), TimeSpan.FromSeconds(30))
+            ?? throw new StressFailure($"The page view stress note wasn't saved with all its text and page view (saved: {LibraryProbe.FindPage(data, title)?.Paged?.ToString() ?? "no layout"}).");
+        var missing = lines.Where(l => l.Length > 0).Select(l => l.TrimStart('#', '-', '1', '.', '[', ']', '>', ' ')).Where(l => !LibraryProbe.AllText(page).Contains(l)).ToList();
+        if (missing.Count > 0) throw new StressFailure($"{missing.Count} typed line(s) are missing, e.g. \"{missing[0]}\".");
+        var pictures = page.Blocks.Count(b => b.Type == BlockType.Image);
+        var pdfPages = page.Blocks.Count(b => b.Type == BlockType.Ink && b.ImagePath is not null);
+        var strokes = LibraryProbe.InkStrokes(page) + LibraryProbe.Annotations(page);
+        run.Log($"page view stress: {page.Blocks.Count} blocks, {pictures} pictures, {pdfPages} PDF pages, {strokes} strokes ({drawn} drawn)");
+        if (pictures != 2) throw new StressFailure($"Inserted 2 pictures in page view, the file has {pictures}.");
+        if (pdfPages != 2) throw new StressFailure($"Imported a 2-page PDF in page view, the file has {pdfPages} PDF pages.");
+        if (strokes < drawn) throw new StressFailure($"Drew {drawn} strokes in page view, the file has {strokes}.");
+
+        // The page breaks and the page number match a PDF export of the note.
+        Ui.ScrollTo(run, 100);
+        Thread.Sleep(600);
+        var last = run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number at the bottom").Name;
+        run.Screenshot($"page-view-stress-end-r{run.Round}");
+        var file = Path.Combine(run.ExportDir, $"paper-stress-r{run.Round}-{run.Rng.Next(100000)}.pdf");
+        Ui.Invoke(SidebarMenuItem(title, "Export page as PDF"));
+        Ui.SaveAs(run, file);
+        WaitForFile(file, "%PDF");
+        var exported = LibraryCheck.ReadPdf(file).Count;
+        var labels = PageLabels();
+        run.Log($"page view stress: the PDF has {exported} pages; labels {string.Join(", ", labels)}; page number at the end: {last}");
+        if (!labels.SequenceEqual(Enumerable.Range(2, exported - 1).Select(n => $"Page {n}")))
+            throw new StressFailure($"The PDF has {exported} pages, but page view labels its breaks: {string.Join(", ", labels)}.");
+        if (last != $"Page {exported} out of {exported}") throw new StressFailure($"The PDF has {exported} pages, but the page number says \"{last}\" in page view.");
     }
 
     /// <summary>

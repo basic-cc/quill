@@ -54,6 +54,7 @@ Scripted scenarios, each round:
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
 | `page-dividers` | Turn on **Show page dividers** (off by default) and compare the page count at the bottom with an exported PDF |
 | `page-view` | Switch a note to **Page** in the … menu's Layout: it sits on paper with its page breaks, **Show page dividers** shows on and greyed out, the file keeps the choice, and Pageless takes it all away again. Then **Settings → Page layout → Page** makes a new note open on paper while the pageless one stays pageless |
+| `page-view-stress` | Page view under load: 50 lines typed fast, drawings, two pictures and a 2-page PDF on paper, scrolling, zooming out and in (writing while zoomed), then switching Page / Pageless ten times in quick succession, also while typing. Nothing may be lost, the file must say page view, and the page breaks and page number must match a PDF export |
 | `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, resize all its pages and one page, undo, add a blank page, export that page and all pages of its PDF from its More menu, then the whole note |
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
