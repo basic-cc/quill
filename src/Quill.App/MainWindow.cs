@@ -45,7 +45,7 @@ public sealed class MainWindow : Window
 
     private const double SidebarWidth = 310, SidebarGap = 10;
     /// <summary>Width of the bar that hides and shows the sidebar.</summary>
-    private const double SidebarBarWidth = 22;
+    private const double SidebarBarWidth = 24;
     /// <summary>How much wider the sidebar gets while the mouse is over it.</summary>
     private const double SidebarHint = 14;
     /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
@@ -450,11 +450,11 @@ public sealed class MainWindow : Window
         {
             Content = new Grid
             {
-                Width = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
+                Width = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
                 Children =
                 {
-                    new Border { CornerRadius = new CornerRadius(6), Background = Palette.Get("GripFill"), Opacity = 0.35 },
-                    new FontIcon { Glyph = arrow, FontSize = 10, Foreground = Palette.TextPrimary },
+                    new Border { CornerRadius = new CornerRadius(7), Background = Palette.Get("GripFill"), Opacity = 0.35 },
+                    new FontIcon { Glyph = arrow, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = Palette.TextPrimary },
                 },
             },
             Width = SidebarBarWidth, MinWidth = 0, Padding = new Thickness(0, 10, 0, 10), CornerRadius = new CornerRadius(8),
