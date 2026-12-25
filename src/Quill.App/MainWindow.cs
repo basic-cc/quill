@@ -127,6 +127,7 @@ public sealed class MainWindow : Window
             Height = 48,
             RightHeader = _pagePosition,
         };
+        _titleBar.Resources["TitleBarTitleMargin"] = new Thickness(0, 0, 24, 0); // between "Quill" and the page's name (8 by default)
         _pagePosition.Foreground = Palette.TextSecondary;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_pagePosition, "PagePosition");
         _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
