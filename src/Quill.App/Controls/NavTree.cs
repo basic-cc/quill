@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
 
 namespace Quill.App.Controls;
@@ -119,8 +120,120 @@ public sealed class NavTree : StackPanel
         CollapsedChanged?.Invoke();
     }
 
+    // ------------------------------------------------------------------ scroll progress
+
+    /// <summary>Colours the row being scrolled to, from the left. One is enough: only one row fills at a time.</summary>
+    private Border? _fill;
+    private double _filled, _fillTarget;
+    private bool _filling;
+    private TimeSpan _lastFrame;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _fillForget;
+
+    /// <summary>Fills the row of the page being scrolled to with colour, as far as the scroll has come. Null empties it again.</summary>
+    /// <param name="amount">0 to 1.</param>
+    public void ShowProgress(string? id, double amount)
+    {
+        // A page in a collapsed folder or notebook fills that one's row.
+        while (id is not null && !_rows.ContainsKey(id)) id = _parents.GetValueOrDefault(id)?.Item.Id;
+        if (id is null) _fillTarget = 0;
+        else
+        {
+            var row = _rows[id];
+            if (_fill?.Parent != row || _fill.Opacity < 1)
+            {
+                ClearProgress();
+                _fill = new Border
+                {
+                    CornerRadius = new CornerRadius(5), IsHitTestVisible = false,
+                    Margin = new Thickness(-row.Padding.Left, 0, -row.Padding.Right, 0),
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5), GradientStops = { new GradientStop(), new GradientStop() },
+                    },
+                };
+                Grid.SetColumnSpan(_fill, 4);
+                row.Children.Insert(0, _fill);
+            }
+            _fillTarget = Math.Clamp(amount, 0, 1);
+            if (_fillForget is null)
+            {
+                _fillForget = DispatcherQueue.CreateTimer();
+                _fillForget.IsRepeating = false;
+                _fillForget.Interval = TimeSpan.FromMilliseconds(Quill.Core.Navigation.PageFlip.ForgetMs);
+                _fillForget.Tick += (_, _) => ShowProgress(null, 0);
+            }
+            _fillForget.Stop();
+            _fillForget.Start();
+        }
+        if (_fill is null || _filling) return;
+        _filling = true;
+        _lastFrame = TimeSpan.Zero;
+        CompositionTarget.Rendering += OnFillFrame;
+    }
+
+    /// <summary>The page scrolled to was opened: its row fills up and the colour fades away.</summary>
+    public void FinishProgress(string id)
+    {
+        ShowProgress(id, 1);
+        if (_fill is not { } fill) return;
+        _fillForget?.Stop();
+        StopFilling();
+        _filled = 1;
+        DrawFill();
+        var fade = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(350) };
+        Storyboard.SetTarget(fade, fill);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        var story = new Storyboard { Children = { fade } };
+        story.Completed += (_, _) => { if (_fill == fill) ClearProgress(); };
+        story.Begin();
+    }
+
+    private void ClearProgress()
+    {
+        StopFilling();
+        _fillForget?.Stop();
+        _filled = _fillTarget = 0;
+        if (_fill?.Parent is Grid row) row.Children.Remove(_fill);
+        _fill = null;
+    }
+
+    private void StopFilling()
+    {
+        if (!_filling) return;
+        _filling = false;
+        CompositionTarget.Rendering -= OnFillFrame;
+    }
+
+    private void OnFillFrame(object? sender, object e)
+    {
+        var now = ((RenderingEventArgs)e).RenderingTime;
+        var seconds = _lastFrame == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((now - _lastFrame).TotalSeconds, 0, 0.1);
+        _lastFrame = now;
+        _filled += (_fillTarget - _filled) * (1 - Math.Exp(-seconds * 13));
+        if (Math.Abs(_fillTarget - _filled) < 0.005)
+        {
+            _filled = _fillTarget;
+            StopFilling();
+            if (_filled == 0) { ClearProgress(); return; }
+        }
+        DrawFill();
+    }
+
+    private void DrawFill()
+    {
+        if (_fill?.Background is not LinearGradientBrush brush) return;
+        const double soft = 0.14; // half the width of the gradient's edge, as on the page wheel
+        var accent = ((SolidColorBrush)Palette.Get("AccentFillColorDefaultBrush")).Color;
+        var edge = -soft + _filled * (1 + 2 * soft);
+        brush.GradientStops[0].Color = Windows.UI.Color.FromArgb(128, accent.R, accent.G, accent.B);
+        brush.GradientStops[0].Offset = Math.Clamp(edge - soft, 0, 1);
+        brush.GradientStops[1].Color = Windows.UI.Color.FromArgb(0, accent.R, accent.G, accent.B);
+        brush.GradientStops[1].Offset = Math.Clamp(edge + soft, 0, 1);
+    }
+
     private void Render()
     {
+        ClearProgress();
         Children.Clear();
         _rows.Clear();
         void Add(NavNode n, int depth)
@@ -228,6 +341,7 @@ public sealed class NavTree : StackPanel
             var current = _byId.TryGetValue(item.Id, out var n) ? n.Item : item;
             if (current.Kind != NavKind.Page && node.Children.Count > 0 && current.Id == _selectedId) Toggle(current.Id);
             SelectedId = current.Id;
+            e.Handled = true; // a tap that reaches the sidebar itself expands it
             ItemInvoked?.Invoke(current);
         };
         row.ContextRequested += (s, e) =>

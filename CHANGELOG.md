@@ -22,6 +22,13 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-25 · See what's new before you update
 - The "Update available" bar has a **See what's new** link that opens the release notes on GitHub, instead of a description that got cut off.
 
+## 2026-12-24 · Floating sidebar and page thumbnails
+- The sidebar is now a floating panel. The button at the top left still hides it and brings it back.
+- Point at the sidebar and it stretches out a little, with an arrow on its right edge. Click the arrow or any empty part of it to open your notebooks across the whole window, with a preview thumbnail for every page. Press Esc to go back.
+- With the sidebar hidden, point near the left edge and a page wheel turns into view. Scroll with the mouse wheel or touchpad, or drag the wheel, to flip through the folder's pages, or click one to open it. The next page fills with colour as you get closer to it. Keep going to reach the notebook's other folders, whose names show between their pages.
+- Prefer something simpler than the wheel? Settings can show the sidebar panel at the left edge instead. Scrolling goes through your pages there too, and the next page fills with colour as you get closer to it.
+- With the pen bar docked on the left, the wheel opens to the right of it and the panel to the left, so you can always reach it.
+
 ## 2026-12-24 · Steadier with lots of input
 - Handwriting is read in the background, one line at a time, and only the lines you changed. Reading it is the likely cause of a crash while writing with the pen.
 - Fixed Quill freezing for good when you deleted a blank line right below a drawing, picture or divider (with the Delete key or the block's menu).

@@ -203,6 +203,8 @@ public sealed class PageEditor : Grid, IBlockHost
 
         // The ink toolbar floats over the page (added to the viewport below, above the input layer).
         _toolbar = new InkToolbar(Tools, Undo, BuildMoreMenu());
+        _toolbar.PointerEntered += (_, _) => IsPointerOnBar = true;
+        _toolbar.PointerExited += (_, _) => IsPointerOnBar = false;
         _toolbar.AddDrawingAreaRequested += () => InsertInkBlock();
         _toolbar.AddDividerRequested += () => InsertBlock(BlockType.Divider);
         _toolbar.ImportPdfRequested += () => _ = ImportPdfIntoPageAsync();
@@ -819,6 +821,7 @@ public sealed class PageEditor : Grid, IBlockHost
         var acc = new KeyboardAccelerator { Key = key, Modifiers = mods };
         acc.Invoked += (_, args) =>
         {
+            if (Visibility != Visibility.Visible) { args.Handled = false; return; } // Home or the explorer is showing
             // Let text boxes keep their own undo/copy/paste.
             if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or RichEditBox) { args.Handled = false; return; }
             if (onlyWithSelection && _selection.Count == 0 && !(key == VirtualKey.Escape && _pageResize is not null)) { args.Handled = false; return; }
@@ -1189,7 +1192,7 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>Draws the preview pictures of pages saved since their last one, on a background thread.</summary>
-    private void RefreshPreviewsInBackground()
+    public void RefreshPreviewsInBackground()
     {
         var store = App.Library.Store;
         if (store.StalePreviews().Count == 0) return;
@@ -1200,6 +1203,30 @@ public sealed class PageEditor : Grid, IBlockHost
             catch (Exception ex) { App.Log("Page preview not refreshed: " + ex.Message); }
             finally { Volatile.Write(ref _previewRunning, 0); }
         });
+    }
+
+    /// <summary>Room the pen bar takes along the left edge while it is docked there, from the page's inset; otherwise 0.</summary>
+    public double LeftBarWidth => Tools.ToolbarDock == ToolbarDock.Left ? InkToolbar.LeftMargin + _toolbar.ActualWidth : 0;
+
+    /// <summary>The pointer is on the pen bar.</summary>
+    public bool IsPointerOnBar { get; private set; }
+
+    /// <summary>Moves a pen bar docked on the left aside, without moving the page.</summary>
+    public void ShiftLeftBar(double shift, bool slide) => _toolbar.ShiftFromLeft(shift, slide);
+
+    /// <summary>The page itself, without the bars around it, which stay put when another page slides in.</summary>
+    public FrameworkElement PageView => _scroll;
+
+    /// <summary>
+    /// Keeps the page clear of what floats over the window's left edge. The paper and the formatting bar's band still
+    /// run underneath to the edge.
+    /// </summary>
+    public void SetLeftInset(double inset)
+    {
+        Padding = new Thickness(inset, 0, 0, 0);
+        _formatBar.Margin = _emptyState.Margin = new Thickness(-inset, 0, 0, 0);
+        _formatBar.SetLeftInset(inset);
+        _emptyState.Padding = new Thickness(inset, 0, 0, 0);
     }
 
     /// <summary>For closing the app: saves, then stops everything that would touch the library later.</summary>
