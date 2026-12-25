@@ -178,12 +178,16 @@ public sealed class MainWindow : Window
         _edgeStrip.PointerWheelChanged += OnEdgeWheel;
         _edgeStrip.PointerPressed += OnEdgePressed;
         _edgeStrip.PointerMoved += OnEdgeDragged;
-        _edgeStrip.PointerReleased += (_, _) => _edgeDragY = null;
-        _edgeStrip.PointerCaptureLost += (_, _) => _edgeDragY = null;
+        _edgeStrip.PointerReleased += (_, _) => EndEdgeDrag();
+        _edgeStrip.PointerCaptureLost += (_, _) => EndEdgeDrag();
         _edgeStrip.PointerExited += (_, _) => _edgeHover.Stop();
         _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
         _edgeHover.IsRepeating = false;
         _edgeHover.Tick += (_, _) => PeekWheel();
+        _wheel.PointerWheelChanged += OnEdgeWheel;
+        _wheel.Dragged += ScrollPages;
+        _wheel.DragEnded += () => { _flip.Reset(); _wheel.Settle(); };
+        _wheel.PageChosen += slice => FlipTo(slice.PageId, slice.Offset);
 
         _homeRow = BuildHomeRow();
 
@@ -569,20 +573,28 @@ public sealed class MainWindow : Window
     private void OnEdgeWheel(object sender, PointerRoutedEventArgs e)
     {
         e.Handled = true;
-        var wheel = e.GetCurrentPoint(_edgeStrip).Properties;
+        var wheel = e.GetCurrentPoint(null).Properties;
         // A touchpad mixes in a little sideways movement, which would keep starting the scroll again.
         if (!wheel.IsHorizontalMouseWheel) ScrollPages(-wheel.MouseWheelDelta);
     }
 
     private void OnEdgePressed(object sender, PointerRoutedEventArgs e)
     {
-        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse || !_edgeStrip.CapturePointer(e.Pointer)) return;
+        if (!e.GetCurrentPoint(null).Properties.IsLeftButtonPressed || !_edgeStrip.CapturePointer(e.Pointer)) return;
         e.Handled = true;
         _edgeDragY = e.GetCurrentPoint(_body).Position.Y;
         PeekWheel();
     }
 
-    /// <summary>Dragging a finger or pen up or down the left edge turns the wheel with it.</summary>
+    private void EndEdgeDrag()
+    {
+        if (_edgeDragY is null) return;
+        _edgeDragY = null;
+        _flip.Reset();
+        _wheel.Settle();
+    }
+
+    /// <summary>Dragging up or down the left edge turns the wheel with it.</summary>
     private void OnEdgeDragged(object sender, PointerRoutedEventArgs e)
     {
         if (_edgeDragY is not { } from) return;
@@ -614,11 +626,18 @@ public sealed class MainWindow : Window
             _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
             return;
         }
-        OpenPage(next.Page.Id);
-        if (_editor.Page?.Id != next.Page.Id) return; // couldn't be opened; OpenPage said why
+        FlipTo(next.Page.Id, forward ? 1 : -1);
+    }
+
+    /// <summary>Opens a page on the page wheel, <paramref name="offset"/> flips from the open one, and turns the wheel to it.</summary>
+    private void FlipTo(string pageId, int offset)
+    {
+        _flip.Reset();
+        OpenPage(pageId);
+        if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
         if (_view != View.Editor) ShowView(View.Editor, animate: false);
-        Animate(_editor, fromX: 0, fromY: forward ? 24 : -24);
-        _wheel.Flip(PageFlip.Around(store, next.Page.Id, PageWheel.Reach), forward ? 1 : -1);
+        if (offset != 0) Animate(_editor, fromX: 0, fromY: offset > 0 ? 24 : -24);
+        _wheel.Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
     }
 
     private AutoSuggestBox BuildSearchBox()

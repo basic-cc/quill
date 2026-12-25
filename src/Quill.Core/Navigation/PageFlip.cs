@@ -44,7 +44,7 @@ public sealed class PageFlip
     /// <summary>A page on the page wheel, <paramref name="Offset"/> flips from the open one.</summary>
     /// <param name="First">Nothing comes before it in the notebook.</param>
     /// <param name="Last">Nothing comes after it in the notebook.</param>
-    public sealed record Slice(int Offset, string Title, string FolderId, string Folder, int Number, int Count, string Notebook, bool First, bool Last);
+    public sealed record Slice(int Offset, string PageId, string Title, string FolderId, string Folder, int Number, int Count, string Notebook, bool First, bool Last);
 
     /// <summary>The open page and up to <paramref name="reach"/> pages either side, in the order the wheel flips through them.</summary>
     public static List<Slice> Around(NotebookStore store, string pageId, int reach)
@@ -57,7 +57,7 @@ public sealed class PageFlip
             var pages = store.GetPages(folder.Id);
             var i = pages.FindIndex(p => p.Id == id);
             if (i < 0) return;
-            slices.Add(new Slice(offset, pages[i].DisplayTitle, folder.Id, folder.Title, i + 1, pages.Count, notebook,
+            slices.Add(new Slice(offset, id, pages[i].DisplayTitle, folder.Id, folder.Title, i + 1, pages.Count, notebook,
                 First: i == 0 && Neighbour(store, id, false) is null, Last: i == pages.Count - 1 && Neighbour(store, id, true) is null));
         }
         Add(0, pageId, here);

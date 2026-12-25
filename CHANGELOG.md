@@ -9,7 +9,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 ## 2026-12-24 · Floating sidebar and page thumbnails
 - The sidebar is now a floating panel. The button at the top left still hides it and brings it back.
 - Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page. Press Esc to go back.
-- With the sidebar hidden, point near the left edge and a page wheel turns into view. Scroll with the mouse wheel or touchpad, or drag a finger along the edge, to flip through the folder's pages. The next page fills with colour as you get closer to it. Keep going to reach the notebook's other folders, whose names show between their pages.
+- With the sidebar hidden, point near the left edge and a page wheel turns into view. Scroll with the mouse wheel or touchpad, or drag the wheel, to flip through the folder's pages, or click one to open it. The next page fills with colour as you get closer to it. Keep going to reach the notebook's other folders, whose names show between their pages.
 
 ## 2026-12-24 · Export imported PDF pages, with your writing
 - The … menu on an imported PDF page now has **Export this page as PDF** and **Export PDF pages**, which lets you tick the pages you want. It only lists the pages that came in with that one, even if the note has other PDFs in it.
