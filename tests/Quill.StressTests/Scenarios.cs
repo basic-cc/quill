@@ -814,7 +814,7 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(1000);
 
         // Renaming, up in the corner.
-        var renamed = $"Corner renamed with quite a long name to cut short {tag}";
+        var renamed = $"Corner page renamed and cut short {tag}";
         Ui.Invoke(run.Session.WaitFor(cf => cf.ByName("Rename page"), wait, "the pencil beside the title"));
         Thread.Sleep(300);
         QuillSession.TypeText(renamed);
