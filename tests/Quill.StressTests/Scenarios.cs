@@ -862,7 +862,7 @@ public sealed class Scenarios(StressRun run)
         Ui.Invoke(SidebarMenuItem(renamed, toPage));
         Thread.Sleep(800);
         Expect(false, "Moved back to the page");
-        saved = LibraryProbe.WaitForPage(data, renamed, p => p.HeaderInCorner is null, SaveWait) ?? throw new StressFailure("Moving the title back to where the setting has it should clear the page's own choice.");
+        saved = LibraryProbe.WaitForPage(data, renamed, p => p.HeaderInCorner == false, SaveWait) ?? throw new StressFailure("Moving the title back to the page wasn't saved.");
         if (Ink(saved) != ink) throw new StressFailure("Moving the title back moved the ink over the text.");
         if (Math.Abs(FirstLine() - before) > 1) throw new StressFailure($"The first line didn't go back to where it was: {before}, then {FirstLine()}.");
     }

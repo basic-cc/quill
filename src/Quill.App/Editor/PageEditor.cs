@@ -1168,22 +1168,21 @@ public sealed class PageEditor : Grid, IBlockHost
     }
 
     /// <summary>
-    /// One page's own choice, from its … menu in the sidebar. Saved in its file, so it travels with the page. Picking
-    /// what the default is anyway clears it, and the page follows the default again.
+    /// One page's own choice, from its … menu in the sidebar. Saved in its file, so it travels with the page,
+    /// also when it's what the default is anyway: it then holds when the default changes.
     /// </summary>
     public void SetPageHeaderInCorner(string pageId, bool corner)
     {
-        bool? own = corner == DefaultHeaderInCorner ? null : corner;
         if (_page?.Id == pageId)
         {
-            _page.HeaderInCorner = own;
+            _page.HeaderInCorner = corner;
             MarkDirty();
             FollowHeaderChoice();
             PageInfoChanged?.Invoke(); // the window's title bar names the page only when the corner doesn't
         }
         else if (App.Library.Store.LoadPage(pageId) is { } page)
         {
-            page.HeaderInCorner = own;
+            page.HeaderInCorner = corner;
             App.Library.Store.SavePage(page, touch: false, preview: false);
         }
     }
