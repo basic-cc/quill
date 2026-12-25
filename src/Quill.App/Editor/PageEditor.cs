@@ -1023,7 +1023,9 @@ public sealed class PageEditor : Grid, IBlockHost
         _formatBar.Update(null);
         ApplyPageLayout(updateDividers: false);
         ClearPageDividers();
+        _blocksPanel.SheetStarts = null;
         UpdatePageDividers();
+        SplitTallDrawings();
         PageInfoChanged?.Invoke();
         // Again once the new blocks have been laid out, for the page count.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PageInfoChanged?.Invoke());
@@ -1125,7 +1127,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _dirty = true;
         _saveTimer.Stop();
         _saveTimer.Start();
-        if (_dividersShown && !_dividerTimer.IsRunning) _dividerTimer.Start();
+        if ((_dividersShown || _paged) && !_dividerTimer.IsRunning) _dividerTimer.Start();
     }
 
     /// <summary>Writes pending changes to the database now.</summary>
@@ -4560,9 +4562,10 @@ public sealed class PageEditor : Grid, IBlockHost
     private void UpdatePageDividers()
     {
         _dividerTimer.Stop();
-        if (!_dividersShown || _page is null)
+        if (!_dividersShown) ClearPageDividers();
+        if (!_paged) _blocksPanel.SheetStarts = null;
+        if (!(_dividersShown || _paged) || _page is null)
         {
-            ClearPageDividers();
             PageInfoChanged?.Invoke();
             return;
         }
@@ -4573,7 +4576,7 @@ public sealed class PageEditor : Grid, IBlockHost
         // Only what the layout needs: strokes are left out, as an area's height already covers them.
         var copy = new Page
         {
-            Id = page.Id, SectionId = page.SectionId, Title = page.Title, UpdatedAt = page.UpdatedAt,
+            Id = page.Id, SectionId = page.SectionId, Title = page.Title, UpdatedAt = page.UpdatedAt, Paged = _paged,
             Blocks = views.Select(v => v.Block).Select(b => new Block
             {
                 Type = b.Type, Text = b.Text, Checked = b.Checked, Indent = b.Indent,
@@ -4597,6 +4600,10 @@ public sealed class PageEditor : Grid, IBlockHost
                     _pageBreaks = breaks.Where(b => b.Block >= 0).Select(b => (views[b.Block], b.Char, b.InkY)).ToList();
                     PlacePageDividers();
                 }
+                // Page view: the sheets start where the PDF's pages do (the blocks that start one).
+                if (_paged && _page == page && breaks is not null)
+                    _blocksPanel.SheetStarts = breaks.Where(b => b.Block >= 0 && b.Char == 0 && b.InkY <= 0)
+                        .Select(b => views[b.Block].Element).ToHashSet();
                 if (stale) UpdatePageDividers();
             });
         });
@@ -4698,7 +4705,7 @@ public sealed class PageEditor : Grid, IBlockHost
     // =====================================================================================  page view
 
     /// <summary>Settings key for the layout of notes whose … menu hasn't picked one: "page" or "pageless".</summary>
-    public const string PagedSetting = "page.layout";
+    public const string PagedSetting = PdfExporter.PagedSetting;
 
     /// <summary>True when notes without their own choice open in page view (Settings → General → Page layout).</summary>
     public static bool DefaultPaged => App.Library.Store.GetSetting(PagedSetting) == "page";
@@ -4742,6 +4749,62 @@ public sealed class PageEditor : Grid, IBlockHost
         DrawSheets();
         _blockPlaces = null;
         PageInfoChanged?.Invoke();
+        SplitTallDrawings();
+    }
+
+    /// <summary>
+    /// Page view: cuts each drawing area taller than a sheet into one area per sheet (<see cref="InkSplit"/>), so no
+    /// stroke runs across two sheets. The first piece fills what's left of its sheet. Undo puts the area back whole.
+    /// Runs once the page is laid out, so it knows where the sheets are.
+    /// </summary>
+    private void SplitTallDrawings()
+    {
+        if (!_paged || _page is null || !_views.Any(v => InkSplit.NeedsSplit(v.Block))) return;
+        var page = _page;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_paged || _page != page) return;
+            var undo = new List<(Block Block, List<Stroke> Strokes, double Height, bool JoinNext, List<Block> Pieces, List<Stroke> FirstStrokes, double FirstHeight)>();
+            foreach (var view in _views.OfType<InkBlockView>().Where(v => InkSplit.NeedsSplit(v.Block)).ToList())
+            {
+                var b = view.Block;
+                var room = RoomOnPage(view);
+                // Too little left on this sheet for a useful piece: the area starts the next sheet whole instead.
+                var first = double.IsInfinity(room) || room < 160 ? InkSplit.SheetRoom : Math.Min(room - 12, InkSplit.SheetRoom);
+                var (strokes, height, join) = (b.Strokes, b.Height, b.JoinNext);
+                var pieces = InkSplit.Split(b, first);
+                if (pieces.Count == 0) continue;
+                view.SetHeight(b.Height);
+                view.Redraw();
+                var at = _views.IndexOf(view);
+                Batch(() => { for (var k = 0; k < pieces.Count; k++) InsertBlockAt(at + 1 + k, pieces[k]); });
+                undo.Add((b, strokes, height, join, pieces, b.Strokes, b.Height));
+            }
+            if (undo.Count == 0) return;
+            App.Log($"Page view: cut {undo.Count} tall drawing area(s) into {undo.Sum(u => u.Pieces.Count + 1)} sheets' worth");
+            MarkDirty();
+            Undo.Push(() =>
+            {
+                foreach (var (b, strokes, height, join, pieces, _, _) in undo)
+                {
+                    foreach (var p in pieces) if (ViewFor(p) is { } pv) RemoveBlock(pv);
+                    b.Strokes = strokes; b.JoinNext = join;
+                    if (ViewFor(b) is InkBlockView v) { v.SetHeight(height); v.Redraw(); }
+                }
+                MarkDirty();
+            }, () =>
+            {
+                foreach (var (b, _, _, _, pieces, firstStrokes, firstHeight) in undo)
+                {
+                    if (ViewFor(b) is not InkBlockView v) continue;
+                    b.Strokes = firstStrokes; b.JoinNext = false;
+                    v.SetHeight(firstHeight); v.Redraw();
+                    var at = _views.IndexOf(v);
+                    Batch(() => { for (var k = 0; k < pieces.Count; k++) InsertBlockAt(at + 1 + k, pieces[k]); });
+                }
+                MarkDirty();
+            });
+        });
     }
 
     /// <summary>Page view: the writing area (column coordinates) of the sheet at column y, or null in a gap or margin.</summary>
