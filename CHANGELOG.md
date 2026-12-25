@@ -5,8 +5,8 @@ so write entries for people using Quill: one `## date · title` heading per chan
 
 ## 2026-12-24 · Floating sidebar and page thumbnails
 - The sidebar is now a floating panel. Click the bar down its right edge to hide it, and the bar on the window's left edge to bring it back.
-- Point at the sidebar and it slides right a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page.
-- With the sidebar hidden, turn the mouse wheel at the far left edge to flip through the folder's pages. Keep going to reach the notebook's other folders.
+- Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page.
+- With the sidebar hidden, turn the mouse wheel at the far left edge to flip through the folder's pages on a page wheel that turns into view. Keep going to reach the notebook's other folders.
 - Picking a search result or importing a file from Home now takes you straight to the page.
 
 ## 2026-12-21 · Shorter ⋯ menu on the toolbar

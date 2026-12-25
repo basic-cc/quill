@@ -55,5 +55,22 @@ public class PageFlipTests
         Assert.Null(PageFlip.Neighbour(store, b1.Id, true)); // never leaves the notebook
         Assert.Equal(a2.Id, PageFlip.Neighbour(store, b1.Id, false)!.Value.Page.Id);
         Assert.Null(PageFlip.Neighbour(store, a1.Id, false));
+
+        var slices = PageFlip.Around(store, a2.Id, 4);
+        Assert.Equal(new[] { (-1, "a1", "A", 1, 2), (0, "a2", "A", 2, 2), (1, "b1", "B", 1, 1) },
+            slices.Select(s => (s.Offset, s.Title, s.Folder, s.Number, s.Count)));
+        Assert.Equal(new[] { 0, 1 }, PageFlip.Around(store, a1.Id, 1).Select(s => s.Offset));
+    }
+
+    [Fact]
+    public void ProgressFollowsTheScrollAndItsResistance()
+    {
+        var f = new PageFlip();
+        f.Scroll(120, false, 0);
+        Assert.Equal(0.5, f.Progress);
+        f.Scroll(120, false, 100);
+        Assert.Equal(0, f.Progress);
+        f.Scroll(-180, true, 1000);
+        Assert.Equal(-0.25, f.Progress);
     }
 }

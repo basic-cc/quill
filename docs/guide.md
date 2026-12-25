@@ -24,9 +24,9 @@ Drag a widget by its header to move it; the others make room, and Quill remember
 
 The sidebar is a panel floating over the left edge of the window. In a narrow window it covers the page, and closes when you pick one.
 
-- **Show or hide.** Click the bar down the sidebar's right edge. While the sidebar is hidden, the bar runs down the window's left edge; click it to bring the sidebar back.
-- **Flip through pages.** With the sidebar hidden, point at the far left edge and turn the mouse wheel. Two notches move one page within the folder. Keep going at the folder's end to reach the next folder in the notebook.
-- **Expand.** The sidebar slides right a little when you point at it. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window as large tiles, with breadcrumbs, search and New. Press the arrow at the top right, or open a page, to go back.
+- **Show or hide.** Click the bar down the sidebar's right edge. Its arrow points the way the sidebar will move. While the sidebar is hidden, the bar runs down the window's left edge; click it to bring the sidebar back.
+- **Flip through pages.** With the sidebar hidden, point at the far left edge and turn the mouse wheel. A wheel of pages turns into view with the open one in the middle. Two notches move one page within the folder. Keep going at the folder's end to reach the next folder in the notebook.
+- **Expand.** The sidebar stretches out and lightens a little when you point at it. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window as large tiles, with breadcrumbs, search and New. Press the arrow at the top right, or open a page, to go back.
 - **Thumbnails.** Every page shows a picture of itself in the expanded view. It updates a few seconds after you stop writing. Pages that are only in the cloud show an icon until they download.
 - **Home** opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
