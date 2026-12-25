@@ -69,6 +69,29 @@ public static class PageLayout
     /// <summary>Width (DIPs) of the page column in the editor. Ink coordinates are relative to this width.</summary>
     public const double ContentWidth = 800;
 
+    /// <summary>How much of the column (DIPs) fits on one US Letter page of a PDF export: 11 in less the margins, at export scale.</summary>
+    public const double LetterHeight = (792 - 2 * 54) * ContentWidth / (612 - 2 * 54);
+
+    /// <summary>
+    /// Which page of a note is on screen, and how many it has. A note that is mostly an imported PDF counts the PDF's
+    /// pages; any other note counts Letter pages. <paramref name="blocks"/> are the blocks from top to bottom, and
+    /// <paramref name="viewTop"/> and <paramref name="viewHeight"/> the visible part, all in column coordinates.
+    /// <paramref name="scrolled"/> runs from 0 (top of the note) to 1 (its end).
+    /// </summary>
+    public static (int Page, int Count) PageAt(IReadOnlyList<(double Top, double Height, bool PdfPage)> blocks, double viewTop, double viewHeight, double scrolled)
+    {
+        if (blocks.Count == 0) return (1, 1);
+        // Look near the top of the view at the start of the note and near its bottom at the end, so scrolling always
+        // goes from the first page to the last.
+        var at = viewTop + viewHeight * Math.Clamp(scrolled, 0, 1);
+        var pdf = blocks.Where(b => b.PdfPage).ToList();
+        if (pdf.Sum(b => b.Height) > blocks.Sum(b => b.Height) / 2)
+            return (Math.Max(1, pdf.Count(b => b.Top <= at)), pdf.Count);
+        var end = blocks[^1].Top + blocks[^1].Height;
+        var count = Math.Max(1, (int)Math.Ceiling((end - 1) / LetterHeight));
+        return (Math.Clamp((int)Math.Floor(at / LetterHeight) + 1, 1, count), count);
+    }
+
     public static double InkHeight(Block b) =>
         Math.Max(b.Height, InkGeometry.MaxY(b.Strokes) + 8);
 }

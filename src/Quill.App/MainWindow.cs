@@ -45,6 +45,8 @@ public sealed class MainWindow : Window
 
     private readonly Grid _root = new();
     private readonly TitleBar _titleBar;
+    /// <summary>"Page 2 out of 5" at the right of the title bar, while a page is open.</summary>
+    private readonly TextBlock _pagePosition = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0), Visibility = Visibility.Collapsed };
     private readonly Button _popOutButton;
     private readonly Grid _sidebar;
     private readonly NavTree _tree = new();
@@ -83,6 +85,8 @@ public sealed class MainWindow : Window
 
         _editor = new PageEditor(new InkToolState(App.Library.Store));
         _editor.TitleChanged += p => _tree.UpdateTitle(p.Id, p.Title);
+        _editor.TitleChanged += _ => UpdateTitleBar();
+        _editor.PageInfoChanged += UpdateTitleBar;
         _editor.Message += ShowMessage;
 
         _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
@@ -121,7 +125,10 @@ public sealed class MainWindow : Window
             IsPaneToggleButtonVisible = true,
             IsBackButtonVisible = false,
             Height = 48,
+            RightHeader = _pagePosition,
         };
+        _pagePosition.Foreground = Palette.TextSecondary;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_pagePosition, "PagePosition");
         _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(_titleBar);
@@ -343,6 +350,7 @@ public sealed class MainWindow : Window
         ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? (_backView == View.Home ? "Back to Home" : "Back to the page") : "Pop out the notebook explorer");
         _homeRow.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
         if (view == View.Home) _home.Refresh();
+        UpdateTitleBar();
 
         FrameworkElement shown = view switch { View.Home => _home, View.Explorer => _explorer, View.Settings => _settings, _ => _editor };
         if (view == View.Explorer)
@@ -354,6 +362,20 @@ public sealed class MainWindow : Window
         }
         if (view == View.Settings) _settings.Refresh();
         if (animate) Animate(shown, fromX: 0, fromY: 24);
+    }
+
+    /// <summary>The open page's name beside "Quill", and where you are in it at the right. Only while the page is showing.</summary>
+    private void UpdateTitleBar()
+    {
+        var page = _view == View.Editor ? _editor.Page : null;
+        var name = page?.DisplayTitle ?? "";
+        if (name.Length > 60) name = name[..59].TrimEnd() + "…"; // leave room for the window buttons
+        if (_titleBar.Subtitle != name) _titleBar.Subtitle = name;
+        _pagePosition.Visibility = page is null ? Visibility.Collapsed : Visibility.Visible;
+        if (page is null) return;
+        var (n, count) = _editor.PagePosition;
+        var text = $"Page {n} out of {count}";
+        if (_pagePosition.Text != text) _pagePosition.Text = text;
     }
 
     private void SetSidebarOpen(bool open, bool animate = true)

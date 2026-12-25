@@ -64,7 +64,9 @@ public static class Ui
 
     public static AutomationElement? SidebarEntry(QuillSession s, string title) =>
         s.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(title)))
-            .Where(e => !e.Offscreen() && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320)
+            // Below the title bar, which shows the open page's name too.
+            .Where(e => !e.Offscreen() && e.BoundingRectangle.Left < s.Window.BoundingRectangle.Left + 320
+                        && e.BoundingRectangle.Top > s.Window.BoundingRectangle.Top + 56)
             .OrderBy(e => e.BoundingRectangle.Top)
             .FirstOrDefault();
 
