@@ -134,6 +134,9 @@ public static class Ui
         Thread.Sleep(200);
     }
 
+    public static bool ZoomShown(StressRun run) => run.Session.Find(cf => cf.ByAutomationId("ZoomPill")) is { } pill && !pill.Offscreen();
+
+    /// <summary>The zoom level. Quill hides it when idle, which reads as "100%" here, so ask right after zooming.</summary>
     public static string ZoomLabel(StressRun run)
     {
         var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));
