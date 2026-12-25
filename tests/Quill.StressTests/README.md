@@ -58,6 +58,7 @@ Scripted scenarios, each round:
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
 | `burst` | Too much input at once, 12 seconds each: Enter and Backspace held, keys mashed, undo and redo, select-all-and-type, wheel and zoom, then keys, wheel and pen all together. The log shows how long Quill's UI thread took to answer and how long it went on working afterwards; more than 10 seconds fails. Single ones run by name: `burst-hold-enter`, `burst-hold-backspace`, `burst-many-enters`, `burst-mash-keys`, `burst-undo-redo`, `burst-select-type`, `burst-wheel-zoom`, `burst-pen-keys`, `burst-pen-pauses` and `burst-pen-only` (90 seconds each), `burst-pen-wheel`, `burst-everything`, `burst-everything-over-text` |
+| `perf` | Not a test but measurements, only run by name and on its own: install size, startup, memory, and what typing, new lines, scrolling and zooming cost on a short, a long and a hand-written page. Put a branch or commit (in full) in the workflow's `compare` box, or pass `--compare <other Quill.exe>`, to measure two versions in turns on the same machine |
 
 Then `chaos`: random typing, Markdown shortcuts, keys, pen, eraser, lasso (delete, copy, paste, move), tools, write over
 text, zoom, scrolling, undo, dragging, page switching, new pages, slash commands, copy and paste, window resizing.
