@@ -122,6 +122,15 @@ public static class Ui
         Thread.Sleep(200);
     }
 
+    /// <summary>Moves the mouse a little as a real one would. Setting its position alone doesn't always tell the app that it moved.</summary>
+    public static void Nudge()
+    {
+        for (var i = 0; i < 4; i++) { mouse_event(1 /* MOUSEEVENTF_MOVE */, i % 2 == 0 ? 2 : -2, 1, 0, 0); Thread.Sleep(30); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
+
     public static string ZoomLabel(StressRun run)
     {
         var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));
