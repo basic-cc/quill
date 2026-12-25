@@ -302,8 +302,10 @@ public sealed class MainWindow : Window
         _sidebarHost = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), Children = { _sidebar } };
         _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
         _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
-        _body = new Grid { Children = { content, _edgeStrip, _wheel, _sidebarHost } };
+        // The background makes empty parts of the page report the mouse too.
+        _body = new Grid { Background = new SolidColorBrush(Colors.Transparent), Children = { content, _edgeStrip, _wheel, _sidebarHost } };
         _body.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(FitEdgeStrip), true);
+        _body.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(FitEdgeStrip), true);
         _body.SizeChanged += (_, e) => { UpdateSidebarLayout(); _wheel.FitHeight(e.NewSize.Height); };
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
