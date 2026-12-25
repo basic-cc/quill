@@ -66,6 +66,7 @@ public static class Palette
         Def("AccentSubtleFillBrush", 0x1F005FB8, 0x2960CDFF);
         Def("ToolSelectedFill", 0x1F005FB8, 0x0FFFFFFF); // the pill behind the active pen-bar tool
         Def("GripFill", Grip, 0x4CFFFFFF);
+        Def("PageDivider", 0xFF9AA3B0, 0x66FFFFFF); // dashed lines between PDF pages: 2.5:1 on Page, there but quiet
         Def("FooterButtonFill", Field, 0x0FFFFFFF); // buttons under a drawing area
         Def("PaperPillFill", Raised, 0xFF2B2B2B);     // behind buttons that sit on a PDF page: solid, as the paper is always white
         Def("PaperPillStroke", StrokeStrong, 0xFF4A4A4A);
