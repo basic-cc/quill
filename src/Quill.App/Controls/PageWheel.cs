@@ -1,6 +1,8 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Quill.Core.Navigation;
@@ -11,7 +13,9 @@ namespace Quill.App.Controls;
 /// <summary>
 /// The page picker at the window's left edge: a big wheel whose hub is off screen, so only part of its right side shows.
 /// The open page is the highlighted slice in the middle, its neighbours fan out above and below, and the gap where
-/// another folder starts carries its name (the notebook's at either end). The page being scrolled to fills with colour. It turns with the mouse wheel and fades away after a moment. Display only: it takes no input.
+/// another folder starts carries its name (the notebook's at either end). The page being scrolled to fills with colour.
+/// It turns with the mouse wheel or by dragging it, and a click on a slice picks that page. It fades away after a moment,
+/// unless the pointer is on it.
 /// </summary>
 public sealed class PageWheel : Canvas
 {
@@ -19,6 +23,10 @@ public sealed class PageWheel : Canvas
     public const int Reach = 4;
 
     private const double Outer = 400, Inner = 190, HubX = -150;
+    /// <summary>Movement in mouse wheel units per pixel dragged: about one slice of the wheel flips one page.</summary>
+    private const double DragScale = PageFlip.PageStep / 110.0;
+    /// <summary>A press that moves less than this is a click.</summary>
+    private const double ClickSlop = 6;
     private const double SliceAngle = 22, FolderGap = 14;
     /// <summary>Window height the wheel needs at full size; it shrinks to fit below that.</summary>
     private const double FullHeight = 800;
@@ -32,8 +40,15 @@ public sealed class PageWheel : Canvas
     private double _angle, _target;
     /// <summary>How far the slices are filled towards the next page (see <see cref="Turn"/>), and where that is heading.</summary>
     private double _fill, _fillTarget;
-    private bool _turning;
+    private bool _turning, _over, _dragging;
+    private (double Y, PageFlip.Slice? Slice)? _press;
     private TimeSpan _lastFrame;
+
+    /// <summary>A slice was clicked.</summary>
+    public event Action<PageFlip.Slice>? PageChosen;
+    /// <summary>The wheel was dragged this far, in mouse wheel units (positive towards the next page).</summary>
+    public event Action<int>? Dragged;
+    public event Action? DragEnded;
 
     public PageWheel()
     {
@@ -66,9 +81,15 @@ public sealed class PageWheel : Canvas
         _hide.IsRepeating = false;
         _hide.Tick += (_, _) =>
         {
-            if (Opacity > 0)
+            if (_over || _press is not null)
+            {
+                if (_press is null) Settle();
+                else _hide.Start();
+            }
+            else if (Opacity > 0)
             {
                 Opacity = 0;
+                IsHitTestVisible = false;
                 _target = _fillTarget = 0;
                 _hide.Interval = TimeSpan.FromMilliseconds(200);
                 _hide.Start();
@@ -76,6 +97,70 @@ public sealed class PageWheel : Canvas
             else Dismiss();
         };
         Unloaded += (_, _) => StopTurning();
+
+        ManipulationMode = ManipulationModes.None;
+        PointerEntered += (_, _) => _over = true;
+        PointerExited += (_, _) => _over = false;
+        PointerPressed += OnPressed;
+        PointerMoved += OnMoved;
+        PointerReleased += OnReleased;
+        PointerCaptureLost += (_, _) => EndPress();
+    }
+
+    // ------------------------------------------------------------------ dragging and clicking
+
+    private void OnPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var at = e.GetCurrentPoint(null);
+        if (_press is not null || !at.Properties.IsLeftButtonPressed || !CapturePointer(e.Pointer)) return;
+        e.Handled = true;
+        _press = (at.Position.Y, SliceAt(e.OriginalSource as DependencyObject));
+    }
+
+    private void OnMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_press is not { } press) return;
+        var y = e.GetCurrentPoint(null).Position.Y;
+        if (!_dragging && Math.Abs(y - press.Y) < ClickSlop) return;
+        _dragging = true;
+        var delta = (int)((press.Y - y) * DragScale);
+        if (delta == 0) return; // too small to count yet: keep measuring from the same spot
+        _press = (y, null);
+        Dragged?.Invoke(delta);
+    }
+
+    private void OnReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_press is null) return;
+        var chosen = _dragging ? null : _press?.Slice;
+        e.Handled = true;
+        EndPress();
+        ReleasePointerCapture(e.Pointer);
+        if (chosen is not null) PageChosen?.Invoke(chosen);
+    }
+
+    private void EndPress()
+    {
+        if (_press is null) return;
+        _press = null;
+        if (!_dragging) return;
+        _dragging = false;
+        DragEnded?.Invoke();
+    }
+
+    private PageFlip.Slice? SliceAt(DependencyObject? d)
+    {
+        for (; d is not null && d != this; d = VisualTreeHelper.GetParent(d))
+            if (d is FrameworkElement { Tag: PageFlip.Slice slice }) return slice;
+        return null;
+    }
+
+    /// <summary>Turns back to rest on the open page, after a scroll or drag that stopped part-way.</summary>
+    public void Settle()
+    {
+        if (Visibility != Visibility.Visible) return;
+        _target = _fillTarget = 0;
+        Appear();
     }
 
     /// <summary>Hides it at once.</summary>
@@ -85,6 +170,7 @@ public sealed class PageWheel : Canvas
         StopTurning();
         _angle = _target = _turn.Angle = _fill = _fillTarget = 0;
         Opacity = 0;
+        IsHitTestVisible = _over = false;
         Visibility = Visibility.Collapsed;
     }
 
@@ -103,13 +189,13 @@ public sealed class PageWheel : Canvas
         Appear();
     }
 
-    /// <summary>The page <paramref name="step"/> away (+1 or -1) was opened: turns it into the middle.</summary>
+    /// <summary>The page <paramref name="step"/> flips away (negative for back) was opened: turns it into the middle.</summary>
     public void Flip(IReadOnlyList<PageFlip.Slice> slices, int step)
     {
         var from = AngleOf(step);
         Build(slices);
         _angle += from; // the same picture as before, now measured from the new page
-        _fill -= step;
+        _fill = Math.Abs(step) == 1 ? _fill - step : 0;
         _target = _fillTarget = 0;
         Appear();
     }
@@ -118,6 +204,7 @@ public sealed class PageWheel : Canvas
     {
         Visibility = Visibility.Visible;
         Opacity = 1;
+        IsHitTestVisible = true;
         _hide.Stop();
         _hide.Interval = TimeSpan.FromSeconds(1.3);
         _hide.Start();
@@ -196,6 +283,7 @@ public sealed class PageWheel : Canvas
     {
         _slices = slices;
         _rotor.Children.Clear();
+        ProtectedCursor = null;
         _fills.Clear();
         var here = slices.FirstOrDefault(s => s.Offset == 0)?.FolderId;
         PageFlip.Slice? before = null;
@@ -236,7 +324,7 @@ public sealed class PageWheel : Canvas
     {
         var open = s.Offset == 0;
         Brush text = open ? new SolidColorBrush(Palette.IsDark ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White) : Palette.TextPrimary;
-        var slice = new Canvas { RenderTransform = new RotateTransform { Angle = AngleOf(s.Offset) }, Opacity = sameFolder ? 1 : 0.8 };
+        var slice = new Canvas { RenderTransform = new RotateTransform { Angle = AngleOf(s.Offset) }, Opacity = sameFolder ? 1 : 0.8, Tag = s };
         Microsoft.UI.Xaml.Shapes.Path Shape(Brush fill) => new() { Data = Ring(Inner, open ? Outer + 14 : Outer, SliceAngle / 2 - 0.7), Fill = fill };
         var back = Shape(Palette.Get("AcrylicInAppFillColorDefaultBrush"));
         back.Stroke = Palette.Get("CardStrokeColorDefaultBrush");
@@ -246,6 +334,14 @@ public sealed class PageWheel : Canvas
         var fill = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5), GradientStops = { new GradientStop(), new GradientStop() } };
         _fills[s.Offset] = fill;
         slice.Children.Add(Shape(fill));
+        if (!open)
+        {
+            var hover = Shape(Palette.Get("AccentSubtleFillBrush"));
+            hover.Opacity = 0;
+            slice.Children.Add(hover);
+            slice.PointerEntered += (_, _) => { hover.Opacity = 1; ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand); };
+            slice.PointerExited += (_, _) => { hover.Opacity = 0; ProtectedCursor = null; };
+        }
 
         var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         label.Children.Add(new TextBlock

@@ -128,6 +128,14 @@ public static class Ui
         for (var i = 0; i < 4; i++) { mouse_event(1 /* MOUSEEVENTF_MOVE */, i % 2 == 0 ? 2 : -2, 1, 0, 0); Thread.Sleep(30); }
     }
 
+    /// <summary>Drags with the left button from where the mouse is, up (negative) or down.</summary>
+    public static void DragBy(int dy)
+    {
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        for (var i = 0; i < Math.Abs(dy) / 4; i++) { mouse_event(1, 0, Math.Sign(dy) * 4, 0, 0); Thread.Sleep(12); }
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
 

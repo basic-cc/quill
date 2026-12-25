@@ -577,6 +577,32 @@ public sealed class Scenarios(StressRun run)
             if (Title() == before) throw new StressFailure("Scrolling at the left edge didn't change the page.");
             Thread.Sleep(300);
             run.Screenshot($"flip-r{run.Round}");
+            // The page wheel also takes clicks on the page above or below the open one, and dragging.
+            var middle = run.Session.PageArea.Top + run.Session.PageArea.Height / 2;
+            void OnWheel(string what, params Action[] tries)
+            {
+                var from = Title();
+                foreach (var attempt in tries)
+                {
+                    Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, middle);
+                    Ui.Nudge();
+                    Thread.Sleep(600);
+                    attempt();
+                    Thread.Sleep(700);
+                    run.Screenshot($"wheel-{what}-r{run.Round}");
+                    if (Title() != from) return;
+                }
+                throw new StressFailure($"The page wheel didn't change the page on a {what}.");
+            }
+            void ClickAt(int dy)
+            {
+                Mouse.Position = new Point(Math.Max(window.Left, 0) + 110, middle + dy);
+                Ui.Nudge();
+                Thread.Sleep(200);
+                Mouse.Click(Mouse.Position);
+            }
+            OnWheel("click", () => ClickAt(110), () => ClickAt(-110));
+            OnWheel("drag", () => Ui.DragBy(-200), () => Ui.DragBy(200));
         }
         ToggleSidebar();
         Thread.Sleep(500);
