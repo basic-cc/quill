@@ -4,6 +4,7 @@ using FlaUI.Core.Input;
 using Quill.StressTests;
 
 // Quill stress tests: see README.md. Exit code 0 when nothing went wrong, 1 when anything did, 2 for bad arguments.
+if (args is [RecognitionStress.Argument]) return await RecognitionStress.ReadAsync();
 Options options;
 try { options = Options.Parse(args); }
 catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
@@ -21,16 +22,19 @@ run.PrepareData();
 
 run.Step("startup", () =>
 {
-    run.Launch();
+    // The step has already started Quill; starting it here too left a second copy running for the whole test.
     DumpTree(run.Session.Window, Path.Combine(options.Out, "ui-tree.txt"));
     run.Screenshot("startup");
 });
 
+RecognitionStress.Run(run);
 var scenarios = new Scenarios(run);
+var bursts = new Bursts(run);
 for (var round = 1; round <= options.Rounds; round++)
 {
     run.Round = round;
     scenarios.RunRound();
+    bursts.RunRound();
 }
 
 run.Round = options.Rounds + 1;

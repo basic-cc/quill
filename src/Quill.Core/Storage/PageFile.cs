@@ -96,6 +96,14 @@ public static class PageFile
                     w.WriteString("image", b.ImagePath);
                     w.WriteNumber("imageWidth", b.ImageWidth);
                     w.WriteNumber("imageHeight", b.ImageHeight);
+                    if (b.DisplayWidth > 0) w.WriteNumber("displayWidth", Math.Round(b.DisplayWidth, 2));
+                    if (b.PdfBlank) w.WriteBoolean("pdfBlank", true);
+                    if (b.PdfPath is not null)
+                    {
+                        w.WriteString("pdf", b.PdfPath);
+                        w.WriteNumber("pdfPage", b.PdfPage);
+                        if (b.PdfName is not null) w.WriteString("pdfName", b.PdfName);
+                    }
                 }
                 w.WriteEndObject();
             }
@@ -148,6 +156,11 @@ public static class PageFile
                         ImagePath = Str(el, "image"),
                         ImageWidth = Num(el, "imageWidth", 0),
                         ImageHeight = Num(el, "imageHeight", 0),
+                        PdfPath = Str(el, "pdf"),
+                        PdfPage = el.TryGetProperty("pdfPage", out var pp) && pp.TryGetInt32(out var ppv) ? ppv : 0,
+                        PdfName = Str(el, "pdfName"),
+                        PdfBlank = el.TryGetProperty("pdfBlank", out var blank) && blank.ValueKind == JsonValueKind.True,
+                        DisplayWidth = Math.Max(0, Num(el, "displayWidth", 0)),
                     };
                     b.Height = Num(el, "height", b.Height);
                     b.LineSpacing = Math.Clamp(Num(el, "lineSpacing", 1), 0.5, 4);
@@ -176,6 +189,44 @@ public static class PageFile
         // The property is written right after the header, so it is near the start whenever it exists.
         var head = utf8[..Math.Min(utf8.Length, 4096)];
         return head.IndexOf("\"preview\":"u8) >= 0;
+    }
+
+    /// <summary>
+    /// Reads just the <c>"preview"</c> picture from the start of a page file, without reading or parsing the ink and
+    /// text after it. Null if the file has none.
+    /// </summary>
+    public static byte[]? ReadPreview(Stream file)
+    {
+        var data = new byte[4096];
+        int length = 0, start = -1, scanned = 0;
+        while (true)
+        {
+            if (length == data.Length) Array.Resize(ref data, data.Length * 2);
+            var read = file.Read(data, length, data.Length - length);
+            length += read;
+            if (start < 0)
+            {
+                // Wait for the whole head (see HasPreview) unless the file is shorter.
+                if (read > 0 && length < 4096) continue;
+                var head = data.AsSpan(0, Math.Min(length, 4096));
+                var key = head.IndexOf("\"preview\":"u8);
+                if (key < 0) return null;
+                var after = key + "\"preview\":"u8.Length;
+                var quote = data.AsSpan(after, length - after).IndexOf((byte)'"');
+                if (quote < 0) return null;
+                start = scanned = after + quote + 1;
+            }
+            var end = data.AsSpan(scanned, length - scanned).IndexOf((byte)'"');
+            if (end >= 0)
+            {
+                var png = new byte[(scanned + end - start) / 4 * 3 + 3];
+                var ok = System.Buffers.Text.Base64.DecodeFromUtf8(data.AsSpan(start, scanned + end - start), png, out _, out var written)
+                         == System.Buffers.OperationStatus.Done;
+                return ok && written > 0 ? png[..written] : null;
+            }
+            scanned = length;
+            if (read == 0) return null;
+        }
     }
 
     /// <summary>

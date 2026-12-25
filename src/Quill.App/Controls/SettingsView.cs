@@ -117,6 +117,7 @@ public sealed class SettingsView : Grid
     public static FrameworkElement Choice(string title, string? description, IReadOnlyList<string> options, Func<int> get, Action<int> set, string? glyph = null)
     {
         var box = new ComboBox { ItemsSource = options.ToList(), SelectedIndex = Math.Clamp(get(), 0, options.Count - 1), MinWidth = 180 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, title);
         box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) set(box.SelectedIndex); };
         return Card(title, description, box, glyph);
     }

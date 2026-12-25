@@ -6,7 +6,7 @@ Notebooks → Folders (sections) → Pages → Blocks. Blocks are text, headings
 
 ## Search
 
-Top left. Covers page titles, text, and handwriting. Ink is recognised in the background so it is searchable without converting it.
+At the top of the sidebar. Covers page titles, text, and handwriting. Ink is recognised in the background so it is searchable without converting it.
 
 ## Home
 
@@ -22,19 +22,23 @@ Drag a widget by its header to move it; the others make room, and Quill remember
 
 ## Sidebar
 
-- **Title bar.** The left button shows or hides the sidebar.
-- **Expand** (the arrow right of search) pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
-- **Home** opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
+The sidebar is a panel floating over the left edge of the window. In a narrow window it covers the page, and closes when you pick one.
+
+- **Title bar.** The button at the top left shows or hides the sidebar. Next to Quill is the open page's name, and at the right is where you are in it ("Page 2 out of 5"): PDF pages for an imported PDF, US Letter pages for other notes.
+- **Flip through pages.** With the sidebar hidden, rest the mouse near the left edge and a wheel of pages turns into view with the open one in the middle. Scroll with the mouse wheel or touchpad, drag the wheel up or down, or click a page on it to go straight there. With a finger, drag up or down the very edge. Each notch moves one page within the folder. On Home it carries on from the last page you had open. The next page fills with colour as you get closer to it. Keep going at the folder's end to reach the next folder in the notebook, which takes three. Folder names show in the gaps between their pages, and the notebook's name at its start and end. Prefer something simpler? **⚙ Settings → Flip through pages at the left edge → Sidebar panel** slides the sidebar out instead; scrolling goes through the pages in the same way, and a pen bar docked on the left moves aside for it.
+- **Expand.** The sidebar stretches out, lightens a little and shows an arrow on its right edge when you point at it. Click any empty part of it, or that arrow, to open your notebooks across the whole window as large tiles, with breadcrumbs, search and New. Press Esc or the arrow at the top left, or open a page, to go back.
+- **Thumbnails.** Every page shows a picture of itself in the expanded view. It updates a few seconds after you stop writing. Pages that are only in the cloud show an icon until they download.
+- **Home**, the button left of search, opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
-- **New.** Double-click for a new page. Click once for page, notebook or folder. The arrow beside it imports a PDF or Markdown file.
+- **New page.** Click for a new page. The arrow beside it makes a notebook or folder, or imports a PDF or Markdown file.
 - **⚙ Settings.** Theme, start page, pen options, notes folder (move it into Google Drive, OneDrive or Dropbox), backups.
 
 ## Import, export and backups
 
 Right-click any notebook, folder or page, or use its **⋯** button.
 
-- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Single file** with the pictures embedded in the `.md` (GitHub and some sites block those). Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
-- **Import** Markdown files, or a PDF to annotate (the arrow next to **New**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink.
+- **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. To see where the PDF's pages will start and end, turn on **… → Show page dividers** in the pen toolbar. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Embed drawings in the .md** for a single file (GitHub and some sites block those pictures). Drawings over text become separate pictures below that text; PDF keeps them in place. Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
+- **Import** Markdown files, or a PDF to annotate (the arrow next to **New page**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink. The **…** menu on such a page exports it as a PDF with your ink, or lets you pick from the pages imported with it. The resize button makes one page or the whole PDF smaller, and **Add page below** adds a blank one.
 - **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in **⚙ Settings → Backups**.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.
 

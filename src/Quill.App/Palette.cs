@@ -53,6 +53,8 @@ public static class Palette
         Def("SubtleFillColorSecondaryBrush", 0x140F172A, 0x0FFFFFFF);
         Def("SubtleFillColorTertiaryBrush", 0x0B0F172A, 0x0AFFFFFF);
         Def("AcrylicInAppFillColorDefaultBrush", Raised, 0xF22C2C2C);
+        Def("LayerSolidBrush", Chrome, 0xFF202020);
+        Def("SidebarHoverBrush", 0xFFFFFFFF, 0xFF383838); // the sidebar, a little lighter under the mouse
         Def("SurfaceStrokeColorFlyoutBrush", Stroke, 0x33000000);
         Def("SolidBackgroundFillColorBaseBrush", Page, 0xFF202020);
         Def("TextFillColorPrimaryBrush", Ink, 0xFFFFFFFF);
@@ -64,7 +66,10 @@ public static class Palette
         Def("AccentSubtleFillBrush", 0x1F005FB8, 0x2960CDFF);
         Def("ToolSelectedFill", 0x1F005FB8, 0x0FFFFFFF); // the pill behind the active pen-bar tool
         Def("GripFill", Grip, 0x4CFFFFFF);
+        Def("PageDivider", 0xFF9AA3B0, 0x66FFFFFF); // dashed lines between PDF pages: 2.5:1 on Page, there but quiet
         Def("FooterButtonFill", Field, 0x0FFFFFFF); // buttons under a drawing area
+        Def("PaperPillFill", Raised, 0xFF2B2B2B);     // behind buttons that sit on a PDF page: solid, as the paper is always white
+        Def("PaperPillStroke", StrokeStrong, 0xFF4A4A4A);
 
 
         // Surfaces that are see-through (Mica) in dark mode and solid slate in light mode.
@@ -75,7 +80,6 @@ public static class Palette
         Def("PageDesk", 0xFFE9ECF1, 0x00000000);
         Def("PageSheet", Page, 0x0FFFFFFF);
         Def("PageSheetStroke", Stroke, 0x19FFFFFF);
-        Def("PageBreak", StrokeStrong, 0x33FFFFFF);
     }
 
     private static void Def(string key, uint light, uint dark) =>
