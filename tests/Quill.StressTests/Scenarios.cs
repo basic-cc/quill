@@ -761,7 +761,7 @@ public sealed class Scenarios(StressRun run)
         Mouse.Position = new Point(add.Left + add.Width / 2, add.Top + add.Height / 2);
         Ui.Nudge();
         Mouse.Click(Mouse.Position);
-        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem), TimeSpan.FromSeconds(3), $"the pen bar's + menu, with the {picker} out");
+        run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Import PDF into this page…")), TimeSpan.FromSeconds(3), $"the pen bar's + menu, with the {picker} out");
         QuillSession.Press(VirtualKeyShort.ESCAPE);
         Thread.Sleep(400);
         Mouse.Position = new Point(area.Left + area.Width / 2, middle);
