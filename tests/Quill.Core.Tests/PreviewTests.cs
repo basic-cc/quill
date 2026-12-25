@@ -102,6 +102,57 @@ public class PreviewTests
     }
 
     [Fact]
+    public void GetPreviewReturnsTheStoredPicture()
+    {
+        using var t = new TempLibrary();
+        var page = SavePage(t.Library);
+        var stored = PageFile.Deserialize(File.ReadAllBytes(t.Library.Store.GetPath(page.Id)!)).Preview;
+        Assert.Equal(stored, t.Library.Store.GetPreview(page.Id));
+        Assert.Null(t.Library.Store.GetPreview("no-such-page"));
+    }
+
+    [Fact]
+    public void GetPreviewDrawsAPictureForNotesWithoutOne()
+    {
+        using var t = new TempLibrary();
+        var page = SavePage(t.Library, previews: false);
+        var file = t.Library.Store.GetPath(page.Id)!;
+        var before = File.ReadAllBytes(file);
+        Assert.Equal(PngMagic, t.Library.Store.GetPreview(page.Id)![..4]);
+        Assert.Equal(before, File.ReadAllBytes(file)); // looking never changes the note
+
+        // A blank page gets one too.
+        t.Library.Store.WritePreviews = true;
+        var blank = t.Library.Store.CreatePage(page.SectionId);
+        Assert.Equal(PngMagic, t.Library.Store.GetPreview(blank.Id)![..4]);
+    }
+
+    [Theory]
+    [InlineData("{ \"preview\": \"AQID\", \"blocks\": [] }", new byte[] { 1, 2, 3 })]
+    [InlineData("{ \"preview\":\"AQI=\" }", new byte[] { 1, 2 })]
+    [InlineData("{ \"preview\": \"AQID", null)]
+    [InlineData("{ \"preview\": \"not base64!\" }", null)]
+    [InlineData("{ \"preview\": \"\" }", null)]
+    [InlineData("{ \"id\": \"x\" }", null)]
+    [InlineData("", null)]
+    public void ReadPreviewFindsOnlyAWholePicture(string json, byte[]? expected) =>
+        Assert.Equal(expected, PageFile.ReadPreview(new MemoryStream(Encoding.UTF8.GetBytes(json))));
+
+    [Fact]
+    public void PreviewChangedFollowsSavesAndBackgroundRefreshes()
+    {
+        using var t = new TempLibrary();
+        var page = SavePage(t.Library);
+        var changed = new List<string>();
+        t.Library.Store.PreviewChanged += changed.Add;
+        t.Library.Store.SavePage(page, touch: true, preview: false);
+        Assert.Empty(changed);
+        Assert.True(t.Library.Store.RefreshPreview(page.Id));
+        t.Library.Store.SavePage(page);
+        Assert.Equal(new[] { page.Id, page.Id }, changed);
+    }
+
+    [Fact]
     public void QuickSavesKeepTheOldPreviewAndABackgroundRefreshRedrawsIt()
     {
         using var t = new TempLibrary();

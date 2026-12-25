@@ -134,6 +134,39 @@ public static class Ui
         Thread.Sleep(200);
     }
 
+    /// <summary>Moves the mouse a little as a real one would. Setting its position alone doesn't always tell the app that it moved.</summary>
+    public static void Nudge()
+    {
+        for (var i = 0; i < 4; i++) { mouse_event(1 /* MOUSEEVENTF_MOVE */, i % 2 == 0 ? 2 : -2, 1, 0, 0); Thread.Sleep(30); }
+    }
+
+    /// <summary>Drags with the left button from where the mouse is, up (negative) or down.</summary>
+    public static void DragBy(int dy)
+    {
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        for (var i = 0; i < Math.Abs(dy) / 4; i++) { mouse_event(1, 0, Math.Sign(dy) * 4, 0, 0); Thread.Sleep(12); }
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
+    /// <summary>Drags with the left button from one point to another.</summary>
+    public static void Drag(Point from, Point to)
+    {
+        Mouse.Position = from;
+        Nudge();
+        mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
+        for (var i = 0; i < 600; i++)
+        {
+            int dx = to.X - Mouse.Position.X, dy = to.Y - Mouse.Position.Y;
+            if (Math.Abs(dx) + Math.Abs(dy) < 8) break;
+            mouse_event(1 /* MOUSEEVENTF_MOVE */, Math.Clamp(dx, -5, 5), Math.Clamp(dy, -5, 5), 0, 0);
+            Thread.Sleep(10);
+        }
+        mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
+
     public static string ZoomLabel(StressRun run)
     {
         var pill = run.Session.Find(cf => cf.ByAutomationId("ZoomPill"));

@@ -187,6 +187,44 @@ public static class PageFile
     }
 
     /// <summary>
+    /// Reads just the <c>"preview"</c> picture from the start of a page file, without reading or parsing the ink and
+    /// text after it. Null if the file has none.
+    /// </summary>
+    public static byte[]? ReadPreview(Stream file)
+    {
+        var data = new byte[4096];
+        int length = 0, start = -1, scanned = 0;
+        while (true)
+        {
+            if (length == data.Length) Array.Resize(ref data, data.Length * 2);
+            var read = file.Read(data, length, data.Length - length);
+            length += read;
+            if (start < 0)
+            {
+                // Wait for the whole head (see HasPreview) unless the file is shorter.
+                if (read > 0 && length < 4096) continue;
+                var head = data.AsSpan(0, Math.Min(length, 4096));
+                var key = head.IndexOf("\"preview\":"u8);
+                if (key < 0) return null;
+                var after = key + "\"preview\":"u8.Length;
+                var quote = data.AsSpan(after, length - after).IndexOf((byte)'"');
+                if (quote < 0) return null;
+                start = scanned = after + quote + 1;
+            }
+            var end = data.AsSpan(scanned, length - scanned).IndexOf((byte)'"');
+            if (end >= 0)
+            {
+                var png = new byte[(scanned + end - start) / 4 * 3 + 3];
+                var ok = System.Buffers.Text.Base64.DecodeFromUtf8(data.AsSpan(start, scanned + end - start), png, out _, out var written)
+                         == System.Buffers.OperationStatus.Done;
+                return ok && written > 0 ? png[..written] : null;
+            }
+            scanned = length;
+            if (read == 0) return null;
+        }
+    }
+
+    /// <summary>
     /// Formatting runs: <c>"spans": [ { "s": 0, "n": 5, "b": true, "i": true, "u": true, "x": true,
     /// "color": "#FFRRGGBB", "bg": "#FFRRGGBB", "size": 18, "link": "https://…" } ]</c>. Only set properties are written.
     /// </summary>
