@@ -66,6 +66,10 @@ the installer (`SetupIconFile`) and by the Start menu shortcuts from the install
 `Quill.svg`, export the sizes and run `python scripts/build-icon.py <folder of Quill-<size>.png>`; that also refreshes
 `docs/assets/icon.png` for the README.
 
+The installer wizard shows the logo too: `installer/wizard-large-*.bmp` (Finished page panel) and
+`installer/wizard-small-*.bmp` (top-right on the other pages), one per DPI scale. After changing `Quill-512.png`, rerun
+`python scripts/build-installer-images.py`.
+
 If Windows still shows an old or blank icon after an update, that's its icon cache: restart Explorer or sign out and in.
 
 ## Cutting a release
