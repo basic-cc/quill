@@ -16,6 +16,8 @@ Mouse.MovePixelsPerMillisecond = 8;
 Console.WriteLine($"Quill stress test: seed {options.Seed}, {options.Rounds} round(s), {options.Minutes} min of random actions");
 Console.WriteLine($"App: {options.App}\nNotes folder: {options.Data}\nResults: {options.Out}");
 
+if (options.Only is { Count: 1 } single && single.Contains("perf")) return Perf.Run(options);
+
 using var run = new StressRun(options);
 Console.WriteLine($"Pen input: {run.PenMode}");
 run.PrepareData();
