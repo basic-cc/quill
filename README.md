@@ -29,7 +29,7 @@ No installer wanted? Unzip [Quill-x64.zip](https://github.com/basic-cc/quill/rel
 - **Full pen support.** Pressure, eraser end, barrel button for straight lines. Fingers scroll, they don't scribble.
 - **Searchable handwriting.** Lasso ink to convert it to text.
 - **Rich blocks.** Headings, lists, checklists, code, LaTeX math and images, from the formatting bar, `/` or Markdown shortcuts. Drag to select across blocks.
-- **PDF and Markdown.** Import either and export both. Write on PDF pages, resize them, add blank ones, and export just the pages you pick. Page dividers show where each exported page will start.
+- **PDF and Markdown.** Import either and export both. Write on PDF pages, resize them, add blank ones, and export just the pages you pick. Page view puts a note on separate sheets that match the PDF.
 - **Quick to get around.** A floating sidebar opens your notebooks across the whole window, with a picture of every page. Or point at the left edge and scroll to flip through your pages.
 - **Light.** Starts quickly and stays smooth on long pages.
 - **Your notes are files.** Real folders in `Documents\Quill`, with daily backups. No account, no telemetry.

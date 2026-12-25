@@ -84,7 +84,8 @@ If Windows still shows an old or blank icon after an update, that's its icon cac
 
 1. Write `.github/release-notes/<tag>.md`. The website shows the first six `**Bold title**` lines under `## What's new`, each with
    the first sentence of its first bullet.
-2. Add a `## date · v1.2.0` entry above the version's changes in `CHANGELOG.md`, and put new features in the README's highlights.
+2. Condense the entries since the last release in `CHANGELOG.md` into one `## date · v1.2.0` entry, and put new features in the README's
+   highlights.
 3. In `docs/index.html`, update the built-in release section and its `data-version`. It shows when GitHub can't be reached, and
    while the new release is still being built.
 4. Merge that, then tag it straight away:
