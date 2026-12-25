@@ -456,7 +456,7 @@ public sealed class MainWindow : Window
         {
             Content = new Border
             {
-                Width = 4, CornerRadius = new CornerRadius(2), Background = Palette.Get("GripFill"),
+                Width = 4, CornerRadius = new CornerRadius(2), Background = Palette.Get("GripFill"), Opacity = 0.55,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch,
             },
             Width = SidebarBarWidth, MinWidth = 0, Padding = new Thickness(0, 14, 0, 14), CornerRadius = new CornerRadius(8),
