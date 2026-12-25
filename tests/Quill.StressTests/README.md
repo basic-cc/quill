@@ -47,6 +47,7 @@ Scripted scenarios, each round:
 | `slash-menu` | `/` commands and a `$$` equation |
 | `title` | A long title stays on one line after a short one, and the title bar shows the open page's name and "Page x out of y" |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
+| `text-size` | Import the same text twice, edit one copy, and check both show at the same size, also after opening the page again |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
 | `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, resize all its pages and one page, undo, add a blank page, export that page and all pages of its PDF from its More menu, then the whole note |
 | `export-markdown` | Export the page as Markdown through the folder picker |
