@@ -1,5 +1,9 @@
 # Guide
 
+## Tour
+
+The first time Quill opens, a tour of about a minute points out the main controls. Arrow keys or **Next** move through it, **Skip** or Esc ends it, and **⚙ Settings → Tour** shows it again.
+
 ## Structure
 
 Notebooks → Folders (sections) → Pages → Blocks. Blocks are text, headings, lists, checklists, quotes, code, dividers, images and drawing areas.

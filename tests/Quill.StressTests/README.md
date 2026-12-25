@@ -58,6 +58,7 @@ Scripted scenarios, each round:
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
+| `tour` | The tour from Settings, every step in light, dark and a small window, with a picture of each; keys pressed on it stay out of the page |
 | `kill-while-saving` | Quill killed 8 times just as it saves: nothing already saved is gone |
 | `two-windows` | Two Quill windows typing in the same page: every word ends up in a page |
 | `locked-page` | Typing in a page whose file another app has locked, then switching page or closing: the text is kept |
