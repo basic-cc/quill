@@ -207,7 +207,9 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .rel .head a{color:var(--bink)}
 .rel .facts{margin-top:clamp(24px,3vw,36px)}
 .rel .facts div{font-size:16px}
-.rel .facts[hidden],.dl small[hidden]{display:none}
+#next h3{font-size:clamp(20px,2vw,26px);margin-top:clamp(36px,4vw,56px)}
+#next .facts{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px}
+#next[hidden],.rel .facts[hidden],.dl small[hidden]{display:none}
 /* features */
 .head{display:flex;flex-wrap:wrap;gap:16px 48px;justify-content:space-between;align-items:flex-end;margin-bottom:clamp(28px,4vw,48px)}
 .head h2{font-size:clamp(26px,3.2vw,42px);max-width:14ch}
@@ -216,7 +218,7 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .btn,nav .links,.dl,.dl h2{font-family:"Inter Tight",Inter,"Segoe UI",sans-serif}
 .dl h2{letter-spacing:-.03em;font-weight:700}
 :root{--ph:clamp(72px,14vh,128px);--pt:clamp(20px,4vh,48px)}
-.feat{height:calc(100svh - 60px + 35vh)}
+.feat{height:calc(100svh - 60px + 12vh)}
 .feat:last-child{height:auto}
 .feat:last-child .pin{position:relative;top:0;height:auto;padding-bottom:clamp(16px,3vh,32px)}
 .pin{contain:layout;position:sticky;top:60px;height:calc(100svh - 60px);display:flex;flex-direction:column;padding:var(--pt) max(5vw,16px) 0;max-width:1340px;margin:0 auto;justify-content:center}
@@ -399,12 +401,12 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 @keyframes fcirc{0%,40%{stroke-dashoffset:1.05}54%,100%{stroke-dashoffset:0}}
 @keyframes fwipe{0%,54%{clip-path:inset(0 100% 0 0)}72%,100%{clip-path:inset(0 0 0 0)}}
 @media(max-width:1100px){.itb .opt,.fbar .opt{display:none}}
-@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.facts,#next .facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){:root{--ph:64px}.cur{grid-template-columns:minmax(0,1fr);gap:18px}.prog{margin-bottom:14px}.pin .demo svg{max-height:42svh}nav .links a:not(.btn){display:none}.app{min-height:380px}.itb{transform:translateX(-50%) scale(.78)}.page{padding-inline:20px}.ty{font-size:14.5px}}
 /* phones and upright tablets: text fills the width, so the background doodles would run through it */
 @media(max-width:860px){.doo{display:none}}
 @media(max-width:720px){footer nav a{padding-block:10px}footer nav{margin-block:-10px}}
-@media(max-width:420px){.itb{transform:translateX(-50%) scale(.6)}.facts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.itb{transform:translateX(-50%) scale(.6)}.facts,#next .facts{grid-template-columns:minmax(0,1fr)}.facts div{padding-top:14px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto;scroll-snap-type:none}.feat{height:auto;margin-top:0!important}.pin{position:static;height:auto;padding-block:48px}.prog,.peek{display:none}}
 </style>
 </head>
@@ -495,7 +497,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
   <div class="wrap">
     <h1>We made an <span class="act">actually<svg viewBox="0 0 300 30" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 20 C 60 8, 120 26, 170 14 S 260 6, 296 16"/></svg></span> good hybrid app.</h1>
     <div class="lede">
-      <p>Quill takes the parts of Notion, OneNote and Apple Notes that work and puts them in one free Windows app. You type, pick up the pen, and write on the same page.</p>
+      <p>The parts of Notion, OneNote and Apple Notes that work, in one free Windows app. Type, pick up the pen, and write on the same page.</p>
       <div class="cta">
         <a class="btn" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Windows</a>
         <a class="btn ghost" href="#features">See what it does</a>
@@ -560,10 +562,21 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       <p>Released <span id="reldate">December 14, 2026</span>. The <a id="rellink" href="https://github.com/basic-cc/quill/releases/latest">full notes are on GitHub</a>.</p>
     </div>
     <div class="facts" id="relfacts">
-      <div><b>Sync with Google Drive, OneDrive and Dropbox</b>Move your notes folder anywhere from Settings → Notes folder → Change…, such as a Google Drive, OneDrive or Dropbox folder, to sync notes between PCs.</div>
-      <div><b>Writing over text stays with its text</b>Handwriting on top of text moves with the text under it: type above it, drag the block, or press Enter in the middle, and the writing stays over the same words.</div>
-      <div><b>Typing and zoom</b>Pressing Enter right after the last letter of a line no longer loses the line.</div>
-      <div><b>Crash logs you can see</b>If Quill runs into an error it saves a report on your PC: Settings → Crash logs to read, copy or open them.</div>
+      <div><b>Sync with Google Drive, OneDrive and Dropbox</b></div>
+      <div><b>Writing over text stays with its text</b></div>
+      <div><b>Typing and zoom</b></div>
+      <div><b>Crash logs you can see</b></div>
+    </div>
+    <div id="next" data-after="1.1.0">
+      <h3>Coming next</h3>
+      <div class="facts">
+        <div><b>Floating sidebar</b>Open your notebooks across the whole window, with a picture of every page.</div>
+        <div><b>Page wheel</b>Point at the left edge and scroll to flip through your pages.</div>
+        <div><b>More for PDFs</b>Export only the pages you pick, resize them, and add blank ones.</div>
+        <div><b>Select across blocks</b>Drag over several blocks, then copy, delete or type over them.</div>
+        <div><b>Page dividers</b>See where each page of a PDF export will start.</div>
+        <div><b>Smaller, faster, safer</b>A quarter less disk space, a quicker start, and fixes for crashes and lost notes.</div>
+      </div>
     </div>
   </div>
 </section>
@@ -572,13 +585,12 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
   <div class="wrap">
     <div class="head">
       <h2>What Quill does.</h2>
-      <p>Type and write on the same page, and keep every note as a file on your PC.</p>
     </div>
     <div class="feats">
 
       <section class="feat" data-end=".98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Handwriting beside your text, or right on top of it.</h3>
-        <p>Pick up the pen anywhere and write between typed lines. The drawing area opens where the pen lands and grows as you write. Flip on <b>Write over text</b> to mark up the words themselves.</p></div>
+        <p>A drawing area opens where the pen lands and grows as you write. Flip on <b>Write over text</b> to mark up the words themselves.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, a drawing area opens under a typed line and a formula is handwritten. Then the Write over text button on the ink toolbar is switched on and the typed words are highlighted and circled."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/><g class="fbh"><rect class="qpg" x="0" y="26" width="400" height="22"/><rect class="qdiv" x="0" y="48" width="400" height=".8"/><rect class="qctl" x="12" y="30.5" width="66" height="13" rx="3"/><text x="18" y="39.6" font-size="7">Normal text</text><use href="#i-ChevronDown" x="67" y="34" width="6" height="6" class="ic thin" /><rect class="qctl" x="84" y="30.5" width="40" height="13" rx="3"/><use href="#i-Minus" x="87" y="34" width="6" height="6" class="ic thin" /><text x="104" y="39.6" font-size="7" text-anchor="middle">14</text><use href="#i-Plus" x="115" y="34" width="6" height="6" class="ic thin" /><use href="#i-Bold" x="136" y="32" width="10" height="10" class="ic " /><use href="#i-Italic" x="153" y="32" width="10" height="10" class="ic " /><use href="#i-Underline" x="170" y="32" width="10" height="10" class="ic " /><use href="#i-TextColor" x="187" y="32" width="10" height="10" class="ic " /><use href="#i-Highlighter" x="204" y="32" width="10" height="10" class="ic " /><rect class="tsep" x="220" y="32" width=".8" height="10"/><use href="#i-Link" x="227" y="32" width="10" height="10" class="ic " /><use href="#i-Picture" x="244" y="32" width="10" height="10" class="ic " /><rect class="tsep" x="260" y="32" width=".8" height="10"/><use href="#i-AlignLeft" x="267" y="32" width="10" height="10" class="ic " /><use href="#i-ListChecks" x="284" y="32" width="10" height="10" class="ic " /><use href="#i-ListBullets" x="301" y="32" width="10" height="10" class="ic " /><use href="#i-ListOrdered" x="318" y="32" width="10" height="10" class="ic " /></g>
 <text x="24" y="74" font-size="17" font-weight="600">Gibbs free energy</text>
 <text x="24" y="87" font-size="7" class="mu">Thursday, December 3, 2026  9:41 AM</text>
@@ -596,7 +608,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Import PDFs, Markdown, and soon slides.</h3>
-        <p>Pick the PDF pages you need from thumbnails, then write on them. Markdown files open as notes you can edit.</p></div>
+        <p>Pick the PDF pages you need, then write on them. Markdown opens as a note you can edit.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, New, then Import PDF opens the page picker. Typing 1-2, 4 in the pages box selects three of five pages, ready to import."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qside" x="0" y="26" width="132" height="214"/><rect class="qdiv" x="132" y="26" width=".8" height="214"/>
 <rect class="qctl" x="8" y="32" width="100" height="14" rx="3"/><text x="13" y="41.5" font-size="6" class="mu">Search notes and handwriting</text><use href="#i-Search" x="97" y="35.5" width="7" height="7" class="ic thin" /><use href="#i-Pop" x="114" y="35.5" width="7" height="7" class="ic thin" />
 <use href="#i-Home" x="18" y="55.5" width="9" height="9" class="ic " /><text x="31" y="62.8" font-size="7.5">Home</text><use href="#i-ChevronDown" x="10" y="75" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="73.5" width="9" height="9" class="ic " /><text x="31" y="80.8" font-size="7.5">Physics</text><use href="#i-ChevronDown" x="19" y="91" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="89.5" width="9" height="9" class="ic " /><text x="40" y="96.8" font-size="7.5">Lectures</text><use href="#i-Page" x="36" y="105.5" width="9" height="9" class="ic " /><text x="49" y="112.8" font-size="7.5">Week 3</text><rect class="qsub" x="6" y="118" width="120" height="16" rx="3"/><rect class="qacc" x="6" y="122.5" width="1.8" height="7" rx=".9"/><use href="#i-Page" x="36" y="121.5" width="9" height="9" class="ic " /><text x="49" y="128.8" font-size="7.5">Week 4</text><use href="#i-Right" x="19" y="139" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="137.5" width="9" height="9" class="ic " /><text x="40" y="144.8" font-size="7.5">Labs</text><use href="#i-Right" x="10" y="155" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="153.5" width="9" height="9" class="ic " /><text x="31" y="160.8" font-size="7.5">Reading</text><rect class="qaccf" x="8" y="216" width="92" height="17" rx="3.5"/><use href="#i-Plus" x="15" y="220.5" width="8" height="8" class="ic onacc" /><text x="27" y="227.5" font-size="7.5" class="onacc">New</text><rect x="84" y="219" width=".8" height="11" class="onaccf" opacity=".4"/><use href="#i-ChevronDown" x="88" y="221.5" width="6" height="6" class="ic onacc" /><rect class="qctl" x="105" y="216" width="20" height="17" rx="3.5"/><use href="#i-Gear" x="110.5" y="220.5" width="9" height="9" class="ic " /><rect class="qpg" x="133" y="26" width="267" height="214"/>
@@ -619,7 +631,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Dark mode that still prints black.</h3>
-        <p>Black ink shows up light on the dark page and exports as black on white, so your printouts don't come out grey. Blue and red stay the colour you wrote them in.</p></div>
+        <p>Black ink looks light on a dark page and exports as black on white. Other colours stay as you wrote them.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Black ink shows as near-white on Quill's dark page, and comes out black on a white page when exported as PDF. Blue and red stay as written."><rect class="qwin" width="400" height="240"/>
 <g><rect x="14" y="16" width="180" height="186" rx="7" fill="#202020" stroke="#3a3a3a"/>
 <g transform="translate(10 12) scale(.92)"><image href="assets/icon-96.png" x="14" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8" style="fill:#fff">Quill</text><use href="#i-Minus" x="126" y="9" width="8" height="8" class="ic thin"  style="stroke:#fff"/><use href="#i-Max" x="150" y="9" width="8" height="8" class="ic thin"  style="stroke:#fff"/><use href="#i-Close" x="174" y="9" width="8" height="8" class="ic thin"  style="stroke:#fff"/></g>
@@ -640,7 +652,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Slash commands.</h3>
-        <p>Type <code>/</code> for headings, checklists, dates, code with a language picker, and LaTeX that renders as you type.</p></div>
+        <p>Type <code>/</code> for headings, checklists, dates, code, and LaTeX that renders as you type.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, typing /co shows Code, which adds a code block with a language picker and Copy button. Typing /ma adds a math block whose LaTeX renders as you type."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qpg" x="0" y="26" width="400" height="214"/>
 <text x="24" y="62" font-size="17" font-weight="600">Integrals</text>
 <text x="24" y="75" font-size="7" class="mu">Wednesday, December 2, 2026  2:14 PM</text>
@@ -661,7 +673,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Your notes are local files.</h3>
-        <p>Notebooks are real folders in <code>Documents\Quill</code>, each page a <code>.quillnote</code> file. There's no account, sync service or telemetry, and Quill backs up every day to a folder you pick.</p></div>
+        <p>Notebooks are real folders in <code>Documents\Quill</code>, each page a <code>.quillnote</code> file. No account, no telemetry, and a backup every day.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="Windows File Explorer showing Documents, Quill, Physics: a folder and three .quillnote files with Quill's icon. Selecting Heat engines shows the note in the preview pane."><rect class="qwin" width="400" height="240"/>
 <rect class="qpg" x="0" y="0" width="400" height="26"/><rect class="qwin" x="8" y="6" width="96" height="20" rx="5"/><use href="#i-Folder" x="14" y="11" width="10" height="10" class="ic " /><text x="28" y="19" font-size="7.5">Physics</text><use href="#i-Close" x="92" y="13" width="6" height="6" class="ic thin" /><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" />
 <rect class="qctl" x="10" y="32" width="276" height="16" rx="4"/><text x="18" y="42.5" font-size="7.5">›  Documents  ›  Quill  ›  Physics</text>
@@ -681,7 +693,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
       <section class="feat" data-end="0.98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Export to PDF or Markdown.</h3>
-        <p>PDFs keep your ink sharp at any zoom and typeset your equations. Markdown keeps headings, fenced code and <code>$$</code> math.</p></div>
+        <p>PDFs keep ink sharp and typeset your equations. Markdown keeps headings, code and <code>$$</code> math.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="In Quill, right-clicking a page shows Export page as PDF and Export page as Markdown. Each one makes a file: a typeset PDF and a Markdown file with $$ math."><rect class="qwin" width="400" height="240"/><image href="assets/icon-96.png" x="10" y="7" width="12" height="12"/><text x="29" y="16.5" font-size="8">Quill</text><use href="#i-Minus" x="330" y="9" width="8" height="8" class="ic thin" /><use href="#i-Max" x="354" y="9" width="8" height="8" class="ic thin" /><use href="#i-Close" x="378" y="9" width="8" height="8" class="ic thin" /><rect class="qside" x="0" y="26" width="150" height="214"/><rect class="qdiv" x="150" y="26" width=".8" height="214"/><use href="#i-Home" x="18" y="43.5" width="9" height="9" class="ic " /><text x="31" y="50.8" font-size="7.5">Home</text><use href="#i-ChevronDown" x="10" y="63" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="61.5" width="9" height="9" class="ic " /><text x="31" y="68.8" font-size="7.5">Physics</text><use href="#i-ChevronDown" x="19" y="79" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="77.5" width="9" height="9" class="ic " /><text x="40" y="84.8" font-size="7.5">Thermodynamics</text><rect class="qsub" x="6" y="90" width="138" height="16" rx="3"/><rect class="qacc" x="6" y="94.5" width="1.8" height="7" rx=".9"/><use href="#i-Page" x="36" y="93.5" width="9" height="9" class="ic " /><text x="49" y="100.8" font-size="7.5">Heat engines</text><use href="#i-Page" x="36" y="109.5" width="9" height="9" class="ic " /><text x="49" y="116.8" font-size="7.5">Entropy</text><use href="#i-Right" x="19" y="127" width="6" height="6" class="ic thin mu2" /><use href="#i-Folder" x="27" y="125.5" width="9" height="9" class="ic " /><text x="40" y="132.8" font-size="7.5">Waves</text><use href="#i-Right" x="10" y="143" width="6" height="6" class="ic thin mu2" /><use href="#i-Book" x="18" y="141.5" width="9" height="9" class="ic " /><text x="31" y="148.8" font-size="7.5">Reading</text><rect class="qpg" x="151" y="26" width="249" height="214"/>
 <g class="ib1"><rect class="qinfo" x="160" y="34" width="232" height="20" rx="4"/><circle cx="171" cy="44" r="4.5" class="qok"/><use href="#i-Check" x="168" y="41" width="6" height="6" class="ic onok" /><text x="181" y="47" font-size="7">Exported to Heat engines.pdf.</text></g>
 <g class="ib2"><rect class="qinfo" x="160" y="34" width="232" height="20" rx="4"/><circle cx="171" cy="44" r="4.5" class="qok"/><use href="#i-Check" x="168" y="41" width="6" height="6" class="ic onok" /><text x="181" y="47" font-size="7">Exported to Heat engines.md.</text></g>
@@ -701,7 +713,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 
       <section class="feat" data-end=".98"><div class="pin"><div class="cur">
         <div class="txt"><div class="prog"><i></i></div><h3>Free forever.</h3>
-        <p>Quill has no subscription or account, and every feature and update costs nothing. It's open source under the GPL 3.0.</p></div>
+        <p>Every feature and update, with no subscription. Open source under the GPL 3.0.</p></div>
         <div class="demo anim"><svg viewBox="0 0 400 240" role="img" aria-label="A receipt for Quill: app $0, updates $0, no subscription, no account. The $0 total is circled in ink with the word forever."><rect class="qwin" width="400" height="240"/>
 <rect class="qpg" x="110" y="20" width="180" height="200" rx="7" style="stroke:var(--qk)"/>
 <image href="assets/icon-96.png" x="179" y="32" width="14" height="14"/><text x="197" y="43.5" font-size="11" font-weight="600">Quill</text>
@@ -805,7 +817,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       // the next real card stays hidden behind its preview until the hand-off, so the two never show at once
       const nx = feats[i + 1];
       if (nx) {
-        const handed = p >= 0.999 || p < -0.5;
+        const handed = p >= 0.999 || y + innerHeight < F.top;   // or still below the screen
         const v = handed ? '' : 'hidden';
         if (nx.pin.style.visibility !== v) nx.pin.style.visibility = v;
         const pv = handed && p >= 0.999 ? 'hidden' : '';
@@ -867,21 +879,16 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
   const plain = text => text.replace(/\s+by @\S+ in https?:\/\/\S+$/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').trim();
   const firstSentence = text => plain(text).split(/(?<=[.!?])\s+(?=[A-Z])/)[0];
 
-  // Up to four highlights from the "What's new" part of the notes: each bold title with its first bullet, or plain bullets when there are no titles.
+  // Up to four highlights from the "What's new" part of the notes: the bold titles, or the bullets when there are no titles.
   const highlights = notes => {
     const part = notes.replace(/\r/g, '').split(/^## /m).find(p => /^what.s (new|in|changed)\b/i.test(p)) ?? '';
-    const titled = [], bullets = [];
+    const titles = [], bullets = [];
     for (const line of part.split('\n').slice(1)) {
       const title = line.match(/^(?:\*\*(.+)\*\*|### (.+))$/), bullet = line.match(/^[-*] (.+)/);
-      if (title) titled.push({ title: plain(title[1] ?? title[2]), text: '' });
-      else if (bullet) {
-        const text = firstSentence(bullet[1]);
-        bullets.push({ title: '', text });
-        if (titled.length && !titled.at(-1).text) titled.at(-1).text = text;
-      }
+      if (title) titles.push({ title: plain(title[1] ?? title[2]), text: '' });
+      else if (bullet) bullets.push({ title: '', text: firstSentence(bullet[1]) });
     }
-    const withText = titled.filter(h => h.text);
-    return (withText.length ? withText : bullets).slice(0, 4);
+    return (titles.length ? titles : bullets).slice(0, 4);
   };
 
   const card = ({ title, text }) => {
@@ -903,6 +910,7 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       $('relfacts').hidden = !cards.length;
       $('dlversion').textContent = `Latest version: ${version}`;
       $('dlversion').hidden = false;
+      $('next').hidden = version !== $('next').dataset.after; // once it's out, it isn't coming next
     })
     .catch(error => console.warn('Showing the built-in release notes.', error));
 }

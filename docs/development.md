@@ -18,6 +18,13 @@ scripts/           Updater for CI builds (see below), Explorer extension build a
 
 `dotnet test tests/Quill.Core.Tests` runs on any OS. `dotnet build src/Quill.App` also compiles on Linux and macOS as a type check; the app only runs on Windows.
 
+Release build, same as CI:
+
+```powershell
+dotnet publish src/Quill.App -c Release -p:Platform=x64 -p:SelfContained=true -o out/x64
+iscc /DArch=x64 installer\quill.iss     # Inno Setup 6, writes dist\Quill-Setup-x64.exe
+```
+
 ## Crash logs
 
 `Quill.Core/Diagnostics/CrashLog.cs` writes the app log and crash reports to `%LOCALAPPDATA%\Quill\logs` (`QUILL_DATA\logs`
@@ -79,12 +86,16 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
+Then move the README's "Coming in the next version" list into its highlights, add the version's entry to `CHANGELOG.md`, and
+replace the "Coming next" cards in `docs/index.html`. The website hides those cards by itself once a release newer than the
+one in their `data-after` is out.
+
 The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
 
 The website (`docs/index.html`) follows the newest release by itself: its download buttons use the same links, and the release
 section reads the version, date and highlights from GitHub each time the page loads. The highlights come from the
-`## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines, each with the first sentence of
-its first bullet. The text written in the page is only a fallback for when GitHub can't be reached.
+`## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines. The text written in the
+page is only a fallback for when GitHub can't be reached.
 
 The website's fonts are in `docs/assets/fonts`, cut down by `scripts/build-site-fonts.py` to the weights the page uses. To use
 another weight, change it in the script and in the `@font-face` rules. `docs/assets/social-card.jpg` (1200 × 630) is the picture

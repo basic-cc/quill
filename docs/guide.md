@@ -22,6 +22,68 @@ Quill opens on Home, a page of widgets:
 
 Drag a widget by its header to move it; the others make room, and Quill remembers the order. The **⋯** menu on each widget (or Ctrl+Shift+arrow keys) moves it without dragging, and **Reset layout** puts everything back. Two or three columns on a wide window, one on a narrow one.
 
+## Pen
+
+| Action | Result |
+| --- | --- |
+| Pen down below or between blocks | New drawing area, already writing |
+| Pen down on text | Drawing area below that block. **… → Write over text** annotates on top instead: the writing stays with that text when you edit or drag it |
+| Eraser end | Erases strokes |
+| Barrel button held while writing | Straight line. Settings → **Holding the pen button while writing** → Lasso select makes it a lasso instead: convert to text, copy, cut, delete, recolour, move |
+| Finger or mouse | Scroll and select. **… → Draw with mouse and touch** to change |
+
+Toolbar: undo, redo, pen (ballpoint, fountain, pencil), highlighter, eraser, line, shapes, lasso, colours, move, paste.
+
+## Keyboard
+
+| Keys | Result |
+| --- | --- |
+| `#` `##` `###` + space | Heading 1 / 2 / 3 |
+| `-` + space | Bullet list |
+| `1.` + space | Numbered list |
+| `[]` + space | Checklist |
+| `>` + space | Quote |
+| ```` ``` ```` | Code block |
+| `$$` | Math equation (LaTeX) |
+| `---` | Divider |
+| `Enter` | New block |
+| `Tab` / `Shift+Tab` | Indent / outdent list item |
+| `Ctrl+Enter` | Toggle checklist item |
+| `Ctrl+A` | Select the text of every block on the page (drag across blocks to select part of it). New since 1.1.0 |
+| `Ctrl+Alt+1` `2` `3` | Heading 1 / 2 / 3 |
+| `Ctrl+Alt+0` | Body text |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / italic / underline |
+| `Ctrl+K` | Insert or edit a link (`Ctrl`+click opens it) |
+| `Ctrl+Shift+.` / `Ctrl+Shift+,` | Bigger / smaller text |
+| `Ctrl+Shift+L` `E` `R` `J` | Align left / center / right / justify |
+| `Ctrl+Shift+7` `8` `9` | Numbered list / bullet list / checklist |
+| `Ctrl+[` / `Ctrl+]` | Outdent / indent list item |
+| `Ctrl+\` | Clear formatting |
+| `/` | Command menu: headings, lists, checklist, quote, code, math, divider, drawing area, date, today, time |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+
+Markdown shortcuts work at the start of a block. `/` works at the start of a block or after a space; keep typing to filter (`/h2`, `/latex`, `/todo`), Enter to pick, Esc to dismiss.
+
+### Tool shortcuts
+
+These single keys work whenever you aren't typing in a text box, so they never get in the way of your writing. Press `?` (or `F1`) on a page to see them in the app.
+
+| Key | Tool |
+| --- | --- |
+| `Q` | Pen |
+| `H` | Highlighter |
+| `E` | Eraser |
+| `L` | Straight line |
+| `T` | Shapes (press again to switch shape) |
+| `S` | Select (press again for lasso or rectangle) |
+| `1` `2` `3` | Fine / medium / bold size for the current tool |
+| `W` | Write on top of text on / off |
+| `?` / `F1` | Show the shortcuts |
+
+Formatting exports to Markdown as `**bold**`, `*italic*`, `~~strikethrough~~` and `[links](…)`, and Markdown imports keep them. Colours, highlights, sizes and underline stay in Quill (PDF export is plain text for now).
+
+Math blocks render LaTeX as you type. Enter finishes the equation, Shift+Enter adds a line, click it to edit. Equations export to Markdown as `$$…$$` and to PDF as typeset images.
+
 ## Sidebar
 
 *New since 1.1.0: the floating panel, flipping through pages, thumbnails, the page name and number, and one-click New page.*
