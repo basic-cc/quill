@@ -577,6 +577,31 @@ public sealed class Scenarios(StressRun run)
             Thread.Sleep(300);
             run.Screenshot($"flip-r{run.Round}");
         }
+        // TEMP: touch and Home
+        {
+            string Title() => run.Session.Find(cf => cf.ByAutomationId("PageTitle")) is { } t ? Ui.GetText(t) : "";
+            var w = run.Session.Window.BoundingRectangle; var x = Math.Max(w.Left, 0) + 10; var y = w.Top + w.Height / 2;
+            Mouse.Position = new Point(900, y);
+            Thread.Sleep(2000);
+            foreach (var dy in new[] { -90, 90 })
+            {
+                var was = Title();
+                try { FlaUI.Core.Input.Touch.Drag(TimeSpan.FromMilliseconds(500), new Point(x, y), new Point(x, y + dy)); } catch (Exception ex) { Console.WriteLine("TOUCHTEST error " + ex.Message); }
+                Thread.Sleep(300);
+                run.Screenshot($"wheel-touch{dy}");
+                Console.WriteLine($"TOUCHTEST {dy}: '{was}' -> '{Title()}'");
+                Thread.Sleep(1800);
+            }
+            ToggleSidebar(); Thread.Sleep(500);
+            Mouse.Click(new Point(x + 40, w.Top + 124)); Thread.Sleep(900);
+            ToggleSidebar(); Thread.Sleep(500);
+            run.Screenshot("wheel-home0");
+            Mouse.Position = new Point(x, y); Thread.Sleep(600);
+            run.Screenshot("wheel-home1");
+            for (var i = 0; i < 2; i++) { Mouse.Scroll(-1); Thread.Sleep(250); }
+            for (var i = 0; i < 2; i++) { Mouse.Scroll(1); Thread.Sleep(250); }
+            run.Screenshot("wheel-home2");
+        }
         ToggleSidebar();
         Thread.Sleep(500);
         if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back.");
