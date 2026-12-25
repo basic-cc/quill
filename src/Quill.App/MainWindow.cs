@@ -368,8 +368,14 @@ public sealed class MainWindow : Window
 
         SetUpUpdateCheck(dq);
 
+        AppWindow.Closing += (_, e) =>
+        {
+            var f = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(Content.XamlRoot);
+            App.Log($"TEMP closing: focus {f?.GetType().Name} {(f as FrameworkElement)?.Name} {(f is DependencyObject d ? Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(d) : "")}\n{Environment.StackTrace}");
+        };
         Closed += (_, _) =>
         {
+            App.Log("TEMP closed\n" + Environment.StackTrace);
             foreach (var t in new[] { _rescanTimer, _pollTimer, _backupTimer, _infoTimer }) t?.Stop();
             _watcher?.Dispose();
             _editor.Shutdown(); // saves while the library is still open
