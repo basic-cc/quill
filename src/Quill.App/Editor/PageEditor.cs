@@ -238,6 +238,7 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
         AutomationProperties.SetAutomationId(_title, "PageTitle");
+        _titleSizer.FontFamily = _title.FontFamily;
         _title.TextChanging += (_, _) => FitTitleWidth();
         FitTitleWidth();
         _title.TextChanged += (_, _) =>
@@ -876,8 +877,8 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         _titleSizer.Text = _title.Text.Length > 0 ? _title.Text : _title.PlaceholderText;
         _titleSizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        // A little over, for the caret.
-        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width) + _title.Padding.Left + _title.Padding.Right + 12);
+        // A little over: a text box sets its text slightly wider than a TextBlock (3% was seen), and needs room for the caret.
+        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width * 1.05) + _title.Padding.Left + _title.Padding.Right + 12);
     }
 
     private void SetTitleLocked(bool locked)
