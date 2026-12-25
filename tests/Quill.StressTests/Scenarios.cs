@@ -138,10 +138,15 @@ public sealed class Scenarios(StressRun run)
 
     // ------------------------------------------------------------------ ink
 
+    /// <summary>The page as saved. A page that was only just made is saved a moment later.</summary>
+    private Page SavedPage(string title) =>
+        LibraryProbe.WaitForPage(run.Options.Data!, title, _ => true, SaveWait)
+        ?? throw new StressFailure($"\"{title}\" wasn't saved within {SaveWait.TotalSeconds:0} s.");
+
     private void PenWriting()
     {
         var title = WorkPage();
-        var before = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var before = LibraryProbe.InkStrokes(SavedPage(title));
         var drawn = Ui.Handwrite(run, Ui.SpaceBelowText(run), 3);
         var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.InkStrokes(p) >= before + drawn / 2, SaveWait);
         var after = page is null ? 0 : LibraryProbe.InkStrokes(page);
@@ -167,7 +172,7 @@ public sealed class Scenarios(StressRun run)
         Ui.ScrollTo(run, 0);
         var blocks = run.Session.VisibleTextBlocks();
         if (blocks.Count == 0) throw new StressFailure("No text on screen to write over.");
-        var before = LibraryProbe.Annotations(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var before = LibraryProbe.Annotations(SavedPage(title));
         var drawn = 0;
         try
         {
@@ -232,7 +237,7 @@ public sealed class Scenarios(StressRun run)
         }
         if (zoomed == "100%") throw new StressFailure("Neither Ctrl+=, Ctrl+numpad plus nor Ctrl+wheel zoomed in (or the zoom label isn't readable).");
         // Write and type while zoomed in.
-        var before = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var before = LibraryProbe.InkStrokes(SavedPage(title));
         var drawn = Ui.Handwrite(run, Ui.SpaceBelowText(run), 1, scale: 1.6);
         Ui.FocusEnd(Ui.LastTextBlock(run));
         QuillSession.TypeText(" zoomed typing");
@@ -304,7 +309,7 @@ public sealed class Scenarios(StressRun run)
         var title = WorkPage();
         Ui.ScrollTo(run, 0);
         var order = (Page p) => string.Join("|", p.Blocks.Where(b => b.Type != BlockType.Ink).Select(b => b.Id));
-        var before = order(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        var before = order(SavedPage(title));
         var blocks = run.Session.VisibleTextBlocks();
         if (blocks.Count < 4) throw new StressFailure($"Only {blocks.Count} text blocks on screen; need 4 to drag one.");
         var moves = 0;
@@ -398,7 +403,7 @@ public sealed class Scenarios(StressRun run)
         var page = LibraryProbe.WaitForPage(run.Options.Data!, title, _ => true, SaveWait)!;
         var c0 = LibraryProbe.InkStrokes(page);
         Thread.Sleep(1200);
-        c0 = LibraryProbe.InkStrokes(LibraryProbe.FindPage(run.Options.Data!, title)!);
+        c0 = LibraryProbe.InkStrokes(SavedPage(title));
 
         // Erase across the first word.
         var y = origin.Y - 15;
