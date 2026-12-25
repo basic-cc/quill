@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · Smaller and quicker to start
+- Quill takes up about a quarter less disk space, and its window shows sooner.
+
 ## 2026-12-25 · Page number and zoom in one place
 - "Page 2 out of 5" moved from the title bar to the bottom right, in the same pill as the zoom level.
 - The zoom level shows while you scroll or zoom. When you stop, it hides and the pill turns more see-through, with the page number still there.
