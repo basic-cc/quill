@@ -143,7 +143,7 @@ jobs:
             Get-ChildItem $env:DUMPS -Filter '*.dmp' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
               Write-Host "===== $($_.Name)"
               # A dump of a frozen Quill has no crash in it: every thread's stack shows what it was waiting for.
-              $commands = if ($_.Name -like 'hang-*') { '~*kn 50; q' } elseif ('${{ inputs.page_heap }}' -eq 'true') { '!analyze -v; .ecxr; r; kn 60; !heap -p -a @rcx; !heap -p -a @rax; !heap -p -a @rdi; !heap -p -a @rbx; !heap -p -a @rsi; q' } else { '!analyze -v; .ecxr; kn 60; q' }
+              $commands = if ($_.Name -like 'hang-*') { '~*kn 50; q' } elseif ('${{ inputs.page_heap }}' -eq 'true') { '!analyze -v; .ecxr; r; kn 60; .foreach /pS 4 (a {? @rcx}) {!heap -p -a a}; .foreach /pS 4 (a {? @rax}) {!heap -p -a a}; .foreach /pS 4 (a {? @rdi}) {!heap -p -a a}; .foreach /pS 4 (a {? @rbx}) {!heap -p -a a}; .foreach /pS 4 (a {? @rsi}) {!heap -p -a a}; q' } else { '!analyze -v; .ecxr; kn 60; q' }
               $lines = if ($_.Name -like 'hang-*') { 900 } else { 420 }
               & $cdb -z $_.FullName -y 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols' -c $commands 2>&1 |
                 Select-Object -Last $lines | ForEach-Object { "DMP $_" } | Write-Host
