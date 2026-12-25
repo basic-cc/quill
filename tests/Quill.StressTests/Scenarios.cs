@@ -679,6 +679,54 @@ public sealed class Scenarios(StressRun run)
         ToggleSidebar();
         Thread.Sleep(500);
         if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't come back.");
+        // The other choice for the left edge: the hidden sidebar slides out while the mouse is there, and scrolling flips pages.
+        if (titles.Count > 1)
+        {
+            void PickEdge(string option)
+            {
+                Ui.Invoke(settings);
+                Thread.Sleep(800);
+                run.Session.WaitFor(cf => cf.ByControlType(ControlType.ComboBox).And(cf.ByName("Flip through pages at the left edge")), TimeSpan.FromSeconds(5), "the left edge setting")
+                    .AsComboBox().Select(option);
+                Thread.Sleep(500);
+                run.Screenshot($"edge-setting-r{run.Round}");
+                Ui.Invoke(settings);
+                Thread.Sleep(500);
+            }
+            string Title() => run.Session.Find(cf => cf.ByAutomationId("PageTitle")) is { } t ? Ui.GetText(t) : "";
+            PickEdge("Sidebar panel");
+            ToggleSidebar();
+            Thread.Sleep(300);
+            var area = run.Session.PageArea;
+            Mouse.Position = new Point(Math.Max(area.Left, 0) + 45, area.Top + area.Height / 2);
+            Ui.Nudge();
+            Thread.Sleep(900);
+            Ui.Nudge();
+            if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out at the left edge.");
+            run.Screenshot($"edge-panel-r{run.Round}");
+            // TEMP many pages
+            for (var i = 0; i < 40; i++)
+                File.WriteAllBytes(Path.Combine(run.Session.DataDir, "My Notebook", "Quick Notes", $"Extra {i:00}.quillnote"), Quill.Core.Storage.PageFile.Serialize(new Page { Title = $"Extra {i:00}", SortOrder = 10 + i, Blocks = { new Block { Type = BlockType.Paragraph, Text = "Text" } } }));
+            Thread.Sleep(3500);
+            for (var i = 0; i < 70; i++) { Mouse.Scroll(-1); Thread.Sleep(150); }
+            Thread.Sleep(700);
+            run.Screenshot("edge-panel-many"); // TEMP end
+            var before = Title();
+            foreach (var notch in new[] { -1, -1, 1, 1 })
+            {
+                if (Title() != before) break;
+                Mouse.Scroll(notch);
+                Thread.Sleep(300);
+            }
+            if (Title() == before) throw new StressFailure("Scrolling over the slid-out sidebar didn't change the page.");
+            Mouse.Position = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+            Ui.Nudge();
+            Thread.Sleep(1800);
+            if (Showing("NewButton")) throw new StressFailure("The slid-out sidebar didn't go away.");
+            ToggleSidebar();
+            Thread.Sleep(500);
+            PickEdge("Page wheel");
+        }
         // A click on an empty part of the sidebar (left of New) expands it over the whole window; its close button and Escape bring it back.
         var edge = run.Session.WaitFor(cf => cf.ByAutomationId("NewButton"), TimeSpan.FromSeconds(5), "the New button").BoundingRectangle;
         Mouse.Position = new Point(edge.Left - 5, edge.Top + edge.Height / 2);

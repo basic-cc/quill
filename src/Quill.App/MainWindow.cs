@@ -41,6 +41,8 @@ public sealed class MainWindow : Window
     public const string WelcomeTitle = "Welcome to Quill";
     private const string LaunchSetting = "launch.open";
     private const string SidebarSetting = "ui.sidebarOpen";
+    /// <summary>What shows at the left edge while the sidebar is hidden: "wheel" (the default) or "panel".</summary>
+    private const string EdgePickerSetting = "ui.edgePicker";
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
 
@@ -80,6 +82,10 @@ public sealed class MainWindow : Window
     private readonly Grid _body;
     private readonly StackPanel _bars;
     private bool _sidebarOpen = true;
+    /// <summary>The hidden sidebar is out for a moment over the page, because the pointer is at the left edge.</summary>
+    private bool _sidebarPeek;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _peekEnd = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+    private readonly ScrollViewer _treeScroll;
     private readonly NavTree _tree = new();
     private readonly Grid _homeRow;
     private readonly TextBlock _homeLabel = new() { Text = "Home", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -184,7 +190,9 @@ public sealed class MainWindow : Window
         _edgeStrip.PointerExited += (_, _) => _edgeHover.Stop();
         _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
         _edgeHover.IsRepeating = false;
-        _edgeHover.Tick += (_, _) => PeekWheel();
+        _edgeHover.Tick += (_, _) => PeekPages();
+        _peekEnd.IsRepeating = false;
+        _peekEnd.Tick += (_, _) => EndSidebarPeek();
         _wheel.PointerWheelChanged += OnEdgeWheel;
         _wheel.Dragged += ScrollPages;
         _wheel.DragEnded += () => { _flip.Reset(); _wheel.Settle(); };
@@ -280,8 +288,8 @@ public sealed class MainWindow : Window
         searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 1);
         _sidebar.Children.Add(searchRow);
         _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
-        var treeScroll = new ScrollViewer { Content = _tree };
-        _sidebar.Children.Add(treeScroll); Grid.SetRow(treeScroll, 2);
+        _treeScroll = new ScrollViewer { Content = _tree };
+        _sidebar.Children.Add(_treeScroll); Grid.SetRow(_treeScroll, 2);
         _sidebar.Children.Add(commands); Grid.SetRow(commands, 3);
 
         // ---------------- content
@@ -307,6 +315,9 @@ public sealed class MainWindow : Window
         _sidebarHost = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), Children = { _sidebar } };
         _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
         _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
+        _sidebarHost.PointerEntered += (_, _) => _peekEnd.Stop();
+        _sidebarHost.PointerExited += (_, _) => { if (_sidebarPeek) KeepPeekFor(500); };
+        _sidebarHost.PointerWheelChanged += (sender, e) => { if (_sidebarPeek) OnEdgeWheel(sender, e); };
         // The background makes empty parts of the page report the mouse too.
         _body = new Grid { Background = new SolidColorBrush(Colors.Transparent), Children = { content, _edgeStrip, _wheel, _sidebarHost } };
         _body.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(FitEdgeStrip), true);
@@ -482,6 +493,7 @@ public sealed class MainWindow : Window
     private void SetSidebarOpen(bool open, bool remember = true)
     {
         _sidebarOpen = open;
+        _sidebarPeek = false;
         if (remember) App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
         UpdateSidebarLayout();
         if (open) Animate(_sidebarHost, fromX: -48, fromY: 0);
@@ -495,9 +507,13 @@ public sealed class MainWindow : Window
     {
         var full = _view == View.Explorer;
         var open = _sidebarOpen && !full;
-        _sidebarHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (!open) HintSidebar(false);
         var strip = !open && (_view is View.Editor or View.Home);
+        _sidebarPeek &= strip;
+        var showing = open || _sidebarPeek;
+        _sidebarHost.Visibility = showing ? Visibility.Visible : Visibility.Collapsed;
+        // While it is only out for a moment, scrolling goes through the pages (see OnEdgeWheel) instead of moving the list.
+        _treeScroll.VerticalScrollMode = _sidebarPeek ? ScrollMode.Disabled : ScrollMode.Auto;
+        if (!showing) HintSidebar(false);
         if (!strip) { _wheel.Dismiss(); _edgeHover.Stop(); }
         _edgeStrip.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 
@@ -557,7 +573,7 @@ public sealed class MainWindow : Window
                 _edgeHover.Stop();
                 _edgePeeked = false;
             }
-            else if (!_edgePeeked && !_edgeHover.IsRunning && _wheel.Visibility != Visibility.Visible) _edgeHover.Start();
+            else if (!_edgePeeked && !_edgeHover.IsRunning && !_sidebarPeek && _wheel.Visibility != Visibility.Visible) _edgeHover.Start();
         }
         if (_edgeStrip.Width != width) _edgeStrip.Width = width;
     }
@@ -565,12 +581,48 @@ public sealed class MainWindow : Window
     /// <summary>The wheel already showed itself since the mouse came to the edge, so it doesn't come back until scrolled.</summary>
     private bool _edgePeeked;
 
-    /// <summary>Shows the page wheel at rest, as a hint that scrolling here turns it.</summary>
-    private void PeekWheel()
+    private static bool EdgeShowsPanel => App.Library.Store.GetSetting(EdgePickerSetting) == "panel";
+
+    /// <summary>Shows the page wheel at rest, or the sidebar, as a hint that scrolling here goes through the pages.</summary>
+    private void PeekPages()
     {
         if (_edgeStrip.Visibility != Visibility.Visible || _editor.Page is not { } page) return;
         _edgePeeked = true;
-        _wheel.Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+        if (EdgeShowsPanel) PeekSidebar();
+        else _wheel.Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+    }
+
+    /// <summary>Slides the hidden sidebar out over the page until the pointer leaves it.</summary>
+    private void PeekSidebar()
+    {
+        if (!_sidebarPeek)
+        {
+            _sidebarPeek = true;
+            UpdateSidebarLayout();
+            Animate(_sidebarHost, fromX: -48, fromY: 0);
+        }
+        if (!_sidebarHinted) KeepPeekFor(1500); // the pointer isn't on it yet, or it is a finger
+    }
+
+    private void KeepPeekFor(int ms)
+    {
+        _peekEnd.Stop();
+        _peekEnd.Interval = TimeSpan.FromMilliseconds(ms);
+        _peekEnd.Start();
+    }
+
+    private void EndSidebarPeek()
+    {
+        if (!_sidebarPeek) return;
+        // Stay while one of its menus is open, or while typing in its search box.
+        var typing = FocusManager.GetFocusedElement(_root.XamlRoot) is TextBox && _search.FocusState != FocusState.Unfocused;
+        if (typing || _edgeDragY is not null || VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Any(p => p.Child is not ToolTip))
+        {
+            KeepPeekFor(500);
+            return;
+        }
+        _sidebarPeek = false;
+        UpdateSidebarLayout();
     }
 
     private void OnEdgeWheel(object sender, PointerRoutedEventArgs e)
@@ -586,7 +638,7 @@ public sealed class MainWindow : Window
         if (!e.GetCurrentPoint(null).Properties.IsLeftButtonPressed || !_edgeStrip.CapturePointer(e.Pointer)) return;
         e.Handled = true;
         _edgeDragY = e.GetCurrentPoint(_body).Position.Y;
-        PeekWheel();
+        PeekPages();
     }
 
     private void EndEdgeDrag()
@@ -621,12 +673,14 @@ public sealed class MainWindow : Window
         if (PageFlip.Neighbour(store, page.Id, forward) is not { } next)
         {
             _flip.Reset();
-            _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
+            if (EdgeShowsPanel) PeekSidebar();
+            else _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
             return;
         }
         if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
         {
-            _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
+            if (EdgeShowsPanel) PeekSidebar();
+            else _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
             return;
         }
         FlipTo(next.Page.Id, forward ? 1 : -1);
@@ -640,7 +694,8 @@ public sealed class MainWindow : Window
         if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
         if (_view != View.Editor) ShowView(View.Editor, animate: false);
         if (offset != 0) Animate(_editor, fromX: 0, fromY: offset > 0 ? 24 : -24);
-        _wheel.Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+        if (EdgeShowsPanel) PeekSidebar();
+        else _wheel.Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
     }
 
     private AutoSuggestBox BuildSearchBox()
@@ -722,6 +777,10 @@ public sealed class MainWindow : Window
                 new[] { "Home", "Last page I had open" },
                 () => store.GetSetting(LaunchSetting) == "last" ? 1 : 0,
                 i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), "\uE7E8"),
+            SettingsView.Choice("Flip through pages at the left edge", "What shows while the sidebar is hidden and you point at the left edge. Scrolling goes through your pages in both.",
+                new[] { "Page wheel", "Sidebar panel" },
+                () => EdgeShowsPanel ? 1 : 0,
+                i => store.SetSetting(EdgePickerSetting, i == 1 ? "panel" : "wheel"), "\uE7C3"),
             SettingsView.ActionCard("Home layout", "Drag a widget on Home by its header to move it. Reset puts every widget back in its first place.",
                 "Reset", () => { _home.ResetLayout(); ShowMessage("Home layout reset."); }, "\uE80F"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
