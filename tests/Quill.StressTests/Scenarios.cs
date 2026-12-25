@@ -635,6 +635,10 @@ public sealed class Scenarios(StressRun run)
         var pages = LibraryCheck.ReadPdf(file).Count;
         run.Log($"title bar at the end: {last}; the PDF has {pages} pages");
         if (pages < 2 || last != $"Page {pages} out of {pages}") throw new StressFailure($"The PDF has {pages} pages, but the title bar says \"{last}\" with page dividers on.");
+        Ui.ScrollTo(run, 0);
+        var labels = run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).Select(e => e.SafeName())
+            .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^Page \d+$")).ToList();
+        if (!labels.SequenceEqual(Enumerable.Range(2, pages - 1).Select(n => $"Page {n}"))) throw new StressFailure($"The PDF has {pages} pages, but the dividers are labelled: {string.Join(", ", labels)}.");
         if (Dividers(flip: true) != ToggleState.On) throw new StressFailure("Page dividers didn't stay on.");
         run.Screenshot("dividers-off");
     }
