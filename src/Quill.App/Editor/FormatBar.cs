@@ -219,6 +219,13 @@ public sealed class FormatBar : UserControl
         Place();
     }
 
+    /// <summary>No band behind the buttons, only the page's own background (with the title at the top left).</summary>
+    public void SetClear(bool clear)
+    {
+        _band.Background = clear ? new SolidColorBrush(Colors.Transparent) : Palette.ChromeBackground;
+        _band.BorderThickness = new Thickness(0, 0, 0, clear ? 0 : 1);
+    }
+
     /// <summary>How wide the buttons are together.</summary>
     public double ToolsWidth => _row.ActualWidth;
     public event Action? ToolsWidthChanged;

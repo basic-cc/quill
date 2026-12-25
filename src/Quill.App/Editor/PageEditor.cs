@@ -1215,9 +1215,15 @@ public sealed class PageEditor : Grid, IBlockHost
         AutomationProperties.SetAccessibilityView(_pageEditButton, HeaderInCorner ? AccessibilityView.Raw : AccessibilityView.Content);
         AutomationProperties.SetAccessibilityView(_dateLine, HeaderInCorner ? AccessibilityView.Raw : AccessibilityView.Content);
         SetTitleLocked(true);
+        _formatBar.SetClear(HeaderInCorner);
+        RowDefinitions[0].MinHeight = HeaderInCorner ? CornerHeader.RowHeight : 0;
         FitCornerHeader();
         PlaceColumn();
+        ColourTopRow();
     }
+
+    /// <summary>With the title at the top left, nothing sets its row apart: it has the colour of what's below, also around paper sheets.</summary>
+    private void ColourTopRow() => Background = HeaderInCorner && _paged ? Palette.Get("PageDesk") : Palette.PageBackground;
 
     /// <summary>
     /// Puts the column in the scrolled page: below the first sheet's margin in page view, and with the title and date at
@@ -4856,6 +4862,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _blocksPanel.Paged = _paged;
         _scroll.Background = _paged ? Palette.Get("PageDesk") : _pagelessBackground;
         PlaceColumn();
+        ColourTopRow();
         _dividerSpan = default;
         SyncPageDividers(updateDividers);
         FitDividersToWindow();

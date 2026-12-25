@@ -11,7 +11,10 @@ namespace Quill.App.Editor;
 /// </summary>
 public sealed class CornerHeader : Grid
 {
-    private const double LeftGap = 12, RightGap = 8, Narrowest = 180, Widest = 320, ButtonWidth = 28;
+    private const double LeftGap = 28, TopGap = 16, RightGap = 8, Narrowest = 180, Widest = 320, ButtonWidth = 28;
+
+    /// <summary>How tall the formatting bar's row has to be to hold the header and the space above it.</summary>
+    public const double RowHeight = 56;
 
     private readonly TextBlock _name;
     private readonly TextBlock _date;
@@ -25,7 +28,8 @@ public sealed class CornerHeader : Grid
     public CornerHeader(Button editButton)
     {
         HorizontalAlignment = HorizontalAlignment.Left;
-        Margin = new Thickness(LeftGap, 0, 0, 0);
+        VerticalAlignment = VerticalAlignment.Top;
+        Margin = new Thickness(LeftGap, TopGap, 0, 0);
         Visibility = Visibility.Collapsed;
 
         _name = new TextBlock
