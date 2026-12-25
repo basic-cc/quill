@@ -209,6 +209,7 @@ public sealed class TextBlockView : Grid, IBlockView
         {
             UpdateCaretColor();
             ApplyFormatting();
+            FixDisplayedSizes(); // sizes picked by hand, if loading reset them
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
         };
 
@@ -287,6 +288,9 @@ public sealed class TextBlockView : Grid, IBlockView
         _ => (15, 400, false),
     };
 
+    /// <summary>The style's size in the points the document uses. Code and LaTeX sizes are meant as pixels.</summary>
+    private double DocumentSize => Block.IsRich ? BaseStyle.Size : BaseStyle.Size * 72 / 96;
+
     /// <summary>Applies the paragraph style and then every formatting run to the editor's text.</summary>
     private void ApplyFormatting()
     {
@@ -302,7 +306,8 @@ public sealed class TextBlockView : Grid, IBlockView
         _updating = true;
         try
         {
-            var (size, weight, italic) = BaseStyle;
+            var (_, weight, italic) = BaseStyle;
+            var size = DocumentSize;
             try
             {
                 // The editor's default size is what it falls back on for new text; keep it the style's size.
@@ -750,8 +755,10 @@ public sealed class TextBlockView : Grid, IBlockView
             _ => 0,
         };
         var (size, _, _) = BaseStyle;
-        // The control's font is the default for new text; the document formatting (ApplyFormatting) is what shows.
-        _box.FontSize = size;
+        // The document formatting (ApplyFormatting) is what shows, but text can fall back to the control's font, for
+        // example while a page loads. Controls measure in pixels and documents in points, so convert: the same number
+        // in both made that text three quarters of the size it should be.
+        _box.FontSize = DocumentSize * 96 / 72;
         var family = b.Type is BlockType.Code or BlockType.Math ? MonoFont : TextFont;
         if (_box.FontFamily != family) _box.FontFamily = family;
         _box.DisabledFormattingAccelerators = b.IsRich ? DisabledFormattingAccelerators.None : DisabledFormattingAccelerators.All;
