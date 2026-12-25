@@ -27,8 +27,8 @@ public static class Ui
         // A new page puts the caret in its title.
         if (!titleBox.Properties.HasKeyboardFocus.ValueOrDefault) titleBox.Focus();
         QuillSession.TypeText(title);
-        Thread.Sleep(150);
-        var typed = GetText(titleBox);
+        var typed = "";
+        for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < 5000 && typed != title;) { Thread.Sleep(150); typed = GetText(titleBox); }
         if (typed != title) throw new StressFailure($"The new page's title reads \"{typed}\", expected \"{title}\".");
         QuillSession.Press(VirtualKeyShort.RETURN); // on to the first block
         if (!QuillSession.WaitForTextFocus(null, 3000))
