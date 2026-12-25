@@ -15,8 +15,11 @@ public static class UpdateChecker
 {
     public const string Repo = "basic-cc/quill";
 
-    /// <summary>A newer build (Sha set) or a newer release (Url set, the page to download it from).</summary>
-    public sealed record LatestBuild(string Sha, string Title, string? Url = null);
+    /// <summary>
+    /// A newer build or release. NotesUrl says what's new in it: the release's page (also where to download it), or
+    /// for a build of main, which has no release yet, the changelog as of that build.
+    /// </summary>
+    public sealed record LatestBuild(string Title, string NotesUrl);
 
     /// <summary>The release version ("1.0.0") of an install from a GitHub Release, else null.</summary>
     public static string? ReleaseVersion
@@ -60,7 +63,7 @@ public static class UpdateChecker
         {
             // Push builds only: a pull request from a fork can also come from a branch named main.
             var psi = new ProcessStartInfo("gh",
-                $"run list --repo {Repo} --workflow build.yml --branch main --event push --status success --limit 1 --json headSha,displayTitle")
+                $"run list --repo {Repo} --workflow build.yml --branch main --event push --status success --limit 1 --json headSha")
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -77,8 +80,9 @@ public static class UpdateChecker
             var run = doc.RootElement.EnumerateArray().FirstOrDefault();
             if (run.ValueKind != JsonValueKind.Object) return null;
             var sha = run.GetProperty("headSha").GetString() ?? "";
-            var title = run.GetProperty("displayTitle").GetString() ?? "";
-            return sha.Length > 0 && !sha.Equals(installed, StringComparison.OrdinalIgnoreCase) ? new LatestBuild(sha, title) : null;
+            return sha.Length > 0 && !sha.Equals(installed, StringComparison.OrdinalIgnoreCase)
+                ? new LatestBuild("A newer build of Quill", $"https://github.com/{Repo}/blob/{sha}/CHANGELOG.md")
+                : null;
         }
         catch (Exception ex)
         {
@@ -99,7 +103,7 @@ public static class UpdateChecker
             if (!response.IsSuccessStatusCode) return null; // 404 while the repo is private or before the first release
             var latest = Releases.Parse(await response.Content.ReadAsStringAsync());
             return latest is not null && Releases.IsNewer(latest.Version, installed)
-                ? new LatestBuild("", $"Quill {latest.Version}", latest.Url)
+                ? new LatestBuild($"Quill {latest.Version}", latest.Url)
                 : null;
         }
         catch (Exception ex)

@@ -67,9 +67,6 @@ public sealed class InkToolState
 
     public ToolbarDock ToolbarDock { get; private set; } = ToolbarDock.Top;
 
-    /// <summary>The floating toolbar shrinks to a preview of the current tool while you write.</summary>
-    public bool ToolbarAutoCollapse { get; private set; }
-
     /// <summary>Space (DIPs) kept below the last stroke when a drawing area is trimmed.</summary>
     public float TrimMargin { get; private set; } = 48;
 
@@ -145,7 +142,6 @@ public sealed class InkToolState
     public void SetDrawWithMouseAndTouch(bool v) { DrawWithMouseAndTouch = v; Save(); }
     public void SetPenButton(PenButtonAction a) { PenButton = a; Save(); }
     public void SetToolbarDock(ToolbarDock d) { ToolbarDock = d; Save(); }
-    public void SetToolbarAutoCollapse(bool v) { ToolbarAutoCollapse = v; Save(); }
     public void SetTrimMargin(float v) { TrimMargin = v; Save(); }
 
     public void SetColor(uint argb)
@@ -217,7 +213,6 @@ public sealed class InkToolState
         LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
-        ToolbarAutoCollapse = Get("toolbarAutoCollapse") == "1";
     }
 
     private static void LoadSizes(string? value, float[] into)
@@ -271,7 +266,6 @@ public sealed class InkToolState
         Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");
-        Set("toolbarAutoCollapse", ToolbarAutoCollapse ? "1" : "0");
         Changed?.Invoke();
     }
 }
@@ -283,6 +277,9 @@ public sealed class UndoStack
     private readonly Stack<(Action Undo, Action Redo)> _redo = new();
 
     public event Action? Changed;
+
+    /// <summary>Asked before undoing or redoing: returns true if it dealt with it, by dropping something unfinished.</summary>
+    public Func<bool>? Unfinished { get; set; }
 
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
@@ -303,7 +300,7 @@ public sealed class UndoStack
 
     public void Undo()
     {
-        if (_undo.Count == 0) return;
+        if (Unfinished?.Invoke() == true || _undo.Count == 0) return;
         var a = _undo.Pop();
         a.Undo();
         _redo.Push(a);
@@ -312,7 +309,7 @@ public sealed class UndoStack
 
     public void Redo()
     {
-        if (_redo.Count == 0) return;
+        if (Unfinished?.Invoke() == true || _redo.Count == 0) return;
         var a = _redo.Pop();
         a.Redo();
         _undo.Push(a);

@@ -22,11 +22,11 @@ Drag a widget by its header to move it; the others make room, and Quill remember
 
 ## Sidebar
 
-- **Title bar.** The left button shows or hides the sidebar.
+- **Title bar.** The left button shows or hides the sidebar. Next to Quill is the open page's name, and at the right is where you are in it ("Page 2 out of 5"): PDF pages for an imported PDF, US Letter pages for other notes.
 - **Expand** (the arrow right of search) pops the notebook explorer out into a large tile view with breadcrumbs. Press it again, or open a page, to go back.
 - **Home** opens the Home page (see above). **⚙ Settings → When Quill opens** picks Home or the last page you had open.
 - **Open file location** and **⋯** (more options) appear when you hover or select a notebook, folder or page. **⋯** is the same menu as right-clicking it.
-- **New.** Double-click for a new page. Click once for page, notebook or folder. The arrow beside it imports a PDF or Markdown file.
+- **New page.** Click for a new page. The arrow beside it makes a notebook or folder, or imports a PDF or Markdown file.
 - **⚙ Settings.** Theme, start page, pen options, notes folder (move it into Google Drive, OneDrive or Dropbox), backups.
 
 ## Import, export and backups
@@ -34,7 +34,7 @@ Drag a widget by its header to move it; the others make room, and Quill remember
 Right-click any notebook, folder or page, or use its **⋯** button.
 
 - **Export** a page, folder or notebook to PDF (vector text and ink) or Markdown. Markdown export asks how to carry drawings: as PNGs in an `images` folder beside the `.md` (the default, works everywhere; tick **Save as a .zip** to keep them together), or **Single file** with the pictures embedded in the `.md` (GitHub and some sites block those). Ink exports in its paper colours, like PDF, so dark-mode ink comes out dark on white.
-- **Import** Markdown files, or a PDF to annotate (the arrow next to **New**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink.
+- **Import** Markdown files, or a PDF to annotate (the arrow next to **New page**, or right-click a folder). Each PDF page becomes a drawing area with the page behind your ink. The **…** menu on such a page exports it as a PDF with your ink, or lets you pick from the pages imported with it. The resize button makes one page or the whole PDF smaller, and **Add page below** adds a blank one.
 - **Backups.** Daily zip snapshots to `Documents\Quill Backups`, 14 kept. Change folder, frequency and count in **⚙ Settings → Backups**.
   Point it at a OneDrive or Dropbox folder for an off-device copy. *Restore from backup* backs up the current state first, so a restore can be undone.
 

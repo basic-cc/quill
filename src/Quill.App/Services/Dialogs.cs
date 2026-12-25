@@ -17,6 +17,20 @@ public sealed class Dialogs
     /// <summary>Dialogs don't inherit the window's theme (they'd follow the Windows setting), so pass it on.</summary>
     private ElementTheme Theme => (_window.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
 
+    private static bool _open;
+
+    /// <summary>
+    /// Shows a dialog, or does nothing (as if it was cancelled) when one is open already: WinUI allows one at a time and
+    /// throws for a second, which a fast double press on a menu item or button could ask for.
+    /// </summary>
+    public static async Task<ContentDialogResult> ShowOneAsync(ContentDialog dialog)
+    {
+        if (_open) return ContentDialogResult.None;
+        _open = true;
+        try { return await dialog.ShowAsync(); }
+        finally { _open = false; }
+    }
+
     public async Task<string?> PromptAsync(string title, string initial, string primary = "OK", string placeholder = "")
     {
         var box = new TextBox { Text = initial, PlaceholderText = placeholder, MinWidth = 320 };
@@ -31,7 +45,7 @@ public sealed class Dialogs
             if (e.Key == Windows.System.VirtualKey.Enter) { dlg.Hide(); box.Tag = "enter"; }
         };
         dlg.RequestedTheme = Theme;
-        var result = await dlg.ShowAsync();
+        var result = await ShowOneAsync(dlg);
         if (result == ContentDialogResult.Primary || Equals(box.Tag, "enter"))
             return box.Text.Trim();
         return null;
@@ -45,14 +59,14 @@ public sealed class Dialogs
             PrimaryButtonText = primary, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close, XamlRoot = Root,
         };
         dlg.RequestedTheme = Theme;
-        return await dlg.ShowAsync() == ContentDialogResult.Primary;
+        return await ShowOneAsync(dlg) == ContentDialogResult.Primary;
     }
 
     public async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
         dialog.XamlRoot = Root;
         dialog.RequestedTheme = Theme;
-        return await dialog.ShowAsync();
+        return await ShowOneAsync(dialog);
     }
 
     public async Task<string?> PickSaveFileAsync(string suggestedName, string typeName, string extension)

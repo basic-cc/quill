@@ -122,8 +122,11 @@ public sealed class InkToolbar : UserControl
         }
         else
         {
-            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout()));
+            var add = PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(add, "ToolbarAdd"); // for the UI stress tests
+            row.Children.Add(add);
             _undoButton = PlainButton(IconPaths.Undo, ToolShortcuts.Tip("Undo", "Ctrl+Z"), (_, _) => _undo.Undo());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_undoButton, "ToolbarUndo"); // for the UI stress tests
             _redoButton = PlainButton(IconPaths.Redo, ToolShortcuts.Tip("Redo", "Ctrl+Y"), (_, _) => _undo.Redo());
             row.Children.Add(_undoButton);
             row.Children.Add(_redoButton);
@@ -397,12 +400,6 @@ public sealed class InkToolbar : UserControl
         if (_collapsed == collapsed) return;
         _collapsed = collapsed;
         Build(true);
-    }
-
-    /// <summary>Called when the pen starts writing: shrinks the toolbar if the auto-collapse option is on.</summary>
-    public void CollapseForWriting()
-    {
-        if (_state.ToolbarAutoCollapse) SetCollapsed(true);
     }
 
     private Button PreviewButton()
@@ -739,6 +736,7 @@ public sealed class InkToolbar : UserControl
                 Background = selected ? Res("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent),
                 BorderThickness = new Thickness(0), Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(8),
             };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, text); // it holds an icon and a label, which screen readers don't join up
             b.Click += (_, _) => { flyout.Hide(); action(); };
             panel.Children.Add(b);
         }
