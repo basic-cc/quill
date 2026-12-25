@@ -96,6 +96,15 @@ internal static partial class Native
         [FieldOffset(8)] public POINTER_PEN_INFO penInfo;
     }
 
+    /// <summary>Ends this process at once, without anything shutting down first.</summary>
+    public static void EndProcess(uint exitCode) => TerminateProcess(GetCurrentProcess(), exitCode);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr CreateSyntheticPointerDevice(int pointerType, uint maxCount, int mode);
 
@@ -153,8 +162,31 @@ internal static partial class Native
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     public struct INPUT
     {
-        [FieldOffset(0)] public uint type; // 0 = mouse
+        [FieldOffset(0)] public uint type; // 0 = mouse, 1 = keyboard
         [FieldOffset(8)] public MOUSEINPUT mi;
+        [FieldOffset(8)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk, wScan;
+        public uint dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    /// <summary>One key going down or up, with no pause (FlaUI's Keyboard waits after each key).</summary>
+    public static void Key(ushort vk, bool up)
+    {
+        var input = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? 2u : 0u } };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>Turns the wheel at the pointer (120 is one notch up).</summary>
+    public static void Wheel(int delta)
+    {
+        var input = new INPUT { type = 0, mi = new MOUSEINPUT { mouseData = unchecked((uint)delta), dwFlags = 0x0800 } };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -179,6 +211,27 @@ internal static partial class Native
             },
         };
         SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetExitCodeProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle process, out uint code);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
+
+    /// <summary>Tells every window that a Windows setting changed (WM_SETTINGCHANGE).</summary>
+    public static void SettingChanged(string what) => SendMessageTimeoutW(0xFFFF, 0x1A, IntPtr.Zero, what, 2, 3000, out _);
+
+    [DllImport("dbghelp.dll", SetLastError = true)]
+    private static extern bool MiniDumpWriteDump(IntPtr process, int pid, IntPtr file, uint type, IntPtr exception, IntPtr user, IntPtr callback);
+
+    /// <summary>Writes a small dump (every thread's stack) of a running process.</summary>
+    public static void WriteDump(System.Diagnostics.Process process, string path)
+    {
+        const uint UnloadedModules = 0x20, ThreadInfo = 0x1000;
+        using var file = File.Create(path);
+        if (!MiniDumpWriteDump(process.Handle, process.Id, file.SafeFileHandle.DangerousGetHandle(), UnloadedModules | ThreadInfo, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
+            throw new System.ComponentModel.Win32Exception();
     }
 
     /// <summary>True when the window answers a no-op message within <paramref name="timeoutMs"/>.</summary>

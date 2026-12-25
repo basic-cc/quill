@@ -1,13 +1,22 @@
 using PdfSharp.Drawing;
 using PdfSharp.Fonts;
 using PdfSharp.Pdf;
+using Quill.Core.Ink;
 using Quill.Core.Model;
 
 namespace Quill.Core.Export;
 
 /// <summary>
+/// Where a new PDF page starts in a note: at a block (index in <see cref="Page.Blocks"/>), and how far into it if the
+/// block is split. <paramref name="Char"/> is the first character of the text that moves to the new page, and
+/// <paramref name="InkY"/> how far down a drawing area is cut (DIPs). Both are 0 when the whole block moves.
+/// </summary>
+public readonly record struct PdfBreak(int Block, int Char, double InkY);
+
+/// <summary>
 /// Vector PDF export (US Letter). Text is real, selectable text; ink is drawn as vector strokes.
 /// A page, a whole section or a whole notebook goes into one PDF, each Quill page starting on a new PDF page.
+/// Imported PDF pages keep their own text and vector drawing (see <see cref="PdfPageSource"/>).
 /// "Write over text" ink is drawn on top of the text it was written over (see <see cref="OverTextInk"/>).
 /// </summary>
 public sealed class PdfExporter
@@ -16,6 +25,9 @@ public sealed class PdfExporter
     private const double ContentW = PageW - 2 * Margin;
     private static readonly double InkScale = ContentW / PageLayout.ContentWidth;
 
+    /// <summary>One export or <see cref="PageBreaks"/> at a time: they share PDFsharp's fonts.</summary>
+    private static readonly object Gate = new();
+
     private readonly Library _library;
 
     static PdfExporter() => QuillFontResolver.EnsureRegistered();
@@ -23,6 +35,22 @@ public sealed class PdfExporter
     public PdfExporter(Library library) => _library = library;
 
     public void ExportPage(Page page, string file) => Export(new[] { (page, Breadcrumb(page)) }, file, page.DisplayTitle);
+
+    /// <summary>
+    /// Where <see cref="ExportPage"/> would start each new PDF page after the first. Runs the same layout as the export,
+    /// so the two always agree, without writing a file.
+    /// </summary>
+    public IReadOnlyList<PdfBreak> PageBreaks(Page page)
+    {
+        lock (Gate)
+        {
+            using var source = new PdfPageSource(_library);
+            using var doc = NewDocument("");
+            var writer = new Writer(doc, _library, source, layoutOnly: true);
+            writer.WritePage(page, Breadcrumb(page));
+            return writer.Breaks;
+        }
+    }
 
     public void ExportSection(Section section, string file)
     {
@@ -42,6 +70,72 @@ public sealed class PdfExporter
         Export(pages, file, notebook.Title);
     }
 
+    /// <summary>
+    /// Exports just these imported PDF pages of a note, one per PDF page and at their original size, with the
+    /// handwriting on them (their own ink and any "write over text" ink over them). A page grows to take in ink
+    /// beside or below it.
+    /// </summary>
+    public void ExportPdfPages(Page page, IReadOnlyList<Block> blocks, string file, string title)
+    {
+        lock (Gate) WritePdfPages(page, blocks, file, title);
+    }
+
+    private void WritePdfPages(Page page, IReadOnlyList<Block> blocks, string file, string title)
+    {
+        using var source = new PdfPageSource(_library);
+        using var doc = NewDocument(title);
+        var over = InkOver(page);
+        foreach (var b in blocks)
+        {
+            double width = PdfPageSize.Width(b), pageLeft = PdfPageSize.Left(b);
+            var height = source.Aspect(b) * width;
+            if (height <= 0) height = PageLayout.InkHeight(b);
+            var ink = b.Strokes.Concat(over.GetValueOrDefault(b.Id) ?? []).Where(s => s.Points.Count > 0).ToList();
+            double left = pageLeft, top = 0, right = pageLeft + width, bottom = height;
+            if (ink.Count > 0)
+            {
+                const double around = 8;
+                var r = InkGeometry.Bounds(ink);
+                if (r.X < left) left = r.X - around;
+                if (r.Y < 0) top = r.Y - around;
+                if (r.Right > right) right = r.Right + around;
+                if (r.Bottom > bottom) bottom = r.Bottom + around;
+            }
+            var scale = (source.PointWidth(b) ?? PageW) / width;
+            var p = doc.AddPage();
+            p.Width = XUnit.FromPoint((right - left) * scale);
+            p.Height = XUnit.FromPoint((bottom - top) * scale);
+            using var g = XGraphics.FromPdfPage(p);
+            g.ScaleTransform(scale);
+            g.TranslateTransform(-left, -top);
+            source.Draw(g, b, new XRect(pageLeft, 0, width, height));
+            foreach (var s in ink) Writer.DrawStroke(g, s);
+        }
+        Save(doc, file);
+    }
+
+    /// <summary>Copies of the "write over text" ink over each drawing area (by block id), in the area's own coordinates.</summary>
+    private static Dictionary<string, List<Stroke>> InkOver(Page page)
+    {
+        var result = new Dictionary<string, List<Stroke>>();
+        if (page.Annotations.Count == 0) return result;
+        const double margin = 4; // above and below a drawing area in the editor
+        var heights = page.Blocks.Select(b => b.Type == BlockType.Ink ? PageLayout.InkHeight(b) + 2 * margin : 28).ToList();
+        var slots = OverTextInk.EditorSlots(page, heights, 1);
+        foreach (var (stroke, anchor) in OverTextInk.Place(page, slots))
+        {
+            if (anchor.Block < 0 || page.Blocks[anchor.Block].Type != BlockType.Ink) continue;
+            // Ink over the page title sits above the first block: it belongs to the title, not to a PDF page under it.
+            if (anchor.Block == 0 && anchor.Beyond < 0) continue;
+            var copy = stroke.Clone();
+            InkGeometry.Translate(copy, 0, -(float)(slots[anchor.Block].Top + margin));
+            var id = page.Blocks[anchor.Block].Id;
+            if (!result.TryGetValue(id, out var list)) result[id] = list = [];
+            list.Add(copy);
+        }
+        return result;
+    }
+
     private string Breadcrumb(Page page)
     {
         var s = _library.Store.GetSection(page.SectionId);
@@ -52,16 +146,33 @@ public sealed class PdfExporter
 
     private void Export(IEnumerable<(Page Page, string Crumb)> pages, string file, string title)
     {
-        using var doc = new PdfDocument();
-        doc.Info.Title = title;
-        doc.Info.Creator = "Quill";
+        lock (Gate) Write(pages, file, title);
+    }
+
+    private void Write(IEnumerable<(Page Page, string Crumb)> pages, string file, string title)
+    {
+        using var source = new PdfPageSource(_library);
+        using var doc = NewDocument(title);
         var any = false;
         foreach (var (page, crumb) in pages)
         {
-            new Writer(doc, _library).WritePage(page, crumb);
+            new Writer(doc, _library, source).WritePage(page, crumb);
             any = true;
         }
-        if (!any) new Writer(doc, _library).WritePage(new Page { Title = title }, "");
+        if (!any) new Writer(doc, _library, source).WritePage(new Page { Title = title }, "");
+        Save(doc, file);
+    }
+
+    private static PdfDocument NewDocument(string title)
+    {
+        var doc = new PdfDocument();
+        doc.Info.Title = title;
+        doc.Info.Creator = "Quill";
+        return doc;
+    }
+
+    private static void Save(PdfDocument doc, string file)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
         doc.Save(file);
     }
@@ -71,8 +182,17 @@ public sealed class PdfExporter
     {
         private readonly PdfDocument _doc;
         private readonly Library _library;
+        private readonly PdfPageSource _source;
+        /// <summary>Drawing areas shrunk to fit a page: their left edge and scale (others are at Margin and InkScale).</summary>
+        private readonly Dictionary<Block, (double Left, double Scale)> _shrunk = new();
+        private readonly bool _layoutOnly;
         private XGraphics? _g;
         private double _y;
+
+        /// <summary>What is being written, for <see cref="Breaks"/>: block -1 is the note's title.</summary>
+        private PdfBreak _at = new(-1, 0, 0);
+        /// <summary>Where each PDF page after the first starts.</summary>
+        public List<PdfBreak> Breaks { get; } = new();
 
         // Ink over text is placed by "distance": how far down the page's content we are, not counting the unused
         // space left at the bottom of a PDF page before a break. Each PDF page records the distance at its top.
@@ -92,8 +212,11 @@ public sealed class PdfExporter
         private static readonly XFont TitleBlock = new(QuillFontResolver.Sans, 22);
         private static readonly XFont Subtitle = new(QuillFontResolver.Sans, 13.5);
 
-        public Writer(PdfDocument doc, Library library)
+        /// <param name="layoutOnly">Only <see cref="Breaks"/> is wanted: skips drawing imported PDF pages.</param>
+        public Writer(PdfDocument doc, Library library, PdfPageSource source, bool layoutOnly = false)
         {
+            _layoutOnly = layoutOnly;
+            _source = source;
             _doc = doc;
             _library = library;
         }
@@ -104,6 +227,7 @@ public sealed class PdfExporter
         private void NewPage()
         {
             var start = _pages.Count == 0 ? 0 : Distance;
+            if (_pages.Count > 0) Breaks.Add(_at);
             _g?.Dispose();
             var p = _doc.AddPage();
             p.Width = XUnit.FromPoint(PageW);
@@ -139,6 +263,7 @@ public sealed class PdfExporter
             {
                 number = b.Type == BlockType.Numbered ? number + 1 : 0;
                 var start = Distance;
+                _at = new PdfBreak(spans.Count, 0, 0);
                 WriteBlock(b, number);
                 spans.Add((start, Distance));
             }
@@ -152,30 +277,32 @@ public sealed class PdfExporter
         {
             if (page.Annotations.Count == 0) return;
             var slots = OverTextInk.EditorSlots(page, spans.Select(sp => sp.End - sp.Start).ToList(), InkScale);
-            var byPage = new Dictionary<int, List<(Stroke Stroke, double Y)>>();
+            var byPage = new Dictionary<int, List<(Stroke Stroke, double Y, double Left, double Scale)>>();
             foreach (var (stroke, anchor) in OverTextInk.Place(page, slots))
             {
                 double middle;
+                var (left, scale) = (Margin, InkScale);
                 if (anchor.Block < 0)
                     middle = blocksStart + (OverTextInk.MiddleY(stroke) - OverTextInk.EstimatedBlocksTop) * InkScale;
                 else
                 {
                     var (start, end) = spans[anchor.Block];
                     middle = start + (end - start) * anchor.Fraction + anchor.Beyond * InkScale;
+                    if (_shrunk.TryGetValue(page.Blocks[anchor.Block], out var fit)) (left, scale) = fit;
                 }
                 var (index, y) = Locate(middle);
                 if (!byPage.TryGetValue(index, out var list)) byPage[index] = list = new();
-                list.Add((stroke, y));
+                list.Add((stroke, y, left, scale));
             }
             foreach (var (index, strokes) in byPage)
             {
                 using var g = XGraphics.FromPdfPage(_pages[index].Page, XGraphicsPdfPageOptions.Append);
-                foreach (var (stroke, y) in strokes)
+                foreach (var (stroke, y, left, scale) in strokes)
                 {
                     var state = g.Save();
                     // Editor column x -> PDF x; the stroke's middle lands on y, keeping its shape at the export scale.
-                    g.TranslateTransform(Margin, y - OverTextInk.MiddleY(stroke) * InkScale);
-                    g.ScaleTransform(InkScale);
+                    g.TranslateTransform(left, y - OverTextInk.MiddleY(stroke) * scale);
+                    g.ScaleTransform(scale);
                     DrawStroke(g, stroke);
                     g.Restore(state);
                 }
@@ -233,8 +360,11 @@ public sealed class PdfExporter
                         var lines = b.Text.Replace("\r", "").Split('\n');
                         var lh = Mono.Height * 1.3;
                         _y += 2;
+                        var lineStart = 0;
                         foreach (var line in lines)
                         {
+                            _at = _at with { Char = lineStart };
+                            lineStart += line.Length + 1;
                             Ensure(lh);
                             G.DrawRectangle(new XSolidBrush(XColor.FromArgb(255, 245, 245, 245)), Margin, _y, ContentW, lh);
                             G.DrawString(line, Mono, XBrushes.Black, new XRect(Margin + 6, _y + 1, ContentW - 12, lh), XStringFormats.TopLeft);
@@ -276,74 +406,85 @@ public sealed class PdfExporter
         private void WriteWrapped(string text, XFont font, XBrush brush, double x, double width, double lineFactor)
         {
             var lh = font.Height * lineFactor;
-            foreach (var line in Wrap(text, font, width))
+            foreach (var (line, start) in Wrap(text, font, width))
             {
+                _at = _at with { Char = start };
                 Ensure(lh);
                 G.DrawString(line, font, brush, new XRect(x, _y, width, lh), XStringFormats.TopLeft);
                 _y += lh;
             }
         }
 
-        private IEnumerable<string> Wrap(string text, XFont font, double width)
+        /// <summary>The text's lines at this width, each with the index of its first character.</summary>
+        private IEnumerable<(string Line, int Start)> Wrap(string text, XFont font, double width)
         {
             var paragraphs = (text ?? "").Replace("\r", "").Split('\n');
+            var next = 0; // where the next word (or paragraph) starts
             foreach (var para in paragraphs)
             {
-                if (para.Length == 0) { yield return ""; continue; }
+                if (para.Length == 0) { yield return ("", next); next++; continue; }
                 var words = para.Split(' ');
                 var line = "";
+                var start = next;
                 foreach (var w in words)
                 {
+                    var at = next;
+                    next += w.Length + 1;
                     var candidate = line.Length == 0 ? w : line + " " + w;
                     if (G.MeasureString(candidate, font).Width <= width) { line = candidate; continue; }
-                    if (line.Length > 0) yield return line;
+                    if (line.Length > 0) yield return (line, start);
                     line = w;
+                    start = at;
                     // Break very long words by characters.
                     while (line.Length > 1 && G.MeasureString(line, font).Width > width)
                     {
                         int n = line.Length - 1;
                         while (n > 1 && G.MeasureString(line[..n], font).Width > width) n--;
-                        yield return line[..n];
+                        yield return (line[..n], start);
                         line = line[n..];
+                        start += n;
                     }
                 }
-                yield return line;
+                yield return (line, start);
             }
         }
 
         private void WriteInk(Block b)
         {
-            var totalPt = PageLayout.InkHeight(b) * InkScale;
-            var blockH = PageLayout.InkHeight(b);
-            XImage? bg = null;
-            double bgH = 0;
-            if (b.ImagePath is not null && File.Exists(_library.ResolveAttachment(b.ImagePath)))
+            var bgH = PdfPageSize.Width(b) * _source.Aspect(b);
+            var blockH = Math.Max(PageLayout.InkHeight(b), bgH);
+            var (left, scale) = (Margin, InkScale);
+            if (bgH > 0)
             {
-                bg = XImage.FromFile(_library.ResolveAttachment(b.ImagePath));
-                bgH = PageLayout.ContentWidth * bg.PixelHeight / Math.Max(1, bg.PixelWidth);
-                totalPt = Math.Max(totalPt, bgH * InkScale);
-                blockH = Math.Max(blockH, bgH);
+                // An imported PDF page stays on one page: shrink it a little if it's taller than this one (A4 is), along
+                // with any ink just below it. Cut in two, its text would be there twice.
+                var whole = blockH <= bgH * 1.15 ? blockH : bgH;
+                scale = Math.Min(InkScale, (Bottom - Margin) / whole);
+                left = Margin + (ContentW - PageLayout.ContentWidth * scale) / 2;
+                if (scale < InkScale) _shrunk[b] = (left, scale);
+                if (_y + whole * scale > Bottom + 0.5) NewPage();
             }
+            var totalPt = blockH * scale;
 
             // Move to a fresh page if it fits there but not here.
-            if (_y + totalPt > Bottom && totalPt <= Bottom - Margin) NewPage();
+            if (bgH <= 0 && _y + totalPt > Bottom && totalPt <= Bottom - Margin) NewPage();
 
             double offsetPt = 0;
             while (offsetPt < totalPt - 0.5)
             {
+                _at = _at with { InkY = offsetPt / scale };
                 if (_y >= Bottom - 20) NewPage();
                 var slice = Math.Min(totalPt - offsetPt, Bottom - _y);
                 var state = G.Save();
-                G.IntersectClip(new XRect(Margin, _y, ContentW, slice));
-                G.TranslateTransform(Margin, _y - offsetPt);
-                G.ScaleTransform(InkScale);
-                if (bg is not null) G.DrawImage(bg, 0, 0, PageLayout.ContentWidth, bgH);
+                G.IntersectClip(new XRect(left, _y, PageLayout.ContentWidth * scale, slice));
+                G.TranslateTransform(left, _y - offsetPt);
+                G.ScaleTransform(scale);
+                if (!_layoutOnly && bgH > 0 && offsetPt < bgH * scale - 0.5) _source.Draw(G, b, new XRect(PdfPageSize.Left(b), 0, PdfPageSize.Width(b), bgH));
                 foreach (var s in b.Strokes) DrawStroke(G, s);
                 G.Restore(state);
                 offsetPt += slice;
                 _y += slice;
             }
-            bg?.Dispose();
             _y += 6;
         }
 

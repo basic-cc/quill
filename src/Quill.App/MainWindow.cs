@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Quill.App.Controls;
@@ -18,6 +20,7 @@ using Quill.Core.Diagnostics;
 using Quill.Core.Export;
 using Quill.Core.Import;
 using Quill.Core.Model;
+using Quill.Core.Navigation;
 using Quill.Core.Storage;
 using Windows.Foundation;
 
@@ -38,18 +41,53 @@ public sealed class MainWindow : Window
     public const string WelcomeTitle = "Welcome to Quill";
     private const string LaunchSetting = "launch.open";
     private const string SidebarSetting = "ui.sidebarOpen";
+    /// <summary>What shows at the left edge while the sidebar is hidden: "wheel" (the default) or "panel".</summary>
+    private const string EdgePickerSetting = "ui.edgePicker";
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
+
+    private const double SidebarWidth = 310, SidebarGap = 10;
+    /// <summary>Width of the strip at the window's left edge where scrolling flips pages while the sidebar is hidden.</summary>
+    private const double EdgeStripWidth = 28;
+    /// <summary>How wide the strip gets for a mouse or touchpad, as far as the page's empty margin allows.</summary>
+    private const double EdgeStripReach = 90;
+    /// <summary>Scroll movement per pixel dragged with a finger: 45 pixels flip a page.</summary>
+    private const double EdgeDragScale = PageFlip.PageStep / 45.0;
+    /// <summary>How much wider the sidebar gets while the mouse is over it.</summary>
+    private const double SidebarHint = 14;
+    /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
+    private const double SidebarOverlapWidth = 900;
 
     private enum View { Home, Editor, Explorer, Settings }
 
     private readonly Grid _root = new();
     private readonly TitleBar _titleBar;
-    private readonly Button _popOutButton;
+    /// <summary>The floating panel over the left edge: search, Home, the notebook tree and New.</summary>
     private readonly Grid _sidebar;
+    /// <summary>Invisible, down the window's left edge while the sidebar is hidden: scrolling or dragging a finger on it flips pages.</summary>
+    private readonly Border _edgeStrip;
+    /// <summary>Holds the sidebar and the gap left of it, so the mouse at the window's edge counts as over it.</summary>
+    private readonly Grid _sidebarHost;
+    /// <summary>Runs while the mouse rests at the left edge, then shows the page wheel.</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _edgeHover = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+    /// <summary>Where the finger last was while dragging along the left edge.</summary>
+    private double? _edgeDragY;
+    private readonly PageFlip _flip = new();
+    private readonly PageWheel _wheel = new();
+    /// <summary>Holds the page wheel, and cuts it off at the pen bar when that is docked on the left.</summary>
+    private readonly Grid _wheelHost;
+    /// <summary>Lightens the sidebar while the mouse is over it.</summary>
+    private readonly Border _sidebarGlow;
+    private readonly Button _sidebarArrow;
+    private readonly Grid _body;
+    private readonly StackPanel _bars;
+    private bool _sidebarOpen = true;
+    /// <summary>The hidden sidebar is out for a moment over the page, because the pointer is at the left edge.</summary>
+    private bool _sidebarPeek;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _peekEnd = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+    private readonly ScrollViewer _treeScroll;
     private readonly NavTree _tree = new();
-    private readonly Grid _homeRow;
-    private readonly TextBlock _homeLabel = new() { Text = "Home", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button _homeButton;
     private readonly AutoSuggestBox _search;
     private readonly InfoBar _info = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0) };
     private readonly InfoBar _updateBar = new() { IsClosable = true, Margin = new Thickness(12, 8, 12, 0), Severity = InfoBarSeverity.Informational, Title = "Update available" };
@@ -61,8 +99,7 @@ public sealed class MainWindow : Window
     private readonly Dialogs _dialogs;
     private readonly DispatcherQueueTimer _backupTimer;
     private readonly DispatcherQueueTimer _infoTimer;
-    private readonly DispatcherQueueTimer _newClickTimer;
-    private readonly MenuFlyout _newMenu = new() { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
+    private long _lastNewClick = long.MinValue / 2;
     private readonly Button _newButton;
     private string? _currentSectionId;
     private string? _currentNotebookId;
@@ -84,9 +121,13 @@ public sealed class MainWindow : Window
 
         _editor = new PageEditor(new InkToolState(App.Library.Store));
         _editor.TitleChanged += p => _tree.UpdateTitle(p.Id, p.Title);
+        _editor.TitleChanged += _ => UpdateTitleBar();
+        _editor.PageInfoChanged += UpdateTitleBar;
         _editor.Message += ShowMessage;
 
-        _explorer = new ExplorerView(App.Library.Store) { Visibility = Visibility.Collapsed };
+        var explorerSearch = BuildSearchBox();
+        explorerSearch.Width = 260;
+        _explorer = new ExplorerView(App.Library.Store, explorerSearch, BuildExplorerNewButton()) { Visibility = Visibility.Collapsed };
         _explorer.PageOpened += item => { OpenPage(item.Id); ShowView(View.Editor); };
         _explorer.ItemContextRequested += ShowContextMenu;
         _explorer.OpenLocationRequested += OpenLocation;
@@ -106,16 +147,7 @@ public sealed class MainWindow : Window
         _home.PageOpened += id => { OpenPage(id); ShowView(View.Editor); };
         _home.Message += ShowMessage;
 
-        // ---------------- title bar: modern caption buttons and the sidebar toggle (the pop-out arrow sits beside search)
-        _popOutButton = new Button
-        {
-            Content = new FontIcon { Glyph = "", FontSize = 14 },
-            Padding = new Thickness(9, 7, 9, 7),
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
-        ToolTipService.SetToolTip(_popOutButton, "Pop out the notebook explorer");
-        _popOutButton.Click += (_, _) => ShowView(_view == View.Explorer ? _backView : View.Explorer);
-
+        // ---------------- title bar: modern caption buttons
         _titleBar = new TitleBar
         {
             Title = "Quill",
@@ -123,22 +155,36 @@ public sealed class MainWindow : Window
             IsBackButtonVisible = false,
             Height = 48,
         };
-        _titleBar.PaneToggleRequested += (_, _) => SetSidebarOpen(_sidebar!.Visibility != Visibility.Visible);
+        _titleBar.Resources["TitleBarTitleMargin"] = new Thickness(0, 0, 24, 0); // between "Quill" and the page's name (8 by default)
+        _titleBar.PaneToggleRequested += (_, _) => ToggleSidebar();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(_titleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         // ---------------- sidebar
-        _search = new AutoSuggestBox
+        _search = BuildSearchBox();
+        _edgeStrip = new Border
         {
-            PlaceholderText = "Search notes and handwriting",
-            QueryIcon = new SymbolIcon(Symbol.Find),
-            Margin = new Thickness(12, 4, 12, 8),
+            Width = EdgeStripWidth, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed,
+            Background = new SolidColorBrush(Colors.Transparent), ManipulationMode = ManipulationModes.None,
         };
-        _search.TextChanged += OnSearchTextChanged;
-        _search.QuerySubmitted += OnSearchSubmitted;
+        _edgeStrip.PointerWheelChanged += OnEdgeWheel;
+        _edgeStrip.PointerPressed += OnEdgePressed;
+        _edgeStrip.PointerMoved += OnEdgeDragged;
+        _edgeStrip.PointerReleased += (_, _) => EndEdgeDrag();
+        _edgeStrip.PointerCaptureLost += (_, _) => EndEdgeDrag();
+        _edgeStrip.PointerExited += (_, _) => _edgeHover.Stop();
+        _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
+        _edgeHover.IsRepeating = false;
+        _edgeHover.Tick += (_, _) => PeekPages();
+        _peekEnd.IsRepeating = false;
+        _peekEnd.Tick += (_, _) => EndSidebarPeek();
+        _wheel.PointerWheelChanged += OnEdgeWheel;
+        _wheel.Dragged += ScrollPages;
+        _wheel.DragEnded += () => { _flip.Reset(); _wheel.Settle(); };
+        _wheel.PageChosen += slice => FlipTo(slice.PageId, slice.Offset);
 
-        _homeRow = BuildHomeRow();
+        _homeButton = BuildHomeButton();
 
         _tree.ItemInvoked += OnTreeItemInvoked;
         _tree.ItemContextRequested += ShowContextMenu;
@@ -146,47 +192,41 @@ public sealed class MainWindow : Window
         _tree.CollapsedChanged += SaveCollapsed;
         _tree.Collapsed.UnionWith((App.Library.Store.GetSetting("ui.collapsed") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
 
-        // One "New" button: double-click makes a page, a single click offers page / notebook / folder.
+        // "New page" makes a page; the arrow joined to it offers a notebook, a folder or an import.
         _newButton = new Button
         {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "New" } } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "\uE710", FontSize = 14 }, new TextBlock { Text = "New page" } } },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(4, 0, 0, 4),
         };
-        ToolTipService.SetToolTip(_newButton, "New page (double-click), notebook or folder");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_newButton, "NewButton");
-        AddItem(_newMenu, "New page", "", async () => await NewPageAsync()).KeyboardAcceleratorTextOverride = "Double-click";
-        AddItem(_newMenu, "New notebook", "", async () => await NewNotebookAsync());
-        AddItem(_newMenu, "New folder", "", async () => await NewSectionAsync(null));
-        var dq = DispatcherQueue.GetForCurrentThread();
-        _newClickTimer = dq.CreateTimer();
-        _newClickTimer.Interval = TimeSpan.FromMilliseconds(260);
-        _newClickTimer.IsRepeating = false;
-        _newClickTimer.Tick += (_, _) => _newMenu.ShowAt(_newButton);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_newButton, "New page");
         _newButton.Click += async (_, _) =>
         {
-            if (_newClickTimer.IsRunning)
-            {
-                _newClickTimer.Stop();
-                _newMenu.Hide();
-                await NewPageAsync();
-            }
-            else _newClickTimer.Start();
+            // Double-clicking used to be the way to make a page: don't make two.
+            var now = Environment.TickCount64;
+            var repeat = now - _lastNewClick < 400;
+            _lastNewClick = now;
+            if (!repeat) await NewPageAsync();
         };
 
-        // Dropdown arrow joined to New: import a PDF or Markdown file as new pages.
-        _newButton.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        var importMenu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
-        AddItem(importMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
-        AddItem(importMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
-        var importButton = new Button
+        var newMenu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
+        AddItem(newMenu, "New notebook", "\uE82D", async () => await NewNotebookAsync());
+        AddItem(newMenu, "New folder", "\uE8F4", async () => await NewSectionAsync(null));
+        newMenu.Items.Add(new MenuFlyoutSeparator());
+        AddItem(newMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
+        AddItem(newMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
+        var newMenuButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE70D", FontSize = 10 },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             CornerRadius = new CornerRadius(0, 4, 4, 0), Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(1, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Stretch, Flyout = importMenu,
+            VerticalAlignment = VerticalAlignment.Stretch, Flyout = newMenu,
         };
-        ToolTipService.SetToolTip(importButton, "Import PDF or Markdown");
+        ToolTipService.SetToolTip(newMenuButton, "New notebook or folder, import");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(newMenuButton, "NewMenuButton");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(newMenuButton, "New notebook or folder, import");
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
@@ -200,34 +240,66 @@ public sealed class MainWindow : Window
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         newGroup.Children.Add(_newButton);
-        newGroup.Children.Add(importButton); Grid.SetColumn(importButton, 1);
+        newGroup.Children.Add(newMenuButton); Grid.SetColumn(newMenuButton, 1);
         commands.Children.Add(newGroup);
         commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 1);
 
         _sidebar = new Grid
         {
-            Width = 290,
-            Background = Palette.Get("LayerFillColorDefaultBrush"),
+            Width = SidebarWidth,
+            Margin = new Thickness(SidebarGap, 6, 0, SidebarGap),
+            Background = Palette.Get("AcrylicInAppFillColorDefaultBrush"),
             BorderBrush = Palette.Get("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(0, 1, 1, 0),
-            CornerRadius = new CornerRadius(0, 8, 0, 0),
-            RenderTransform = new TranslateTransform(),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Shadow = new ThemeShadow(),
+            Translation = new System.Numerics.Vector3(0, 0, 32),
         };
-        _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _search.Margin = new Thickness(0);
-        var searchRow = new Grid { Margin = new Thickness(12, 12, 12, 6), ColumnSpacing = 6 };
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _sidebarGlow = new Border
+        {
+            Background = Palette.Get("SidebarHoverBrush"), CornerRadius = new CornerRadius(11), Opacity = 0, IsHitTestVisible = false,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) },
+        };
+        Grid.SetRowSpan(_sidebarGlow, 3);
+        _sidebar.Children.Add(_sidebarGlow);
+        _sidebar.Tapped += OnSidebarTapped;
+        var searchRow = new Grid { Margin = new Thickness(8, 12, 12, 10), ColumnSpacing = 4 };
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        searchRow.Children.Add(_search);
-        searchRow.Children.Add(_popOutButton); Grid.SetColumn(_popOutButton, 1);
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        searchRow.Children.Add(_homeButton);
+        searchRow.Children.Add(_search); Grid.SetColumn(_search, 1);
         _sidebar.Children.Add(searchRow);
-        _sidebar.Children.Add(_homeRow); Grid.SetRow(_homeRow, 1);
-        var treeScroll = new ScrollViewer { Content = _tree };
-        _sidebar.Children.Add(treeScroll); Grid.SetRow(treeScroll, 2);
-        _sidebar.Children.Add(commands); Grid.SetRow(commands, 3);
+        _treeScroll = new ScrollViewer { Content = _tree };
+        _sidebar.Children.Add(_treeScroll); Grid.SetRow(_treeScroll, 1);
+        _sidebar.Children.Add(commands); Grid.SetRow(commands, 2);
+        // These keep their width while the sidebar stretches, which leaves the new strip on the right to the arrow.
+        foreach (var part in new FrameworkElement[] { searchRow, _treeScroll, commands })
+        {
+            part.HorizontalAlignment = HorizontalAlignment.Left;
+            part.Width = SidebarWidth - 2 - part.Margin.Left - part.Margin.Right; // 2: the border
+        }
+        // A real button, so the keyboard and screen readers can expand the sidebar too. Without the mouse on the sidebar
+        // it lets clicks through, to the page name a finger taps there.
+        _sidebarArrow = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE76C", FontSize = 12, Foreground = Palette.TextSecondary },
+            Width = 16, Height = 48, MinWidth = 0, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0, IsHitTestVisible = false,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) },
+        };
+        ToolTipService.SetToolTip(_sidebarArrow, ExpandTip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sidebarArrow, ExpandTip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_sidebarArrow, "ExpandButton");
+        _sidebarArrow.Click += (_, _) => ShowView(View.Explorer);
+        _sidebarArrow.GotFocus += (_, _) => { if (_sidebarArrow.FocusState == FocusState.Keyboard) _sidebarArrow.Opacity = 1; };
+        _sidebarArrow.LostFocus += (_, _) => { if (!_sidebarHinted) _sidebarArrow.Opacity = 0; };
+        Grid.SetRowSpan(_sidebarArrow, 3);
+        _sidebar.Children.Add(_sidebarArrow);
 
         // ---------------- content
         var host = new Grid();
@@ -238,29 +310,50 @@ public sealed class MainWindow : Window
         var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var bars = new StackPanel { Children = { _updateBar, _info } };
-        content.Children.Add(bars);
+        _bars = new StackPanel { Children = { _updateBar, _info } };
+        content.Children.Add(_bars);
+        // A closed bar still takes up its margin, which left an empty strip under the title bar.
+        foreach (var bar in new[] { _updateBar, _info })
+        {
+            bar.Visibility = Visibility.Collapsed;
+            bar.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => bar.Visibility = bar.IsOpen ? Visibility.Visible : Visibility.Collapsed);
+        }
         content.Children.Add(host); Grid.SetRow(host, 1);
 
-        var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.Children.Add(_sidebar);
-        body.Children.Add(content); Grid.SetColumn(content, 1);
+        // The sidebar floats over the content, which runs to the window's edge underneath and keeps clear of it.
+        _sidebarHost = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), Children = { _sidebar } };
+        _sidebarSlide = new EdgeSlide(_sidebarHost);
+        _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
+        _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
+        _sidebarHost.PointerEntered += (_, _) => _peekEnd.Stop();
+        _sidebarHost.PointerExited += (_, _) => { if (_sidebarPeek) KeepPeekFor(500); };
+        _sidebarHost.PointerWheelChanged += (sender, e) => { if (_sidebarPeek) OnEdgeWheel(sender, e); };
+        // The background makes empty parts of the page report the mouse too.
+        _wheelHost = new Grid { Children = { _wheel }, Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, -10000, 20000, 30000) } };
+        _body = new Grid { Background = new SolidColorBrush(Colors.Transparent), Children = { content, _edgeStrip, _wheelHost, _sidebarHost } };
+        _body.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(FitEdgeStrip), true);
+        _body.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(FitEdgeStrip), true);
+        _body.SizeChanged += (_, e) => { UpdateSidebarLayout(); _wheel.FitHeight(e.NewSize.Height); };
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _root.Children.Add(_titleBar);
-        _root.Children.Add(body); Grid.SetRow(body, 1);
+        _root.Children.Add(_body); Grid.SetRow(_body, 1);
         _root.Background = Palette.WindowBackground; // solid slate in light mode, Mica shows through in dark mode
+        var escape = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape };
+        escape.Invoked += OnEscape;
+        _root.KeyboardAccelerators.Add(escape);
+        _root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // no "Esc" tooltip over the window
         Content = _root;
 
         ApplyTheme(App.Library.Store.GetSetting(ThemeSetting));
         _root.ActualThemeChanged += (_, _) => { Palette.Apply(_root.ActualTheme == ElementTheme.Dark); UpdateCaptionButtonColors(); };
         _root.Loaded += (_, _) => Palette.Apply(_root.ActualTheme == ElementTheme.Dark);
         UpdateCaptionButtonColors();
-        if (App.Library.Store.GetSetting(SidebarSetting) == "0") SetSidebarOpen(false, animate: false);
+        _sidebarOpen = App.Library.Store.GetSetting(SidebarSetting) != "0";
+        UpdateSidebarLayout();
 
+        var dq = DispatcherQueue.GetForCurrentThread();
         _infoTimer = dq.CreateTimer();
         _infoTimer.Interval = TimeSpan.FromSeconds(7);
         _infoTimer.IsRepeating = false;
@@ -277,15 +370,18 @@ public sealed class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            foreach (var t in new[] { _rescanTimer, _pollTimer, _backupTimer, _infoTimer }) t?.Stop();
             _watcher?.Dispose();
-            _editor.Save();
-            _editor.FlushPreview();
+            _editor.Shutdown(); // saves while the library is still open
             App.Library.Dispose();
             if (_restartOnClose && Environment.ProcessPath is { } exe)
             {
                 try { Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false }); }
                 catch (Exception ex) { App.Log("Restart failed: " + ex.Message); }
             }
+            // Everything is on disk. End here rather than let the window's leftovers run on without it: a menu that was
+            // still opening crashed Quill on the way out.
+            TerminateProcess(GetCurrentProcess(), 0);
         };
 
         // A sync app (Google Drive, OneDrive, Dropbox) brought in another PC's edit to a page while it was open here.
@@ -338,17 +434,22 @@ public sealed class MainWindow : Window
 
     private void ShowView(View view, bool animate = true)
     {
-        if (view != View.Editor) _editor.Save();
+        if (view != View.Editor)
+        {
+            _editor.Save();
+            _editor.RefreshPreviewsInBackground(); // so the page's thumbnail shows what was just written
+        }
         _view = view;
+        UpdateSidebarLayout();
         if (view is View.Home or View.Editor) _backView = view;
         _home.Visibility = view == View.Home ? Visibility.Visible : Visibility.Collapsed;
         _editor.Visibility = view == View.Editor ? Visibility.Visible : Visibility.Collapsed;
         _explorer.Visibility = view == View.Explorer ? Visibility.Visible : Visibility.Collapsed;
         _settings.Visibility = view == View.Settings ? Visibility.Visible : Visibility.Collapsed;
-        ((FontIcon)_popOutButton.Content).Glyph = view == View.Explorer ? "" : "";
-        ToolTipService.SetToolTip(_popOutButton, view == View.Explorer ? (_backView == View.Home ? "Back to Home" : "Back to the page") : "Pop out the notebook explorer");
-        _homeRow.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
+        _explorer.CloseTip = _backView == View.Home ? "Back to Home" : "Back to the page";
+        _homeButton.Background = view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
         if (view == View.Home) _home.Refresh();
+        UpdateTitleBar();
 
         FrameworkElement shown = view switch { View.Home => _home, View.Explorer => _explorer, View.Settings => _settings, _ => _editor };
         if (view == View.Explorer)
@@ -362,11 +463,309 @@ public sealed class MainWindow : Window
         if (animate) Animate(shown, fromX: 0, fromY: 24);
     }
 
-    private void SetSidebarOpen(bool open, bool animate = true)
+    /// <summary>The open page's name beside "Quill". Only while the page is showing.</summary>
+    private void UpdateTitleBar()
     {
-        _sidebar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
-        if (open && animate) Animate(_sidebar, fromX: -48, fromY: 0);
+        var page = _view == View.Editor ? _editor.Page : null;
+        var name = page?.DisplayTitle ?? "";
+        if (name.Length > 60) name = name[..59].TrimEnd() + "…"; // leave room for the window buttons
+        if (_titleBar.Subtitle != name) _titleBar.Subtitle = name;
+    }
+
+    private const string ExpandTip = "Expand to full window";
+
+    private const double OpenSidebarInset = SidebarGap + SidebarWidth + SidebarHint + 4;
+
+    private bool SidebarCoversPage => _body.ActualWidth is > 0 and < SidebarOverlapWidth;
+
+    /// <summary>The button at the top left. The expanded explorer stands in for the sidebar, so there it goes back to that.</summary>
+    private void ToggleSidebar()
+    {
+        if (_view == View.Explorer)
+        {
+            ShowView(_backView);
+            SetSidebarOpen(true);
+        }
+        else SetSidebarOpen(!_sidebarOpen);
+    }
+
+    /// <summary>Escape leaves the expanded explorer, unless a menu, dialog or search list is open and takes it first.</summary>
+    private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
+    {
+        if (_view != View.Explorer || VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Any(p => p.Child is not ToolTip)) return;
+        e.Handled = true;
+        ShowView(_backView);
+    }
+
+    /// <param name="remember">False when it only gets out of the way, so Quill still opens with it next time.</param>
+    private void SetSidebarOpen(bool open, bool remember = true)
+    {
+        _sidebarOpen = open;
+        _sidebarPeek = false;
+        if (remember) App.Library.Store.SetSetting(SidebarSetting, open ? "1" : "0");
+        UpdateSidebarLayout();
+    }
+
+    /// <summary>
+    /// Shows the sidebar or the strip at the window's edge that flips pages, and keeps the page, Home and Settings clear
+    /// of them. The expanded explorer has the whole window to itself.
+    /// </summary>
+    private void UpdateSidebarLayout()
+    {
+        var full = _view == View.Explorer;
+        var open = _sidebarOpen && !full;
+        var strip = !open && (_view is View.Editor or View.Home);
+        _sidebarPeek &= strip;
+        var showing = open || _sidebarPeek;
+        var inset = full || (open && SidebarCoversPage) ? 0 : open ? OpenSidebarInset : strip ? EdgeStripWidth : 0;
+        ShowSidebar(showing, slide: !full);
+        // While it is only out for a moment, scrolling goes through the pages (see OnEdgeWheel) instead of moving the list.
+        // A pen bar docked on the left moves over to the sidebar's right side, where it is when the sidebar is open.
+        _editor.ShiftLeftBar(_sidebarPeek ? OpenSidebarInset - EdgeStripWidth : 0, slide: inset == _leftInset);
+        _treeScroll.VerticalScrollMode = _sidebarPeek ? ScrollMode.Disabled : ScrollMode.Auto;
+        if (!showing) HintSidebar(false);
+        if (!strip) { _wheel.Dismiss(); _edgeHover.Stop(); }
+        _edgeStrip.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
+
+        _leftInset = inset;
+        _editor.SetLeftInset(inset);
+        _home.Padding = _settings.Padding = _bars.Padding = new Thickness(inset, 0, 0, 0);
+    }
+
+    private double _leftInset;
+    private bool? _sidebarShown; // null until the first layout
+    private readonly EdgeSlide _sidebarSlide;
+
+    /// <summary>Slides the sidebar in from the window's edge or out past it, in step with a pen bar that moves aside for it.</summary>
+    private void ShowSidebar(bool show, bool slide)
+    {
+        if (_sidebarShown == show && (slide || show)) return;
+        slide &= _sidebarShown is not null;
+        _sidebarShown = show;
+        _sidebarHost.IsHitTestVisible = show;
+        if (show || !slide) _sidebarHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var x = show ? 0 : -OpenSidebarInset;
+        if (!slide) _sidebarSlide.Jump(x);
+        else if (show) _sidebarSlide.To(x);
+        else _sidebarSlide.To(x, leaving: true, done: () => _sidebarHost.Visibility = Visibility.Collapsed);
+    }
+
+    /// <summary>
+    /// Stretches the sidebar outwards a little, lightens it and shows an arrow while the mouse is over it, hinting that it opens up.
+    /// </summary>
+    private void HintSidebar(bool on)
+    {
+        if (_sidebarHinted == on) return;
+        _sidebarHinted = on;
+        _sidebarGlow.Opacity = _sidebarArrow.Opacity = on ? 1 : 0;
+        _sidebarArrow.IsHitTestVisible = on;
+        var stretch = new DoubleAnimation
+        {
+            To = SidebarWidth + (on ? SidebarHint : 0), Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true,
+        };
+        Storyboard.SetTarget(stretch, _sidebar);
+        Storyboard.SetTargetProperty(stretch, "Width");
+        new Storyboard { Children = { stretch } }.Begin();
+    }
+
+    private bool _sidebarHinted;
+
+    /// <summary>A click on the sidebar that isn't on one of its controls or rows (those handle their own) expands it.</summary>
+    private void OnSidebarTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (e.Handled) return;
+        for (var d = e.OriginalSource as DependencyObject; d is not null && d != _sidebar; d = VisualTreeHelper.GetParent(d))
+            if (d is ButtonBase or AutoSuggestBox or ScrollBar) return;
+        e.Handled = true;
+        ShowView(View.Explorer);
+    }
+
+    // ------------------------------------------------------------------ flipping pages at the left edge
+
+    /// <summary>Where the page wheel starts: the window's edge, or right of a pen bar docked on the left.</summary>
+    private double EdgeStart => _view == View.Editor && _editor.LeftBarWidth is > 0 and var bar ? EdgeStripWidth + bar + 6 : 0;
+
+    /// <summary>
+    /// Widens the strip while a mouse or touchpad points near the left edge, over the page's empty margin. A pen or
+    /// finger keeps the narrow one, so writing there still works.
+    /// </summary>
+    private void FitEdgeStrip(object sender, PointerRoutedEventArgs e)
+    {
+        if (_edgeStrip.Visibility != Visibility.Visible) return;
+        var width = EdgeStripWidth;
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
+        {
+            var margin = (_body.ActualWidth - PageLayout.ContentWidth * _editor.ZoomFactor) / 2 - 40; // 40: the blocks' handles
+            var reach = _view == View.Editor && EdgeStart == 0 ? Math.Clamp(margin, EdgeStripWidth, EdgeStripReach) : EdgeStripWidth;
+            var at = e.GetCurrentPoint(_body);
+            if (at.Position.X < reach && !at.Properties.IsLeftButtonPressed) width = reach;
+            if (at.Position.X >= reach)
+            {
+                _edgeHover.Stop();
+                _edgePeeked = false;
+            }
+            else if (at.Properties.IsLeftButtonPressed) _edgeHover.Stop(); // dragging the pen bar or selecting text
+            else if (!_edgePeeked && !_edgeHover.IsRunning && !_sidebarPeek && _wheel.Visibility != Visibility.Visible) _edgeHover.Start();
+        }
+        if (_edgeStrip.Width != width) _edgeStrip.Width = width;
+    }
+
+    /// <summary>The wheel already showed itself since the mouse came to the edge, so it doesn't come back until scrolled.</summary>
+    private bool _edgePeeked;
+
+    private static bool EdgeShowsPanel => App.Library.Store.GetSetting(EdgePickerSetting) == "panel";
+
+    /// <summary>Shows the page wheel at rest, or the sidebar, as a hint that scrolling here goes through the pages.</summary>
+    private void PeekPages()
+    {
+        if (_edgeStrip.Visibility != Visibility.Visible || _editor.Page is not { } page) return;
+        _edgePeeked = true;
+        if (EdgeShowsPanel) PeekSidebar();
+        else Wheel().Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+    }
+
+    /// <summary>The page wheel, placed clear of the pen bar.</summary>
+    private PageWheel Wheel()
+    {
+        if (_wheelHost.Margin.Left != EdgeStart) _wheelHost.Margin = new Thickness(EdgeStart, 0, 0, 0);
+        return _wheel;
+    }
+
+    /// <summary>Slides the hidden sidebar out over the page until the pointer leaves it.</summary>
+    private void PeekSidebar()
+    {
+        if (!_sidebarPeek)
+        {
+            _sidebarPeek = true;
+            UpdateSidebarLayout();
+        }
+        if (!_sidebarHinted) KeepPeekFor(1500); // the pointer isn't on it yet, or it is a finger
+    }
+
+    private void KeepPeekFor(int ms)
+    {
+        _peekEnd.Stop();
+        _peekEnd.Interval = TimeSpan.FromMilliseconds(ms);
+        _peekEnd.Start();
+    }
+
+    private void EndSidebarPeek()
+    {
+        if (!_sidebarPeek) return;
+        // Stay while one of its menus is open, while typing in its search box, and while the pen bar beside it is in use.
+        var typing = FocusManager.GetFocusedElement(_root.XamlRoot) is TextBox && _search.FocusState != FocusState.Unfocused;
+        if (typing || _editor.IsPointerOnBar || _edgeDragY is not null || VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Any(p => p.Child is not ToolTip))
+        {
+            KeepPeekFor(500);
+            return;
+        }
+        _sidebarPeek = false;
+        _tree.ShowProgress(null, 0);
+        UpdateSidebarLayout();
+    }
+
+    private void OnEdgeWheel(object sender, PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+        var wheel = e.GetCurrentPoint(null).Properties;
+        // A touchpad mixes in a little sideways movement, which would keep starting the scroll again.
+        if (!wheel.IsHorizontalMouseWheel) ScrollPages(-wheel.MouseWheelDelta);
+    }
+
+    private void OnEdgePressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(null).Properties.IsLeftButtonPressed || !_edgeStrip.CapturePointer(e.Pointer)) return;
+        e.Handled = true;
+        _edgeDragY = e.GetCurrentPoint(_body).Position.Y;
+        PeekPages();
+    }
+
+    private void EndEdgeDrag()
+    {
+        if (_edgeDragY is null) return;
+        _edgeDragY = null;
+        _flip.Reset();
+        _wheel.Settle();
+        _tree.ShowProgress(null, 0);
+    }
+
+    /// <summary>Dragging up or down the left edge turns the wheel with it.</summary>
+    private void OnEdgeDragged(object sender, PointerRoutedEventArgs e)
+    {
+        if (_edgeDragY is not { } from) return;
+        var y = e.GetCurrentPoint(_body).Position.Y;
+        var delta = (int)((from - y) * EdgeDragScale);
+        if (delta == 0) return; // too small to count yet: keep measuring from the same spot
+        _edgeDragY = y;
+        ScrollPages(delta);
+    }
+
+    /// <summary>
+    /// With the sidebar hidden, scrolling at the left edge flips through the folder's pages, then the notebook's folders.
+    /// On Home it carries on from the last page that was open.
+    /// </summary>
+    /// <param name="delta">Movement in mouse wheel units, positive for the next page.</param>
+    private void ScrollPages(int delta)
+    {
+        if (delta == 0 || _editor.Page is not { } page) return;
+        var forward = delta > 0;
+        var store = App.Library.Store;
+        if (PageFlip.Neighbour(store, page.Id, forward) is not { } next)
+        {
+            _flip.Reset();
+            if (EdgeShowsPanel) PeekSidebar();
+            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
+            return;
+        }
+        if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
+        {
+            if (EdgeShowsPanel)
+            {
+                PeekSidebar();
+                _tree.ShowProgress(next.Page.Id, Math.Abs(_flip.Progress));
+            }
+            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
+            return;
+        }
+        FlipTo(next.Page.Id, forward ? 1 : -1);
+    }
+
+    /// <summary>Opens a page on the page wheel, <paramref name="offset"/> flips from the open one, and turns the wheel to it.</summary>
+    private void FlipTo(string pageId, int offset)
+    {
+        _flip.Reset();
+        OpenPage(pageId);
+        if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
+        if (_view != View.Editor) ShowView(View.Editor, animate: false);
+        if (offset != 0) Animate(_editor.PageView, fromX: 0, fromY: offset > 0 ? 24 : -24);
+        if (EdgeShowsPanel)
+        {
+            PeekSidebar();
+            _tree.FinishProgress(pageId);
+        }
+        else Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+    }
+
+    private AutoSuggestBox BuildSearchBox()
+    {
+        var box = new AutoSuggestBox { PlaceholderText = "Search notes and handwriting", QueryIcon = new SymbolIcon(Symbol.Find) };
+        box.TextChanged += OnSearchTextChanged;
+        box.QuerySubmitted += OnSearchSubmitted;
+        return box;
+    }
+
+    /// <summary>New and import for the expanded explorer, which hides the sidebar and its New button.</summary>
+    private DropDownButton BuildExplorerNewButton()
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        AddItem(menu, "New page", "\uE8A5", async () => await NewPageAsync());
+        AddItem(menu, "New notebook", "\uE82D", async () => await NewNotebookAsync());
+        AddItem(menu, "New folder", "\uE8F4", async () => await NewSectionAsync(null));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        AddItem(menu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
+        AddItem(menu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
+        return new DropDownButton { Content = "New", Flyout = menu };
     }
 
     /// <summary>A short slide-and-fade in, like Windows 11's own panes.</summary>
@@ -423,29 +822,27 @@ public sealed class MainWindow : Window
         var store = App.Library.Store;
 
         SettingsView.Register("General", 0, () => SettingsView.Group(
-            SettingsView.Choice("When Quill opens", "Show Home (your statistics, recent notes and what's new), or pick up where you left off.",
+            SettingsView.Choice("When Quill opens", null,
                 new[] { "Home", "Last page I had open" },
                 () => store.GetSetting(LaunchSetting) == "last" ? 1 : 0,
                 i => store.SetSetting(LaunchSetting, i == 1 ? "last" : "home"), "\uE7E8"),
-            SettingsView.ActionCard("Home layout", "Drag a widget on Home by its header to move it. Reset puts every widget back in its first place.",
-                "Reset", () => { _home.ResetLayout(); ShowMessage("Home layout reset."); }, "\uE80F"),
+            SettingsView.Choice("Flip through pages at the left edge", "What shows while the sidebar is hidden and you point at the left edge. Scrolling goes through your pages in both.",
+                new[] { "Page wheel", "Sidebar panel" },
+                () => EdgeShowsPanel ? 1 : 0,
+                i => store.SetSetting(EdgePickerSetting, i == 1 ? "panel" : "wheel"), "\uE7C3"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
                 i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "")));
 
         SettingsView.Register("Pen and ink", 20, () => SettingsView.Group(
-            SettingsView.Toggle("Draw with mouse and touch", "Off: mouse and finger scroll and select, only the pen writes.",
+            SettingsView.Toggle("Draw with mouse and touch", null,
                 () => _editor.Tools.DrawWithMouseAndTouch, v => _editor.Tools.SetDrawWithMouseAndTouch(v), ""),
-            SettingsView.Toggle("Write over text", "Off: putting the pen on text opens a drawing area below it. On: ink goes on top of the text.",
+            SettingsView.Toggle("Write over text", null,
                 () => _editor.Tools.WriteOverText, v => _editor.Tools.SetWriteOverText(v), ""),
-            SettingsView.Choice("Holding the pen button while writing", "Draws a straight line from where the stroke started, or lassoes ink to select it.",
+            SettingsView.Choice("Holding the pen button while writing", null,
                 new[] { "Straight line", "Lasso select" },
                 () => _editor.Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
                 i => _editor.Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine), "\uE76D"),
-            SettingsView.Choice("Toolbar", "Drag the toolbar by its grip to any edge of the page. Tap the grip to shrink it.",
-                new[] { "Always stay open", "Shrink to the current tool while writing" },
-                () => _editor.Tools.ToolbarAutoCollapse ? 1 : 0,
-                i => _editor.Tools.SetToolbarAutoCollapse(i == 1), "\uE70F"),
             SettingsView.Choice("Trim margin", "Space kept below the last stroke when you tap Trim at the bottom of a drawing area.",
                 new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
                 () => _editor.Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
@@ -461,7 +858,7 @@ public sealed class MainWindow : Window
 
         SettingsView.Register("Notes folder", 40, () => SettingsView.Group(
             NotesFolderCard(),
-            SettingsView.ActionCard("Settings and search index", App.Library.DataPath + "\nNot needed to read your notes; rebuilt if deleted.",
+            SettingsView.ActionCard("Settings and search index", App.Library.DataPath,
                 "Open", () => OpenPath(App.Library.DataPath), "")));
 
         SettingsView.Register("Backups", 60, () =>
@@ -473,7 +870,7 @@ public sealed class MainWindow : Window
                 SettingsView.ActionCard("Automatic backups", $"{interval} to {b.BackupFolder}, keeping {b.KeepCount} ({last}).", "Change…",
                     async () => { await BackupSettingsAsync(); _settings.Refresh(); }, ""),
                 SettingsView.ActionCard("Back up now", null, "Back up", async () => { await BackupNowAsync(); _settings.Refresh(); }, ""),
-                SettingsView.ActionCard("Restore from a backup", "Your current notes are backed up first, so a restore can be undone.", "Restore…",
+                SettingsView.ActionCard("Restore from a backup", null, "Restore…",
                     async () => await RestoreAsync(), ""));
         });
 
@@ -487,11 +884,11 @@ public sealed class MainWindow : Window
                 var count => $"{count} reports, latest {crashes[0].Time:ddd d MMM, h:mm tt}.",
             };
             return SettingsView.Group(
-                SettingsView.ActionCard("Crash logs", summary + " Saved on this PC and never sent anywhere. Copy one into a bug report if something goes wrong.",
+                SettingsView.ActionCard("Crash logs", summary,
                     "View…", async () => { await ShowCrashLogsAsync(); _settings.Refresh(); }, "\uEBE8"),
                 SettingsView.ActionCard("Logs folder", CrashLog.Folder, "Open",
                     () => { Directory.CreateDirectory(CrashLog.Folder); OpenPath(CrashLog.Folder); }, "\uE8B7"),
-                SettingsView.ActionCard("Clear crash logs", "Deletes every saved crash report and the app log.", "Clear…",
+                SettingsView.ActionCard("Clear crash logs", null, "Clear…",
                     async () =>
                     {
                         if (!await _dialogs.ConfirmAsync("Clear crash logs?", "Every saved crash report and the app log will be deleted.", "Clear")) return;
@@ -540,24 +937,19 @@ public sealed class MainWindow : Window
 
     // =====================================================================================  home
 
-    private Grid BuildHomeRow()
+    private Button BuildHomeButton()
     {
-        var row = new Grid
+        var home = new Button
         {
-            Height = 36, Margin = new Thickness(6, 0, 6, 6), Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(5),
-            Background = new SolidColorBrush(Colors.Transparent), ColumnSpacing = 10,
+            Content = new FontIcon { Glyph = "\uE80F", FontSize = 15 }, Width = 36, Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Stretch, BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), // filled while Home is showing (see ShowView)
         };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new FontIcon { Glyph = "\uE80F", FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
-        Grid.SetColumn(_homeLabel, 1);
-        row.Children.Add(_homeLabel);
-        ToolTipService.SetToolTip(row, "Statistics, recent notes, what's new and feedback");
-        Brush Rest() => _view == View.Home ? Palette.Get("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent);
-        row.PointerEntered += (_, _) => row.Background = Palette.Get(_view == View.Home ? "SubtleFillColorSecondaryBrush" : "SubtleFillColorTertiaryBrush");
-        row.PointerExited += (_, _) => row.Background = Rest();
-        row.Tapped += (_, _) => ShowView(View.Home);
-        return row;
+        ToolTipService.SetToolTip(home, "Home: statistics, recent notes, what's new and feedback");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(home, "Home");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(home, "HomeButton");
+        home.Click += (_, _) => ShowView(View.Home);
+        return home;
     }
 
     private static Page CreateWelcomePage(string sectionId)
@@ -571,7 +963,7 @@ public sealed class MainWindow : Window
         Add(BlockType.Heading2, "Shortcuts");
         Add(BlockType.Bullet, "Start a line with # , ## or ### for headings, - for bullets, 1. for numbers, [] for a checklist, > for a quote, ``` for code, --- for a divider.");
         Add(BlockType.Bullet, "Flip the pen to erase. Hold the pen button to lasso, then choose Convert to text.");
-        Add(BlockType.Bullet, "Click New for a notebook or folder; double-click it for a new page straight away.");
+        Add(BlockType.Bullet, "Click New page to start a page. The arrow beside it makes a notebook or folder, or imports a PDF or Markdown file.");
         Add(BlockType.Bullet, "Your notebooks are real folders in Documents\\Quill. Right-click anything and choose Open file location.");
         Add(BlockType.Checklist, "Try ticking this box");
         page.Blocks.Add(new Block { PageId = page.Id, Type = BlockType.Ink, Height = 260 });
@@ -621,15 +1013,14 @@ public sealed class MainWindow : Window
             case NavKind.Page:
                 OpenPage(item.Id);
                 ShowView(View.Editor);
+                if (SidebarCoversPage) SetSidebarOpen(false, remember: false);
                 break;
             case NavKind.Section:
                 _currentSectionId = item.Id;
                 _currentNotebookId = App.Library.Store.GetSection(item.Id)?.NotebookId;
-                if (_view == View.Explorer) _explorer.Show(item);
                 break;
             default:
                 _currentNotebookId = item.Id;
-                if (_view == View.Explorer) _explorer.Show(item);
                 break;
         }
     }
@@ -683,7 +1074,7 @@ public sealed class MainWindow : Window
 
     private void ShowContextMenu(NavItem item, FrameworkElement anchor, Point? position)
     {
-        var menu = new MenuFlyout();
+        var menu = KeptMenus.New();
         switch (item.Kind)
         {
             case NavKind.Notebook:
@@ -959,16 +1350,19 @@ public sealed class MainWindow : Window
             }
         };
         _updateBar.ActionButton = updateNow;
+        var notes = new HyperlinkButton { Content = "See what's new" };
 
         async void Check()
         {
             var latest = await UpdateChecker.CheckAsync();
             if (latest is null) return;
-            downloadUrl = latest.Url;
+            downloadUrl = latest.NotesUrl;
+            notes.NavigateUri = new Uri(latest.NotesUrl);
             _updateBar.Message = release
                 ? $"{latest.Title} is out. Download the installer and run it; your notes stay as they are."
-                : $"A newer build of Quill is ready: {latest.Title}";
+                : $"{latest.Title} is ready.";
             _updateBar.IsOpen = true;
+            if (notes.Parent is null) AddBeforeActionButton(_updateBar, notes);
         }
 
         _updateTimer = dq.CreateTimer();
@@ -977,6 +1371,35 @@ public sealed class MainWindow : Window
         _updateTimer.Tick += (_, _) => Check();
         _updateTimer.Start();
         dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Check);
+    }
+
+    /// <summary>
+    /// Puts a link on an InfoBar's own row, between the message and the action button. InfoBar has room for only one
+    /// button there and shows Content on a second row, so the link goes straight into the panel that lays out the row.
+    /// </summary>
+    private static void AddBeforeActionButton(InfoBar bar, HyperlinkButton link)
+    {
+        bar.ApplyTemplate();
+        if (FindRow(bar) is not { Children.Count: > 0 } row)
+        {
+            bar.Content = link; // a future WinUI with another template: second row rather than no link
+            return;
+        }
+        var action = row.Children[^1];
+        // The same spacing as the action button, in the one-row layout and in the stacked one for narrow windows.
+        InfoBarPanel.SetHorizontalOrientationMargin(link, InfoBarPanel.GetHorizontalOrientationMargin(action));
+        InfoBarPanel.SetVerticalOrientationMargin(link, InfoBarPanel.GetVerticalOrientationMargin(action));
+        row.Children.Insert(row.Children.Count - 1, link);
+
+        static InfoBarPanel? FindRow(DependencyObject d)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var child = VisualTreeHelper.GetChild(d, i);
+                if ((child as InfoBarPanel ?? FindRow(child)) is { } found) return found;
+            }
+            return null;
+        }
     }
 
     // =====================================================================================  search
@@ -996,6 +1419,7 @@ public sealed class MainWindow : Window
                   ?? App.Library.Store.Search(args.QueryText, 1).Select(r => new SearchHit(r)).FirstOrDefault();
         if (hit is null) return;
         OpenPage(hit.Result.PageId);
+        ShowView(View.Editor, animate: _view != View.Editor);
         sender.Text = "";
         sender.ItemsSource = null;
     }
@@ -1015,7 +1439,7 @@ public sealed class MainWindow : Window
             catch (Exception ex) { ShowMessage($"Couldn't import {Path.GetFileName(f)}: {ex.Message}", InfoBarSeverity.Error); }
         }
         BuildTree();
-        if (last is not null) OpenPage(last.Id);
+        if (last is not null) { OpenPage(last.Id); ShowView(View.Editor); }
         ShowMessage($"Imported {files.Count} file(s).");
     }
 
@@ -1038,6 +1462,7 @@ public sealed class MainWindow : Window
             var page = await PdfImporter.ImportAsync(files[0], section, pages);
             BuildTree();
             OpenPage(page.Id);
+            ShowView(View.Editor);
             ShowMessage($"Imported {page.Blocks.Count} PDF page(s). Write on them with your pen.");
         }
         catch (Exception ex)
@@ -1083,7 +1508,19 @@ public sealed class MainWindow : Window
     {
         _editor.SaveInkLayout();
         var store = App.Library.Store;
-        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1");
+        var inkOverText = false;
+        try
+        {
+            var check = new MarkdownExporter(App.Library);
+            inkOverText = await Task.Run(() => item.Kind switch
+            {
+                NavKind.Notebook => store.GetNotebook(item.Id) is { } notebook && check.HasInkOverText(notebook),
+                NavKind.Section => store.GetSection(item.Id) is { } section && check.HasInkOverText(section),
+                _ => store.LoadPage(item.Id) is { } page && MarkdownExporter.HasInkOverText(page),
+            });
+        }
+        catch (Exception ex) { App.Log("Couldn't check for writing over text: " + ex); }
+        var choice = await AskMarkdownOptionsAsync(store.GetSetting(MdSingleFileSetting) == "1", store.GetSetting(MdZipSetting) == "1", inkOverText);
         if (choice is not { } opts) return;
         store.SetSetting(MdSingleFileSetting, opts.SingleFile ? "1" : "0");
         store.SetSetting(MdZipSetting, opts.Zip ? "1" : "0");
@@ -1115,8 +1552,11 @@ public sealed class MainWindow : Window
         }
     }
 
-    /// <summary>Asks how drawings and pictures should travel with the Markdown. Null if cancelled.</summary>
-    private async Task<(bool SingleFile, bool Zip)?> AskMarkdownOptionsAsync(bool singleFile, bool zip)
+    /// <summary>
+    /// Asks how drawings and pictures should travel with the Markdown. Null if cancelled. <paramref name="inkOverText"/>
+    /// adds a warning that writing over text becomes separate pictures.
+    /// </summary>
+    private async Task<(bool SingleFile, bool Zip)?> AskMarkdownOptionsAsync(bool singleFile, bool zip, bool inkOverText)
     {
         static TextBlock Note(string text) => new()
         {
@@ -1124,20 +1564,21 @@ public sealed class MainWindow : Window
         };
 
         var zipBox = new CheckBox { Content = "Save as a .zip", IsChecked = zip && !singleFile, IsEnabled = !singleFile };
-        var singleBox = new CheckBox { Content = "Single file: embed drawings inside the .md", IsChecked = singleFile };
+        var singleBox = new CheckBox { Content = "Embed drawings in the .md", IsChecked = singleFile };
         singleBox.Checked += (_, _) => { zipBox.IsChecked = false; zipBox.IsEnabled = false; };
         singleBox.Unchecked += (_, _) => zipBox.IsEnabled = true;
 
         var panel = new StackPanel { Spacing = 6, MaxWidth = 440 };
         panel.Children.Add(new TextBlock
         {
-            Text = "Drawings are saved as PNG pictures in an images folder next to each .md file, so they show up in any Markdown app. Keep the folder with the file when you move it.",
+            Text = "Drawings are saved in an images folder. Keep it next to the .md file.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
         });
+        if (inkOverText) panel.Children.Add(OrangeWarning("Drawings over text will be saved to the side, as separate pictures."));
         panel.Children.Add(zipBox);
-        panel.Children.Add(Note("Packs the .md files and their images folders into one .zip that's easy to send or upload."));
+        panel.Children.Add(Note("Text and images in one file."));
         panel.Children.Add(singleBox);
-        panel.Children.Add(Note("No images folder to keep track of. GitHub and some other sites block embedded pictures, and the file gets larger."));
+        panel.Children.Add(Note("No images folder, but a larger file. GitHub and some sites won't show them."));
 
         var dlg = new ContentDialog
         {
@@ -1146,6 +1587,24 @@ public sealed class MainWindow : Window
         };
         if (await _dialogs.ShowAsync(dlg) != ContentDialogResult.Primary) return null;
         return (singleBox.IsChecked == true, zipBox.IsChecked == true);
+    }
+
+    /// <summary>An orange callout with a warning sign. (InfoBar's own warning colour is yellow.)</summary>
+    private static Border OrangeWarning(string text)
+    {
+        static SolidColorBrush Orange(byte alpha) => new(Windows.UI.Color.FromArgb(alpha, 0xF7, 0x63, 0x0C));
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new FontIcon { Glyph = "\uE7BA", FontSize = 16, Foreground = Orange(0xFF), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
+        var message = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(message, 1);
+        row.Children.Add(message);
+        return new Border
+        {
+            Child = row, Background = Orange(0x2E), BorderBrush = Orange(0xB0), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8),
+        };
     }
 
     // =====================================================================================  backups
@@ -1157,7 +1616,8 @@ public sealed class MainWindow : Window
         try
         {
             _editor.Save();
-            await Task.Run(() => App.Backups.CreateBackup());
+            var info = await Task.Run(() => App.Backups.CreateBackup());
+            if (info.Skipped.Count > 0) ShowMessage(BackedUpWithout(info), InfoBarSeverity.Warning);
         }
         catch (Exception ex)
         {
@@ -1167,6 +1627,9 @@ public sealed class MainWindow : Window
         finally { _backupRunning = false; }
     }
 
+    private static string BackedUpWithout(BackupInfo info) =>
+        $"The backup is missing {info.Skipped.Count} file(s) that another app has open, e.g. {Path.GetFileName(info.Skipped[0])}. Older backups were kept.";
+
     private async Task BackupNowAsync()
     {
         if (_backupRunning) return;
@@ -1175,7 +1638,8 @@ public sealed class MainWindow : Window
         {
             _editor.Save();
             var info = await Task.Run(() => App.Backups.CreateBackup());
-            ShowMessage($"Backed up to {info.Path}");
+            if (info.Skipped.Count > 0) ShowMessage(BackedUpWithout(info), InfoBarSeverity.Warning);
+            else ShowMessage($"Backed up to {info.Path}");
         }
         catch (Exception ex)
         {
@@ -1244,10 +1708,8 @@ public sealed class MainWindow : Window
         var change = new Button { Content = "Change…", IsEnabled = App.CanChangeNotesFolder };
         change.Click += async (_, _) => await ChangeNotesFolderAsync();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, change } };
-        var note = App.CanChangeNotesFolder
-            ? "Documents by default. Use a Google Drive, OneDrive or Dropbox folder to sync between PCs."
-            : "Set by QUILL_DATA.";
-        return SettingsView.Card("Change notes folder", App.Library.RootPath + "\n" + note, buttons, "\uE8B7");
+        var note = App.CanChangeNotesFolder ? "" : "\nSet by QUILL_DATA."; // why Change is greyed out
+        return SettingsView.Card("Change notes folder", App.Library.RootPath + note, buttons, "\uE8B7");
     }
 
     /// <summary>
@@ -1281,6 +1743,7 @@ public sealed class MainWindow : Window
                     $"Your current folder, {current}, is left as it is. Delete it yourself once you've checked everything is there.",
                     "Move and restart"))
                 return;
+            _editor.CancelPageResize();
             _editor.Save();
             _editor.FlushPreview();
             try
@@ -1348,4 +1811,10 @@ public sealed class MainWindow : Window
         if (!double.IsNaN(keep.Value)) svc.KeepCount = (int)keep.Value;
         ShowMessage("Backup settings saved.");
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool TerminateProcess(nint process, uint exitCode);
 }
