@@ -11,7 +11,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, title, navigate, text-size, export-pdf, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// undo-after-typing, title, navigate, text-size, export-pdf, page-dividers, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -39,6 +39,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("navigate", Navigate);
         run.Step("text-size", TextSize);
         run.Step("export-pdf", ExportPdf);
+        run.Step("page-dividers", PageDividers);
         run.Step("pdf-pages", PdfPages);
         run.Step("export-markdown", ExportMarkdown);
         run.Step("big-page", BigPage);
@@ -720,6 +721,56 @@ public sealed class Scenarios(StressRun run)
             Ui.SaveAs(run, nbFile);
             WaitForFile(nbFile, "%PDF");
         }
+    }
+
+    /// <summary>
+    /// The pen toolbar's "Show page dividers": off at first, and once on, the title bar counts the pages a PDF export has.
+    /// </summary>
+    private void PageDividers()
+    {
+        var title = $"Dividers {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Ui.NewPage(run, title);
+        QuillSession.TypeLines(Enumerable.Range(1, 12).Select(i => $"Paragraph {i} {Words(run.Rng, 45)}").Append("End of the dividers page").ToList());
+        // Keys typed while the window was busy may have picked another tool, for this step or the ones after it.
+        Ui.PickTool(run, "Pen");
+        // A drawing area, for a divider that isn't between lines of text.
+        Ui.Handwrite(run, Ui.SpaceBelowText(run), 2);
+        if (LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("End of the dividers page"), TimeSpan.FromSeconds(30)) is null)
+            throw new StressFailure("The page for the dividers was never saved.");
+        ToggleState Dividers(bool flip)
+        {
+            Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarMore"), TimeSpan.FromSeconds(5), "the toolbar's … button"));
+            var toggle = run.Session.WaitForAnywhere(cf => cf.ByName("Show page dividers").And(cf.ByControlType(ControlType.Button)), TimeSpan.FromSeconds(5), "\"Show page dividers\"");
+            var was = toggle.Patterns.Toggle.Pattern.ToggleState.Value;
+            if (flip) { toggle.Patterns.Toggle.Pattern.Toggle(); Thread.Sleep(300); run.Screenshot("dividers-menu"); }
+            QuillSession.Press(VirtualKeyShort.ESCAPE);
+            Thread.Sleep(1200);
+            return was;
+        }
+        string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number in the title bar").Name;
+
+        if (run.Round == 1 && Dividers(flip: false) != ToggleState.Off) throw new StressFailure("Page dividers aren't off by default.");
+        if (Dividers(flip: true) != ToggleState.Off) throw new StressFailure("Page dividers were already on.");
+        foreach (var percent in new[] { 0, 20, 40, 60, 80, 100 })
+        {
+            Ui.ScrollTo(run, percent);
+            run.Screenshot($"dividers-{percent}");
+        }
+        var last = Position();
+        Directory.CreateDirectory(run.ExportDir);
+        var file = Path.Combine(run.ExportDir, $"dividers-r{run.Round}-{run.Rng.Next(100000)}.pdf");
+        Ui.Invoke(SidebarMenuItem(title, "Export page as PDF"));
+        Ui.SaveAs(run, file);
+        WaitForFile(file, "%PDF");
+        var pages = LibraryCheck.ReadPdf(file).Count;
+        run.Log($"title bar at the end: {last}; the PDF has {pages} pages");
+        if (pages < 2 || last != $"Page {pages} out of {pages}") throw new StressFailure($"The PDF has {pages} pages, but the title bar says \"{last}\" with page dividers on.");
+        Ui.ScrollTo(run, 0);
+        var labels = run.Session.FindAll(cf => cf.ByControlType(ControlType.Text)).Select(e => e.SafeName())
+            .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^Page \d+$")).ToList();
+        if (!labels.SequenceEqual(Enumerable.Range(2, pages - 1).Select(n => $"Page {n}"))) throw new StressFailure($"The PDF has {pages} pages, but the dividers are labelled: {string.Join(", ", labels)}.");
+        if (Dividers(flip: true) != ToggleState.On) throw new StressFailure("Page dividers didn't stay on.");
+        run.Screenshot("dividers-off");
     }
 
     /// <summary>

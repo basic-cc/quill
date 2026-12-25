@@ -52,6 +52,7 @@ Scripted scenarios, each round:
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `text-size` | Import the same text twice, edit one copy, and check both show at the same size, also after opening the page again |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
+| `page-dividers` | Turn on **Show page dividers** (off by default) and compare the title bar's page count with an exported PDF |
 | `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, resize all its pages and one page, undo, add a blank page, export that page and all pages of its PDF from its More menu, then the whole note |
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
