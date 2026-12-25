@@ -67,9 +67,6 @@ public sealed class InkToolState
 
     public ToolbarDock ToolbarDock { get; private set; } = ToolbarDock.Top;
 
-    /// <summary>The floating toolbar shrinks to a preview of the current tool while you write.</summary>
-    public bool ToolbarAutoCollapse { get; private set; }
-
     /// <summary>Space (DIPs) kept below the last stroke when a drawing area is trimmed.</summary>
     public float TrimMargin { get; private set; } = 48;
 
@@ -145,7 +142,6 @@ public sealed class InkToolState
     public void SetDrawWithMouseAndTouch(bool v) { DrawWithMouseAndTouch = v; Save(); }
     public void SetPenButton(PenButtonAction a) { PenButton = a; Save(); }
     public void SetToolbarDock(ToolbarDock d) { ToolbarDock = d; Save(); }
-    public void SetToolbarAutoCollapse(bool v) { ToolbarAutoCollapse = v; Save(); }
     public void SetTrimMargin(float v) { TrimMargin = v; Save(); }
 
     public void SetColor(uint argb)
@@ -217,7 +213,6 @@ public sealed class InkToolState
         LoadPresets(Get("hlPresets"), HighlighterPresets);
         WriteOverText = Get("writeOverText") == "1";
         DrawWithMouseAndTouch = Get("mouseInk") == "1";
-        ToolbarAutoCollapse = Get("toolbarAutoCollapse") == "1";
     }
 
     private static void LoadSizes(string? value, float[] into)
@@ -271,7 +266,6 @@ public sealed class InkToolState
         Set("hlPresets", string.Join(",", HighlighterPresets.Select(c => c.ToString(CultureInfo.InvariantCulture))));
         Set("writeOverText", WriteOverText ? "1" : "0");
         Set("mouseInk", DrawWithMouseAndTouch ? "1" : "0");
-        Set("toolbarAutoCollapse", ToolbarAutoCollapse ? "1" : "0");
         Changed?.Invoke();
     }
 }

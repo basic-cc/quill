@@ -2171,7 +2171,6 @@ public sealed class PageEditor : Grid, IBlockHost
             }
             _shapeStart = p;
             _live.Add(p);
-            _toolbar.CollapseForWriting();
             BeginInkBorder();
         }
         e.Handled = true;
@@ -3931,23 +3930,6 @@ public sealed class PageEditor : Grid, IBlockHost
             Row(text, cb);
         }
 
-        void Command(string icon, string text, Action a)
-        {
-            var b = new Button
-            {
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal, Spacing = 12,
-                    Children = { new Icon(icon, 16), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } },
-                },
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
-                Padding = new Thickness(6, 7, 6, 7), CornerRadius = new CornerRadius(6),
-            };
-            b.Click += (_, _) => { flyout.Hide(); a(); };
-            panel.Children.Add(b);
-        }
-
         Header("Writing");
         Toggle("Write over text", () => Tools.WriteOverText, Tools.SetWriteOverText);
         Toggle("Draw with mouse and touch", () => Tools.DrawWithMouseAndTouch, Tools.SetDrawWithMouseAndTouch);
@@ -3957,20 +3939,10 @@ public sealed class PageEditor : Grid, IBlockHost
             () => Tools.PenButton == PenButtonAction.Lasso ? 1 : 0,
             i => Tools.SetPenButton(i == 1 ? PenButtonAction.Lasso : PenButtonAction.StraightLine));
 
-        Header("Toolbar and drawing areas");
-        Choice("Toolbar while writing", new[] { "Stay open", "Shrink to tool" },
-            () => Tools.ToolbarAutoCollapse ? 1 : 0,
-            i => { Tools.SetToolbarAutoCollapse(i == 1); if (i == 0) _toolbar.SetCollapsed(false); });
+        Header("Drawing areas");
         Choice("Trim margin", new[] { "Small (24 px)", "Medium (48 px)", "Large (96 px)" },
             () => Tools.TrimMargin switch { <= 30 => 0, >= 72 => 2, _ => 1 },
             i => Tools.SetTrimMargin(i switch { 0 => 24f, 2 => 96f, _ => 48f }));
-
-        panel.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 8, 0, 4), Background = InkToolbar.Res("DividerStrokeColorDefaultBrush") });
-        Command(IconPaths.Type, "Convert selection to text", () => _ = ConvertSelectionToTextAsync());
-        Command(IconPaths.Trash, "Delete selection", DeleteSelection);
-        Command(IconPaths.FilePdf, "Import PDF into this page…", () => _ = ImportPdfIntoPageAsync());
-        Command(IconPaths.FileText, "Import Markdown into this page…", () => _ = ImportMarkdownIntoPageAsync());
-        Command(IconPaths.Keyboard, "Keyboard shortcuts  ·  ?", () => _ = ShowShortcutsAsync());
 
         flyout.Content = new ScrollViewer { Content = panel, MaxHeight = 640, Padding = new Thickness(0, 0, 8, 0) };
         flyout.Opening += (_, _) => { foreach (var r in refresh) r(); };
