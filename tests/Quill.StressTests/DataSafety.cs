@@ -64,7 +64,9 @@ public sealed class DataSafety(StressRun run)
         var title = NewPage("Shared");
         QuillSession.TypeText("start ");
         WaitUntilSaved(title, "start");
+        run.Close();
         OpenItNextTime(title);
+        run.Launch();
         using var second = QuillSession.Launch(run.Options.App, Data, TimeSpan.FromSeconds(90));
         try
         {
@@ -99,14 +101,13 @@ public sealed class DataSafety(StressRun run)
         run.Launch();
     }
 
-    /// <summary>Makes the second window open the same page.</summary>
+    /// <summary>Quill (closed now) opens this page when it starts: it may be out of sight in a long sidebar.</summary>
     private void OpenItNextTime(string title)
     {
-        run.Close();
-        var id = LibraryProbe.FindPage(Data, title)!.Id;
-        LibraryCheck.SetSettings(Data, new Dictionary<string, string> { ["launch.open"] = "last", ["lastPage"] = id });
-        run.Launch();
-        Ui.OpenPage(run, title);
+        LibraryCheck.SetSettings(Data, new Dictionary<string, string>
+        {
+            ["launch.open"] = "last", ["lastPage"] = LibraryProbe.FindPage(Data, title)!.Id,
+        });
     }
 
     private void LockedPage()
@@ -144,6 +145,7 @@ public sealed class DataSafety(StressRun run)
         Thread.Sleep(1500);
         if (!run.Close()) throw new StressFailure("Quill didn't close.");
 
+        OpenItNextTime(fine);
         var files = titles.Select(t => LibraryProbe.Pages(Data).First(p => p.Page.Title == t).Path).ToList();
         var whole = files.Select(File.ReadAllBytes).ToList();
         var damaged = new[]
@@ -155,7 +157,7 @@ public sealed class DataSafety(StressRun run)
         {
             for (var i = 0; i < files.Count; i++) File.WriteAllBytes(files[i], damaged[i]);
             run.Launch();
-            Ui.OpenPage(run, fine);
+            Ui.OpenPage(run, fine); // checks that it's the page showing
             run.Screenshot("damaged-pages");
             if (!run.Close()) throw new StressFailure("Quill didn't close with damaged pages in the folder.");
             for (var i = 0; i < files.Count; i++)
