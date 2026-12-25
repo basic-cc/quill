@@ -11,6 +11,14 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page. Press Esc to go back.
 - With the sidebar hidden, point near the left edge and a page wheel turns into view. Scroll with the mouse wheel or touchpad, or drag the wheel, to flip through the folder's pages, or click one to open it. The next page fills with colour as you get closer to it. Keep going to reach the notebook's other folders, whose names show between their pages.
 
+## 2026-12-24 · Steadier with lots of input
+- Handwriting is read in the background, one line at a time, and only the lines you changed. Reading it is the likely cause of a crash while writing with the pen.
+- Fixed Quill freezing for good when you deleted a blank line right below a drawing, picture or divider (with the Delete key or the block's menu).
+- Undoing pen strokes after typing above a drawing no longer replaces the wrong lines, which could lose text or show the drawing twice.
+- Holding Enter or Backspace no longer makes the window freeze while Quill catches up, and adding lines to a long page is faster.
+- Closing Quill saves first and then stops straight away, which fixes a crash on closing. The last letters typed just before closing are kept.
+- Pressing a menu item twice quickly no longer logs an error about two dialogs.
+
 ## 2026-12-24 · Export imported PDF pages, with your writing
 - The … menu on an imported PDF page now has **Export this page as PDF** and **Export PDF pages**, which lets you tick the pages you want. It only lists the pages that came in with that one, even if the note has other PDFs in it.
 - Your handwriting is included, and pages keep their original size.

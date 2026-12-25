@@ -79,7 +79,8 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly TextInkAnchors _inkAnchors = new();
     /// <summary>Blocks being deleted on purpose: their write-over ink leaves with them (and comes back on undo).</summary>
     private readonly HashSet<string> _deletingBlocks = new();
-    private bool _reconcileQueued;
+    private readonly DispatcherQueueTimer _reconcileTimer;
+    private bool _reconcileForce;
     /// <summary>The run of blocks (indices) outlined while writing over text, or null.</summary>
     private (int First, int Last)? _inkBorder;
     private readonly DispatcherQueueTimer _inkBorderTimer;
@@ -503,6 +504,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _inkBorderTimer.IsRepeating = false;
         _inkBorderTimer.Tick += (_, _) => { if (_dragGroup is null && _gesture == Gesture.None) SetInkBorder(null); };
 
+        _reconcileTimer = dq.CreateTimer();
+        _reconcileTimer.Interval = TimeSpan.FromMilliseconds(30);
+        _reconcileTimer.IsRepeating = false;
+        _reconcileTimer.Tick += (_, _) => { var force = _reconcileForce; _reconcileForce = false; ReconcileInk(force); };
+
         _recognizeTimer = dq.CreateTimer();
         _recognizeTimer.Interval = TimeSpan.FromSeconds(2.5);
         _recognizeTimer.IsRepeating = false;
@@ -761,7 +767,7 @@ public sealed class PageEditor : Grid, IBlockHost
                 XamlRoot = XamlRoot,
                 RequestedTheme = ActualTheme,
             };
-            await dlg.ShowAsync();
+            await Services.Dialogs.ShowOneAsync(dlg);
         }
         catch (Exception ex) { App.Log("Shortcuts dialog failed: " + ex.Message); }
         finally { _shortcutsOpen = false; }
@@ -1015,12 +1021,10 @@ public sealed class PageEditor : Grid, IBlockHost
         }
         if (CurrentSlots() is not { } slots)
         {
-            // Some block isn't laid out yet (just inserted): try again once it is.
-            if (!_reconcileQueued)
-            {
-                _reconcileQueued = true;
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _reconcileQueued = false; ReconcileInk(force); });
-            }
+            // Some block isn't laid out yet (just inserted): try again once it is. After a moment, not straight away:
+            // asking over and over kept the UI thread busy, and layout had to wait for it.
+            _reconcileForce |= force;
+            if (!_reconcileTimer.IsRunning) _reconcileTimer.Start();
             return;
         }
         var layoutChanged = !TextInkAnchors.SameLayout(_inkAnchors.Layout, slots);
@@ -1064,6 +1068,17 @@ public sealed class PageEditor : Grid, IBlockHost
         _formatBar.Margin = _emptyState.Margin = new Thickness(-inset, 0, 0, 0);
         _formatBar.SetLeftInset(inset);
         _emptyState.Padding = new Thickness(inset, 0, 0, 0);
+    }
+
+    /// <summary>For closing the app: saves, then stops everything that would touch the library later.</summary>
+    public void Shutdown()
+    {
+        CancelPageResize();
+        FocusedText?.CatchUp(); // the last letters, typed just before closing
+        Save();
+        FlushPreview();
+        foreach (var t in new[] { _saveTimer, _inkLayoutTimer, _recognizeTimer, _reconcileTimer, _inkBorderTimer }) t.Stop();
+        _recognizeQueue.Clear();
     }
 
     /// <summary>Draws any out-of-date preview pictures now. For closing the app, when a background run might not finish.</summary>
@@ -1535,12 +1550,12 @@ public sealed class PageEditor : Grid, IBlockHost
                 var lvl = Math.Clamp(b.Indent, 0, 7);
                 counters[lvl]++;
                 for (int i = lvl + 1; i < counters.Length; i++) counters[i] = 0;
-                t.ApplyStyle(counters[lvl]);
+                t.UpdateStyle(counters[lvl]);
             }
             else
             {
                 if (!b.IsList) Array.Clear(counters);
-                t.ApplyStyle();
+                t.UpdateStyle();
             }
         }
     }
@@ -1916,8 +1931,10 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    /// <summary>Moves the caret to the nearest text block above (<paramref name="direction"/> -1) or below (1) the view.</summary>
     public void FocusNeighbour(IBlockView? view, int direction, bool caretAtEnd)
     {
+        if (direction is not (1 or -1)) throw new ArgumentOutOfRangeException(nameof(direction)); // 0 would never end
         var i = view is null ? (direction > 0 ? -1 : _views.Count) : IndexOf(view);
         for (int j = i + direction; j >= 0 && j < _views.Count; j += direction)
         {
@@ -2012,8 +2029,12 @@ public sealed class PageEditor : Grid, IBlockHost
         if (block.Type is BlockType.Image or BlockType.Divider || hadInk)
             Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
                       () => { if (ViewFor(block) is { } v) DeleteBlockWithInk(v); });
-        if (i > 0 && i - 1 < _views.Count) FocusNeighbour(_views[i - 1], 0, true);
-        if (i > 0 && i - 1 < _views.Count && _views[i - 1] is TextBlockView t) t.FocusText();
+        if (i == 0 || i > _views.Count) return;
+        // The caret goes to the end of the text above. Below a drawing, picture or divider it goes to the next text
+        // down the page, or else to the nearest above.
+        if (_views[i - 1] is TextBlockView above) above.FocusText();
+        else if (_views.Skip(i).Any(v => v is TextBlockView)) FocusNeighbour(_views[i - 1], 1, false);
+        else FocusNeighbour(_views[i - 1], -1, true);
     }
 
     /// <summary>Removes a block on purpose: write-over ink tied to it is set aside with it (see ReconcileInk).</summary>
@@ -3595,7 +3616,7 @@ public sealed class PageEditor : Grid, IBlockHost
         after.AddRange(before.Where(b => b.Type != BlockType.Ink));
         var snapBefore = SnapshotInk(areas.Select(a => a.Block));
 
-        ReplaceBlocks(plan.Lead, before.Count, after);
+        ReplaceBlocks(plan.Lead, before, after);
         _blocksPanel.UpdateLayout();
         if (ViewFor(target) is not InkBlockView view) return;
         var top = (float)BoundsInColumn(view).Top;
@@ -3625,8 +3646,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var snapAfter = SnapshotInk(new[] { target });
 
         var lead = plan.Lead;
-        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after.Count, before); },
-                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before.Count, after); });
+        Undo.Push(() => { ClearSelection(); RestoreInk(snapBefore); ReplaceBlocks(lead, after, before); },
+                  () => { ClearSelection(); RestoreInk(snapAfter); ReplaceBlocks(lead, before, after); });
         QueueRecognition(target);
         MarkDirty();
     }
@@ -3643,11 +3664,18 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
-    /// <summary>Swaps the <paramref name="count"/> blocks at <paramref name="at"/> for <paramref name="blocks"/> (fresh views).</summary>
-    private void ReplaceBlocks(int at, int count, List<Block> blocks)
+    /// <summary>
+    /// Swaps <paramref name="from"/> for <paramref name="to"/> (fresh views), wherever those blocks are now. Typing isn't
+    /// in this undo history, so by the time of an undo, lines added or removed above can have moved them: going by
+    /// position replaced the wrong blocks. Text deleted since stays deleted. <paramref name="at"/> is where the blocks
+    /// go if none of <paramref name="from"/> is left.
+    /// </summary>
+    private void ReplaceBlocks(int at, List<Block> from, List<Block> to)
     {
-        var old = _views.Skip(at).Take(count).ToList();
-        for (int i = 0; i < blocks.Count; i++) InsertBlockAt(at + i, blocks[i]);
+        var old = from.Select(ViewFor).OfType<IBlockView>().ToList();
+        if (old.Count > 0) at = old.Min(IndexOf);
+        at = Math.Clamp(at, 0, _views.Count);
+        foreach (var b in to.Where(b => b.Type == BlockType.Ink || old.Any(v => v.Block == b)).ToList()) InsertBlockAt(at++, b);
         foreach (var v in old) RemoveBlock(v);
     }
 
@@ -4074,20 +4102,28 @@ public sealed class PageEditor : Grid, IBlockHost
         _recognizeTimer.Start();
     }
 
+    private bool _recognizing;
+
     private async Task RecognizeQueuedAsync()
     {
-        var blocks = _recognizeQueue.ToList();
-        _recognizeQueue.Clear();
-        foreach (var b in blocks)
+        if (_recognizing) { _recognizeTimer.Start(); return; } // the last reading isn't done: wait for the next pause
+        _recognizing = true;
+        try
         {
-            if (_page is null || !_page.Blocks.Contains(b) && ViewFor(b) is null) continue;
-            var text = await Handwriting.RecognizeAsync(b.Strokes.ToList());
-            if (text != b.Text)
+            var blocks = _recognizeQueue.ToList();
+            _recognizeQueue.Clear();
+            foreach (var b in blocks)
             {
+                if (!IsOnPage(b)) continue;
+                var text = await Handwriting.RecognizeAsync(b);
+                if (text == b.Text || !IsOnPage(b)) continue; // another page may have been opened meanwhile
                 b.Text = text; // ink blocks keep recognised text only for search
                 MarkDirty();
             }
         }
+        finally { _recognizing = false; }
+
+        bool IsOnPage(Block b) => _page is not null && (_page.Blocks.Contains(b) || ViewFor(b) is not null);
     }
 
     // =====================================================================================  overlay drawing
