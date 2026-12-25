@@ -52,6 +52,8 @@ public interface IBlockHost
     void LeaveBlock(TextBlockView view);
     /// <summary>The selection or the formatting under the caret changed (the formatting bar shows it).</summary>
     void FormatChanged(TextBlockView view);
+    /// <summary>Whether this is the block the formatting bar shows (the last one that had the caret).</summary>
+    bool IsFocused(TextBlockView view);
     /// <summary>Ctrl+K: open the link editor for the selection.</summary>
     void EditLinkRequested(TextBlockView view);
     /// <summary>A mouse or pen press in the block's text: a drag from here can select on into other blocks.</summary>
@@ -174,6 +176,7 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.GotFocus += (_, _) =>
         {
             using var prof = Prof.Time("gotfocus");
+            RestoreHighlight();
             _handle.SetFocused(true);
             _host.BlockFocused(this);
             _host.FormatChanged(this);
@@ -189,6 +192,9 @@ public sealed class TextBlockView : Grid, IBlockView
         {
             if (_updating) return;
             using var prof = Prof.Time("selchanged");
+            // Selecting across blocks changes the selection in every one of them, and only the one with the caret has
+            // anything to update.
+            if (!_hasTypedSize && _slash?.IsOpen != true && !_host.IsFocused(this)) return;
             // Selection changes arrive before the text change while typing, so look at the editor's own text.
             var editorText = ReadDocumentText();
             if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
@@ -205,6 +211,7 @@ public sealed class TextBlockView : Grid, IBlockView
         }), true);
         ActualThemeChanged += (_, _) =>
         {
+            RestoreHighlight();
             UpdateCaretColor();
             ApplyFormatting();
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
@@ -880,6 +887,8 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private SolidColorBrush? _unfocusedHighlight;
     private bool _showingSelection;
+    /// <summary>The box shows its selection as if it had focus.</summary>
+    private bool _highlightChanged;
 
     /// <summary>Focuses the block with [<paramref name="start"/>, <paramref name="end"/>) selected.</summary>
     public void SelectRange(int start, int end)
@@ -896,15 +905,16 @@ public sealed class TextBlockView : Grid, IBlockView
     /// </summary>
     public void ShowSelection(int start, int end, bool setRange = true)
     {
-        if (!_showingSelection)
+        _showingSelection = true;
+        if (!_highlightChanged)
         {
             _unfocusedHighlight = _box.SelectionHighlightColorWhenNotFocused;
             _box.SelectionHighlightColorWhenNotFocused = _box.SelectionHighlightColor
                 ?? Palette.Get("TextControlSelectionHighlightColor") as SolidColorBrush;
-            _showingSelection = true;
+            _highlightChanged = true;
         }
-        if (!setRange) return;
         var len = Block.Text.Length;
+        if (!setRange || len == 0) return;
         _updating = true;
         try { Doc.Selection.SetRange(Math.Clamp(start, 0, len), Math.Clamp(end, 0, len)); }
         finally { _updating = false; }
@@ -916,11 +926,22 @@ public sealed class TextBlockView : Grid, IBlockView
         using var prof = Prof.Time("hidesel");
         if (!_showingSelection) return;
         _showingSelection = false;
-        _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
-        if (_box.FocusState != FocusState.Unfocused) return;
+        if (_box.FocusState != FocusState.Unfocused) { RestoreHighlight(); return; }
+        // With nothing selected the highlight doesn't show, so its colour waits until the box has focus: a long page's
+        // worth of boxes made selecting everything slow.
+        if (Doc.Selection.Length == 0) return;
+        var start = SelectionStart;
         _updating = true;
-        try { Doc.Selection.SetRange(SelectionStart, SelectionStart); }
+        try { Doc.Selection.SetRange(start, start); }
         finally { _updating = false; }
+    }
+
+    /// <summary>Goes back to the box's own look for a selection without focus.</summary>
+    private void RestoreHighlight()
+    {
+        if (!_highlightChanged || _showingSelection) return;
+        _highlightChanged = false;
+        _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
     }
 
     /// <summary>Deletes the selected text (Ctrl+X across blocks; the editor's own undo can bring it back).</summary>

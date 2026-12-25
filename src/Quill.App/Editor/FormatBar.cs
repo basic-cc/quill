@@ -106,7 +106,7 @@ public sealed class FormatBar : UserControl
                 e.Handled = true;
             }
         };
-        _size.LostFocus += (_, _) => Update(_state);
+        _size.LostFocus += (_, _) => Show(_state);
 
         _bold = Tool(IconPaths.Bold, "Bold (Ctrl+B)", () => WithRich(t => t.ToggleBold()));
         _italic = Tool(IconPaths.Italic, "Italic (Ctrl+I)", () => WithRich(t => t.ToggleItalic()));
@@ -207,7 +207,7 @@ public sealed class FormatBar : UserControl
         };
         _row.SizeChanged += (_, _) => ToolsWidthChanged?.Invoke();
         _band.SizeChanged += (_, _) => Place();
-        ActualThemeChanged += (_, _) => { Update(_state); UpdateColorBars(); };
+        ActualThemeChanged += (_, _) => { Show(_state); UpdateColorBars(); };
         OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) };
         Update(null);
     }
@@ -266,6 +266,12 @@ public sealed class FormatBar : UserControl
     public void Update(FormatState? s)
     {
         using var prof = Prof.Time("formatbar");
+        if (s is not null && s == _state) return; // most keys change nothing here
+        Show(s);
+    }
+
+    private void Show(FormatState? s)
+    {
         _state = s;
         var text = s is not null;
         var rich = s?.Rich == true;

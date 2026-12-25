@@ -1266,7 +1266,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void MarkDirty()
     {
         _areaVersion++;
-        if (_loading || _page is null) return;
+        if (_loading || _batching || _page is null) return;
         _dirty = true;
         _saveTimer.Stop();
         _saveTimer.Start();
@@ -2293,6 +2293,7 @@ public sealed class PageEditor : Grid, IBlockHost
         try { change(); }
         finally { _batching = false; }
         Renumber();
+        MarkDirty();
     }
 
     private void RemoveBlock(IBlockView view)
@@ -2332,6 +2333,8 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         if (ReferenceEquals(view, _focused)) _formatBar.Update(view.GetFormatState());
     }
+
+    public bool IsFocused(TextBlockView view) => ReferenceEquals(view, _focused);
 
     public void EditLinkRequested(TextBlockView view)
     {
