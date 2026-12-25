@@ -537,7 +537,6 @@ public sealed class MainWindow : Window
     /// </summary>
     private void FitEdgeStrip(object sender, PointerRoutedEventArgs e)
     {
-        _dbg++; _titleBar.Title = $"D{_dbg} v={_edgeStrip.Visibility} w={_edgeStrip.Width} aw={_edgeStrip.ActualWidth} b={_body.ActualWidth} z={_editor.ZoomFactor} t={e.Pointer.PointerDeviceType} x={e.GetCurrentPoint(_body).Position.X} src={e.OriginalSource} pk={_edgePeeked} run={_edgeHover.IsRunning} wv={_wheel.Visibility}"; // TEMP
         if (_edgeStrip.Visibility != Visibility.Visible) return;
         var width = EdgeStripWidth;
         if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
@@ -557,7 +556,7 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>The wheel already showed itself since the mouse came to the edge, so it doesn't come back until scrolled.</summary>
-    private bool _edgePeeked; private int _dbg; // TEMP
+    private bool _edgePeeked;
 
     /// <summary>Shows the page wheel at rest, as a hint that scrolling here turns it.</summary>
     private void PeekWheel()
