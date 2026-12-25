@@ -11,7 +11,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, title, navigate, export-pdf, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// undo-after-typing, title, navigate, text-size, export-pdf, pdf-pages, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -37,6 +37,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("undo-after-typing", UndoAfterTyping);
         run.Step("title", Title);
         run.Step("navigate", Navigate);
+        run.Step("text-size", TextSize);
         run.Step("export-pdf", ExportPdf);
         run.Step("pdf-pages", PdfPages);
         run.Step("export-markdown", ExportMarkdown);
@@ -604,6 +605,61 @@ public sealed class Scenarios(StressRun run)
         string Position() => run.Session.WaitFor(cf => cf.ByAutomationId("PagePosition"), TimeSpan.FromSeconds(5), "the page number in the title bar").Name;
         bool InTitleBar(string text) => run.Session.FindAll(cf => cf.ByControlType(ControlType.Text).And(cf.ByName(text)))
             .Any(e => e.BoundingRectangle.Top < run.Session.Window.BoundingRectangle.Top + 56);
+    }
+
+    /// <summary>
+    /// Text shows at the same size whether it was just loaded or typed in: pairs of the same imported block, one of
+    /// each pair edited, have to stay equally tall, also after opening the page again.
+    /// </summary>
+    private void TextSize()
+    {
+        var name = $"Sizes {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Directory.CreateDirectory(run.ExportDir);
+        var file = Path.Combine(run.ExportDir, name + ".md");
+        var words = string.Join(" ", Enumerable.Repeat("The library keeps its oldest maps in a quiet room.", 8));
+        string[] pairs = { words, "## " + words, "- " + words, "> " + words, "```\none\ntwo\nthree\nfour\n```" };
+        File.WriteAllText(file, string.Join("\n\n", pairs.SelectMany(p => new[] { p, p })) + "\n");
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("NewMenuButton"), TimeSpan.FromSeconds(10), "the arrow beside New page"));
+        Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.MenuItem).And(cf.ByName("Import Markdown…")), TimeSpan.FromSeconds(5), "\"Import Markdown…\""));
+        Ui.OpenFile(run, file);
+        if (LibraryProbe.WaitForPage(run.Options.Data!, name, p => p.Blocks.Count >= 10, SaveWait) is null) throw new StressFailure("The Markdown file wasn't imported.");
+        run.CreatedPages.Add(name);
+        Thread.Sleep(1500);
+
+        // In the page's order (an off-screen block has no rectangle to sort by).
+        List<AutomationElement> Blocks() => run.Session.FindAll(cf => cf.ByAutomationId("TextBlock")).ToList();
+        List<int> Heights(string when)
+        {
+            var result = new List<int>();
+            foreach (var b in Blocks())
+            {
+                if (b.Patterns.ScrollItem.TryGetPattern(out var s)) { s.ScrollIntoView(); Thread.Sleep(150); }
+                result.Add(b.BoundingRectangle.Height);
+            }
+            run.Log($"block heights {when}: {string.Join(", ", result)}");
+            Console.WriteLine($"  block heights {when}: {string.Join(", ", result)}");
+            return result;
+        }
+        void Check(List<int> h, string when)
+        {
+            for (var i = 0; i + 1 < 10; i += 2)
+                if (Math.Abs(h[i] - h[i + 1]) > 3) throw new StressFailure($"The same text shows at two sizes {when}: \"{Trim(pairs[i / 2])}\" is {h[i]} px tall in one block and {h[i + 1]} px in the other.");
+        }
+        var loaded = Heights("as imported");
+        if (loaded.Count < 10) throw new StressFailure($"Expected 10 text blocks, found {loaded.Count}.");
+        for (var i = 1; i < 10; i += 2)
+        {
+            Ui.FocusEnd(Blocks()[i]);
+            QuillSession.TypeText("x");
+            QuillSession.Press(VirtualKeyShort.BACK);
+        }
+        Thread.Sleep(500);
+        run.Screenshot("text-size-edited");
+        Check(Heights("after editing every other one"), "after editing one of them");
+        Ui.OpenPage(run, Ui.WelcomeTitle);
+        Ui.OpenPage(run, name);
+        Thread.Sleep(1000);
+        Check(Heights("after opening the page again"), "after opening the page again");
     }
 
     private void Navigate()
