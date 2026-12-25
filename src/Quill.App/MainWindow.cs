@@ -13,6 +13,7 @@ using Quill.App.Controls;
 using Quill.App.Editor;
 using Quill.App.Home;
 using Quill.App.Ink;
+using Quill.App.Onboarding;
 using Quill.App.Services;
 using Quill.Core;
 using Quill.Core.Backup;
@@ -45,6 +46,7 @@ public sealed class MainWindow : Window
     private const string EdgePickerSetting = "ui.edgePicker";
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
+    private const string TourSeenSetting = "tour.seen";
 
     private const double SidebarWidth = 310, SidebarGap = 10;
     /// <summary>Width of the strip at the window's left edge where scrolling flips pages while the sidebar is hidden.</summary>
@@ -100,7 +102,7 @@ public sealed class MainWindow : Window
     private readonly DispatcherQueueTimer _backupTimer;
     private readonly DispatcherQueueTimer _infoTimer;
     private long _lastNewClick = long.MinValue / 2;
-    private readonly Button _newButton;
+    private readonly Button _newButton, _newMenuButton;
     private string? _currentSectionId;
     private string? _currentNotebookId;
     private bool _backupRunning;
@@ -217,16 +219,16 @@ public sealed class MainWindow : Window
         newMenu.Items.Add(new MenuFlyoutSeparator());
         AddItem(newMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
         AddItem(newMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
-        var newMenuButton = new Button
+        _newMenuButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE70D", FontSize = 10 },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             CornerRadius = new CornerRadius(0, 4, 4, 0), Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(1, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Stretch, Flyout = newMenu,
         };
-        ToolTipService.SetToolTip(newMenuButton, "New notebook or folder, import");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(newMenuButton, "NewMenuButton");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(newMenuButton, "New notebook or folder, import");
+        ToolTipService.SetToolTip(_newMenuButton, "New notebook or folder, import");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_newMenuButton, "NewMenuButton");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_newMenuButton, "New notebook or folder, import");
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
@@ -240,7 +242,7 @@ public sealed class MainWindow : Window
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         newGroup.Children.Add(_newButton);
-        newGroup.Children.Add(newMenuButton); Grid.SetColumn(newMenuButton, 1);
+        newGroup.Children.Add(_newMenuButton); Grid.SetColumn(_newMenuButton, 1);
         commands.Children.Add(newGroup);
         commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 1);
 
@@ -409,6 +411,7 @@ public sealed class MainWindow : Window
                 : $"Couldn't read {unreadable.Count} page file(s), e.g. {unreadable[0]}. They were left as they are.", InfoBarSeverity.Warning);
         }
         ShowCrashNotice();
+        _root.Loaded += OfferTour;
     }
 
     /// <summary>If Quill closed because of an error since the crash logs were last opened, say so once.</summary>
@@ -815,6 +818,93 @@ public sealed class MainWindow : Window
         tb.ButtonPressedBackgroundColor = dark ? Windows.UI.Color.FromArgb(0x0B, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0A, 0, 0, 0);
     }
 
+    // =====================================================================================  the tour
+
+    private TourOverlay? _tour;
+
+    /// <summary>Opens the tour the first time Quill starts with it. UI tests start it from Settings instead.</summary>
+    private void OfferTour(object sender, RoutedEventArgs e)
+    {
+        _root.Loaded -= OfferTour;
+        if (App.Library.Store.GetSetting(TourSeenSetting) is not null || Environment.GetEnvironmentVariable("QUILL_UI_TEST") == "1") return;
+        StartTour();
+    }
+
+    private void StartTour()
+    {
+        if (_tour is not null) return;
+        App.Library.Store.SetSetting(TourSeenSetting, "1");
+        var (view, sidebar) = (_view is View.Home or View.Editor ? _view : _backView, _sidebarOpen);
+        _tour = new TourOverlay(TourSteps());
+        _tour.Closed += () =>
+        {
+            _root.Children.Remove(_tour);
+            _tour = null;
+            _wheel.Dismiss();
+            SetSidebarOpen(sidebar, remember: false);
+            ShowView(view, animate: false);
+        };
+        Grid.SetRowSpan(_tour, 2);
+        _root.Children.Add(_tour);
+    }
+
+    private TourStep[] TourSteps()
+    {
+        void ShowPage()
+        {
+            if (_view != View.Editor) ShowView(View.Editor, animate: false);
+            if (_sidebarOpen && SidebarCoversPage) SetSidebarOpen(false, remember: false);
+        }
+        void ShowTop() { ShowPage(); _editor.ScrollToTop(); }
+        void ShowSidebar()
+        {
+            _wheel.Dismiss();
+            ShowPage();
+            SetSidebarOpen(true, remember: false);
+            if (_editor.Page is { } page) _tree.Reveal(page.Id);
+        }
+        return new TourStep[]
+        {
+            new("Type, or just write", "Keys type. Touch the page with your pen and a writing area opens right there. A one-minute look around?", TourScenes.TypeOrWrite)
+            {
+                Enter = ShowTop,
+            },
+            new("Next to text, or over it", "This button switches between writing in areas next to your text and writing right on top of it.", TourScenes.NextToOrOver)
+            {
+                Keys = new[] { (ToolShortcuts.WriteOverText, "Switch, when you're not typing") },
+                Enter = ShowTop, Target = to => TourOverlay.BoundsOf(_editor.PenBar.WriteOverTextTarget, to),
+            },
+            new("Drag ink with its text", "Writing over text sticks to it. Drag the blue grip that appears on the left and both move together. Every other block has a grip here too.", TourScenes.DragInk)
+            {
+                Enter = ShowTop, Target = _editor.GripsBounds,
+            },
+            new("Buttons in every writing area", "They're at its bottom right. Point at the area and a + shows up too, for more room.", TourScenes.AreaButtons)
+            {
+                Enter = () => { ShowPage(); _editor.ShowWritingArea(); }, Target = _editor.WritingAreaBounds,
+            },
+            new("Markdown and slash commands", "Type / on any line for every kind of block, like code or a LaTeX equation. Or start the line with:", TourScenes.MarkdownAndSlash)
+            {
+                Keys = new[] { ("#", "Heading"), ("-", "List"), ("[]", "Checklist"), ("```", "Code"), ("$$", "Math"), (">", "Quote") },
+                Enter = ShowTop, Target = _editor.FirstTextBounds,
+            },
+            new("Bring in a PDF", "The arrow beside New page imports a PDF or Markdown file. Write on the pages, resize them, or add blank ones in between.", TourScenes.ImportPdf)
+            {
+                Enter = ShowSidebar, Target = to => TourOverlay.BoundsOf(_newMenuButton, to),
+            },
+            new("Export it again", "The \u22EF beside a page, folder or notebook saves it as PDF or Markdown. The \u22EF on a PDF page saves only the pages you pick.", TourScenes.Export)
+            {
+                Enter = ShowSidebar, Target = to => _editor.Page is { } page ? TourOverlay.BoundsOf(_tree.MoreButton(page.Id), to) : null,
+            },
+            new("Flip through your notes", "Hide the sidebar, point at the left edge and scroll. With a finger, drag up or down the edge. You can replay this tour from Settings.", TourScenes.Flip)
+            {
+                Enter = () => { ShowPage(); SetSidebarOpen(false, remember: false); },
+                Hold = PeekPages, // the real wheel, or the sidebar if that's what shows there
+                Target = to => TourOverlay.BoundsOf(_edgeStrip, to),
+                Gap = 280, // clear of the page wheel
+            },
+        };
+    }
+
     // =====================================================================================  settings page
 
     private void RegisterSettings()
@@ -837,7 +927,8 @@ public sealed class MainWindow : Window
                 () => PageEditor.DefaultHeaderInCorner, v => _editor.SetDefaultHeaderInCorner(v), "\uE8A1"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
-                i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "")));
+                i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "\uE790"),
+            SettingsView.ActionCard("Tour", "How writing, shortcuts, PDFs and page flipping work, in about a minute.", "Show", StartTour, "\uE7BE")));
 
         SettingsView.Register("Pen and ink", 20, () => SettingsView.Group(
             SettingsView.Toggle("Draw with mouse and touch", null,
