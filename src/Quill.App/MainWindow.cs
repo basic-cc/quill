@@ -44,8 +44,12 @@ public sealed class MainWindow : Window
     private const string CrashLogSeenSetting = "crashlog.seen";
 
     private const double SidebarWidth = 310, SidebarGap = 10;
-    /// <summary>Width of the strip at the window's left edge where the mouse wheel flips pages while the sidebar is hidden.</summary>
-    private const double EdgeStripWidth = 20;
+    /// <summary>Width of the strip at the window's left edge where scrolling flips pages while the sidebar is hidden.</summary>
+    private const double EdgeStripWidth = 28;
+    /// <summary>How wide the strip gets for a mouse or touchpad, as far as the page's empty margin allows.</summary>
+    private const double EdgeStripReach = 90;
+    /// <summary>Scroll movement per pixel dragged with a finger: 60 pixels flip a page.</summary>
+    private const double EdgeDragScale = PageFlip.PageStep / 60.0;
     /// <summary>How much wider the sidebar gets while the mouse is over it.</summary>
     private const double SidebarHint = 14;
     /// <summary>In a window narrower than this the open sidebar covers the page instead of moving it over.</summary>
@@ -60,10 +64,14 @@ public sealed class MainWindow : Window
     private readonly Button _popOutButton;
     /// <summary>The floating panel over the left edge: search, Home, the notebook tree and New.</summary>
     private readonly Grid _sidebar;
-    /// <summary>Invisible, down the window's left edge while the sidebar is hidden: the mouse wheel over it flips pages.</summary>
+    /// <summary>Invisible, down the window's left edge while the sidebar is hidden: scrolling or dragging a finger on it flips pages.</summary>
     private readonly Border _edgeStrip;
     /// <summary>Holds the sidebar and the gap left of it, so the mouse at the window's edge counts as over it.</summary>
     private readonly Grid _sidebarHost;
+    /// <summary>Runs while the mouse rests at the left edge, then shows the page wheel.</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _edgeHover = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+    /// <summary>Where the finger last was while dragging along the left edge.</summary>
+    private double? _edgeDragY;
     private readonly PageFlip _flip = new();
     private readonly PageWheel _wheel = new();
     /// <summary>Lightens the sidebar while the mouse is over it.</summary>
@@ -165,9 +173,17 @@ public sealed class MainWindow : Window
         _edgeStrip = new Border
         {
             Width = EdgeStripWidth, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = new SolidColorBrush(Colors.Transparent), ManipulationMode = ManipulationModes.None,
         };
         _edgeStrip.PointerWheelChanged += OnEdgeWheel;
+        _edgeStrip.PointerPressed += OnEdgePressed;
+        _edgeStrip.PointerMoved += OnEdgeDragged;
+        _edgeStrip.PointerReleased += (_, _) => _edgeDragY = null;
+        _edgeStrip.PointerCaptureLost += (_, _) => _edgeDragY = null;
+        _edgeStrip.PointerExited += (_, _) => _edgeHover.Stop();
+        _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
+        _edgeHover.IsRepeating = false;
+        _edgeHover.Tick += (_, _) => PeekWheel();
 
         _homeRow = BuildHomeRow();
 
@@ -287,6 +303,7 @@ public sealed class MainWindow : Window
         _sidebarHost.PointerEntered += (_, e) => HintSidebar(e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch);
         _sidebarHost.PointerExited += (_, _) => HintSidebar(false);
         _body = new Grid { Children = { content, _edgeStrip, _wheel, _sidebarHost } };
+        _body.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(FitEdgeStrip), true);
         _body.SizeChanged += (_, e) => { UpdateSidebarLayout(); _wheel.FitHeight(e.NewSize.Height); };
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -471,10 +488,11 @@ public sealed class MainWindow : Window
         var open = _sidebarOpen && !full;
         _sidebarHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (!open) HintSidebar(false);
-        if (open || _view != View.Editor) _wheel.Dismiss();
-        _edgeStrip.Visibility = !open && _view == View.Editor ? Visibility.Visible : Visibility.Collapsed;
+        var strip = !open && (_view is View.Editor or View.Home);
+        if (!strip) { _wheel.Dismiss(); _edgeHover.Stop(); }
+        _edgeStrip.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 
-        var inset = full || (open && SidebarCoversPage) ? 0 : open ? SidebarGap + SidebarWidth + SidebarHint + 4 : _view == View.Editor ? EdgeStripWidth : 0;
+        var inset = full || (open && SidebarCoversPage) ? 0 : open ? SidebarGap + SidebarWidth + SidebarHint + 4 : strip ? EdgeStripWidth : 0;
         _editor.SetLeftInset(inset);
         _home.Padding = _settings.Padding = _bars.Padding = new Thickness(inset, 0, 0, 0);
     }
@@ -511,12 +529,76 @@ public sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ flipping pages at the left edge
 
-    /// <summary>With the sidebar hidden, the wheel over the left edge flips through the folder's pages, then the notebook's folders.</summary>
+    /// <summary>
+    /// Widens the strip while a mouse or touchpad points near the left edge, over the page's empty margin. A pen or
+    /// finger keeps the narrow one, so writing there still works.
+    /// </summary>
+    private void FitEdgeStrip(object sender, PointerRoutedEventArgs e)
+    {
+        if (_edgeStrip.Visibility != Visibility.Visible) return;
+        var width = EdgeStripWidth;
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
+        {
+            var margin = (_body.ActualWidth - PageLayout.ContentWidth * _editor.ZoomFactor) / 2 - 40; // 40: the blocks' handles
+            var reach = _view == View.Editor ? Math.Clamp(margin, EdgeStripWidth, EdgeStripReach) : EdgeStripWidth;
+            var at = e.GetCurrentPoint(_body);
+            if (at.Position.X < reach && !at.Properties.IsLeftButtonPressed) width = reach;
+            if (at.Position.X >= reach)
+            {
+                _edgeHover.Stop();
+                _edgePeeked = false;
+            }
+            else if (!_edgePeeked && !_edgeHover.IsRunning && _wheel.Visibility != Visibility.Visible) _edgeHover.Start();
+        }
+        if (_edgeStrip.Width != width) _edgeStrip.Width = width;
+    }
+
+    /// <summary>The wheel already showed itself since the mouse came to the edge, so it doesn't come back until scrolled.</summary>
+    private bool _edgePeeked;
+
+    /// <summary>Shows the page wheel at rest, as a hint that scrolling here turns it.</summary>
+    private void PeekWheel()
+    {
+        if (_edgeStrip.Visibility != Visibility.Visible || _editor.Page is not { } page) return;
+        _edgePeeked = true;
+        _wheel.Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+    }
+
     private void OnEdgeWheel(object sender, PointerRoutedEventArgs e)
     {
-        var delta = -e.GetCurrentPoint(_edgeStrip).Properties.MouseWheelDelta;
-        if (delta == 0 || _view != View.Editor || _editor.Page is not { } page) return;
         e.Handled = true;
+        var wheel = e.GetCurrentPoint(_edgeStrip).Properties;
+        // A touchpad mixes in a little sideways movement, which would keep starting the scroll again.
+        if (!wheel.IsHorizontalMouseWheel) ScrollPages(-wheel.MouseWheelDelta);
+    }
+
+    private void OnEdgePressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse || !_edgeStrip.CapturePointer(e.Pointer)) return;
+        e.Handled = true;
+        _edgeDragY = e.GetCurrentPoint(_body).Position.Y;
+        PeekWheel();
+    }
+
+    /// <summary>Dragging a finger or pen up or down the left edge turns the wheel with it.</summary>
+    private void OnEdgeDragged(object sender, PointerRoutedEventArgs e)
+    {
+        if (_edgeDragY is not { } from) return;
+        var y = e.GetCurrentPoint(_body).Position.Y;
+        var delta = (int)((from - y) * EdgeDragScale);
+        if (delta == 0) return; // too small to count yet: keep measuring from the same spot
+        _edgeDragY = y;
+        ScrollPages(delta);
+    }
+
+    /// <summary>
+    /// With the sidebar hidden, scrolling at the left edge flips through the folder's pages, then the notebook's folders.
+    /// On Home it carries on from the last page that was open.
+    /// </summary>
+    /// <param name="delta">Movement in mouse wheel units, positive for the next page.</param>
+    private void ScrollPages(int delta)
+    {
+        if (delta == 0 || _editor.Page is not { } page) return;
         var forward = delta > 0;
         var store = App.Library.Store;
         if (PageFlip.Neighbour(store, page.Id, forward) is not { } next)
@@ -532,6 +614,7 @@ public sealed class MainWindow : Window
         }
         OpenPage(next.Page.Id);
         if (_editor.Page?.Id != next.Page.Id) return; // couldn't be opened; OpenPage said why
+        if (_view != View.Editor) ShowView(View.Editor, animate: false);
         Animate(_editor, fromX: 0, fromY: forward ? 24 : -24);
         _wheel.Flip(PageFlip.Around(store, next.Page.Id, PageWheel.Reach), forward ? 1 : -1);
     }
