@@ -601,7 +601,7 @@ public sealed class Scenarios(StressRun run)
         run.CreatedPages.Add(first);
         Thread.Sleep(800);
 
-        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarMore"), TimeSpan.FromSeconds(10), "the toolbar's More button"));
+        Ui.Invoke(run.Session.WaitFor(cf => cf.ByAutomationId("ToolbarAdd"), TimeSpan.FromSeconds(10), "the toolbar's + button"));
         Ui.Invoke(run.Session.WaitForAnywhere(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Import PDF into this page…")), TimeSpan.FromSeconds(5), "\"Import PDF into this page…\""));
         Ui.OpenFile(run, File1("Beta " + first));
         Press("Import all pages");
