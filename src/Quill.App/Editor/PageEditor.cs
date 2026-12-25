@@ -39,6 +39,9 @@ public sealed class PageEditor : Grid, IBlockHost
     private readonly Grid _column;
     private readonly StackPanel _blocksPanel;
     private readonly TextBox _title;
+    /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
+    private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private const double TitleFontSize = 34;
     private readonly Button _titleEditButton;
     private readonly Icon _titleEditIcon;
     private bool _editingTitle;
@@ -226,7 +229,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _title = new TextBox
         {
             PlaceholderText = "Untitled page",
-            FontSize = 34,
+            FontSize = TitleFontSize,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(32, 8, 4, 0),
@@ -235,6 +238,8 @@ public sealed class PageEditor : Grid, IBlockHost
         };
         // Automation ids let the UI stress tests (tests/Quill.StressTests) find these; screen readers don't show them.
         AutomationProperties.SetAutomationId(_title, "PageTitle");
+        _title.TextChanging += (_, _) => FitTitleWidth();
+        FitTitleWidth();
         _title.TextChanged += (_, _) =>
         {
             if (_loading || _page is null) return;
@@ -861,6 +866,18 @@ public sealed class PageEditor : Grid, IBlockHost
         if (!_editingTitle || _title.FocusState != FocusState.Unfocused) return;
         if (_title.ContextFlyout?.IsOpen == true || _title.SelectionFlyout?.IsOpen == true) return;
         EndTitleEdit(true);
+    }
+
+    /// <summary>
+    /// Makes the title box as wide as its text, so the pencil sits right after it. Left to size itself, a wrapping text
+    /// box can keep the width of the title before it, squeezing a longer title into a narrow column.
+    /// </summary>
+    private void FitTitleWidth()
+    {
+        _titleSizer.Text = _title.Text.Length > 0 ? _title.Text : _title.PlaceholderText;
+        _titleSizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        // A little over, for the caret.
+        _title.Width = Math.Min(_title.MaxWidth, Math.Ceiling(_titleSizer.DesiredSize.Width) + _title.Padding.Left + _title.Padding.Right + 12);
     }
 
     private void SetTitleLocked(bool locked)
