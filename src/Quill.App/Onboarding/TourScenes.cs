@@ -77,11 +77,11 @@ public static class TourScenes
 
         // The button as it looks on the pen bar, with what it's set to beside it.
         s.Put(Box(124, 32, "TourCard", 12), 102, 9);
-        var on = s.Put(Box(28, 28, "ToolSelectedFill", 8, null), 104, 11, 0);
+        var on = s.Put(Box(28, 28, "WriteOverTextFill", 8, null), 104, 11, 0);
         var beside = s.Put(Glyph(IconPaths.DrawingArea, 17), 109.5, 16.5);
-        var over = s.Put(Glyph(IconPaths.WriteOverText, 17, AccentText), 109.5, 16.5, 0);
+        var over = s.Put(Glyph(IconPaths.WriteOverText, 17, "WriteOverTextIcon"), 109.5, 16.5, 0);
         var besideLabel = s.Put(Text("Next to text", 12), 142, 16);
-        var overLabel = s.Put(Text("Over text", 12, bold: true, color: AccentText), 142, 16, 0);
+        var overLabel = s.Put(Text("Over text", 12, bold: true, color: "WriteOverTextIcon"), 142, 16, 0);
 
         var pen = new Pen(s);
         var finger = new Pointer(s);
