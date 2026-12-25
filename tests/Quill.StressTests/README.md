@@ -46,6 +46,7 @@ Scripted scenarios, each round:
 | `eraser-and-lasso` | Pen eraser end (or the eraser tool), Select tool lasso + Delete, Ctrl+Z |
 | `undo-redo` | Bursts of Ctrl+Z and Ctrl+Y |
 | `slash-menu` | `/` commands and a `$$` equation |
+| `delete-blank-line` | Delete on a blank line below a divider (used to freeze Quill for good) |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
 | `export-markdown` | Export the page as Markdown through the folder picker |

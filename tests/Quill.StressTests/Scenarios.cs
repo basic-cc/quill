@@ -10,8 +10,8 @@ namespace Quill.StressTests;
 
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
-/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, navigate,
-/// export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
+/// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
+/// navigate, export-pdf, export-markdown, big-page, restart, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -33,6 +33,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("eraser-and-lasso", EraserAndLasso);
         run.Step("undo-redo", UndoRedo);
         run.Step("slash-menu", SlashMenu);
+        run.Step("delete-blank-line", DeleteBlankLine);
         run.Step("navigate", Navigate);
         run.Step("export-pdf", ExportPdf);
         run.Step("export-markdown", ExportMarkdown);
@@ -491,6 +492,37 @@ public sealed class Scenarios(StressRun run)
         QuillSession.TypeText(@"E = mc^2 + \frac{a}{b} + \sqrt{x}");
         Thread.Sleep(600);
         QuillSession.Press(VirtualKeyShort.ESCAPE);
+    }
+
+    /// <summary>Delete on a blank line right below something that isn't text, with and without text further down.</summary>
+    private void DeleteBlankLine()
+    {
+        var title = $"Delete {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Ui.NewPage(run, title);
+        QuillSession.TypeText("Above");
+        QuillSession.NewLine();
+        QuillSession.TypeText("---"); // a divider, with the caret on a new blank line below it
+        Thread.Sleep(500);
+        QuillSession.Press(VirtualKeyShort.DELETE);
+        Thread.Sleep(500);
+        run.Session.EnsureAlive("Delete on a blank line below a divider, at the end of the page");
+        QuillSession.TypeText(" typed next");
+
+        QuillSession.NewLine();
+        QuillSession.TypeText("---");
+        Thread.Sleep(500);
+        QuillSession.NewLine();
+        QuillSession.TypeText("Below");
+        Thread.Sleep(300);
+        QuillSession.Press(VirtualKeyShort.UP);
+        QuillSession.Press(VirtualKeyShort.DELETE);
+        Thread.Sleep(500);
+        run.Session.EnsureAlive("Delete on a blank line below a divider, with text below");
+        QuillSession.TypeText("Straight ");
+        var page = LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("Straight Below"), SaveWait);
+        var text = page is null ? "" : LibraryProbe.AllText(page);
+        if (!text.Contains("Above typed next") || !text.Contains("Straight Below"))
+            throw new StressFailure($"After deleting blank lines the caret wasn't in the nearest text. The page reads: \"{text.Replace("\n", " | ")}\".");
     }
 
     private void Navigate()
