@@ -1,0 +1,185 @@
+name: Microsoft Store
+
+# Builds the Microsoft Store package: one MSIX per architecture, bundled into Quill_<version>.msixbundle, the file to
+# upload in Partner Center (docs/microsoft-store.md). Not signed: the Store signs it after certification, which is
+# what gets rid of the SmartScreen warning.
+#
+# Runs on version tags (next to release.yml), by hand (Actions > Microsoft Store > Run workflow), and on pull requests
+# that touch the packaging. Every run also signs a throwaway copy of the x64 package with a self-signed certificate,
+# installs it and launches it, to catch packaging problems before Partner Center does.
+#
+# Package identity comes from repository variables (Settings > Secrets and variables > Actions > Variables), copied
+# from Partner Center > the app > Product identity:
+#   STORE_IDENTITY_NAME            Package/Identity/Name            e.g. 12345basic-cc.Quill
+#   STORE_PUBLISHER                Package/Identity/Publisher       e.g. CN=1A2B3C4D-....
+#   STORE_PUBLISHER_DISPLAY_NAME   Package/Properties/PublisherDisplayName
+# Without them the package builds with the placeholders in Package.appxmanifest, which Partner Center rejects.
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/store.yml'
+      - 'src/Quill.App/Package.appxmanifest'
+      - 'src/Quill.App/Quill.App.csproj'
+      - 'src/Quill.App/Services/AppPackage.cs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    env:
+      QUILL_FEEDBACK_FORM_ID: ${{ secrets.QUILL_FEEDBACK_FORM_ID }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version and identity
+        id: version
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          # The Store needs a.b.c.0. Untagged runs get 0.0.<run number>.0 so test installs still upgrade cleanly.
+          if ($env:REF_TYPE -eq 'tag') {
+            $v = $env:REF_NAME.TrimStart('v') -replace '-.*$', ''
+            if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag '$env:REF_NAME' is not a version like v1.2.3" }
+          } else { $v = "0.0.${{ github.run_number }}" }
+          $path = 'src/Quill.App/Package.appxmanifest'
+          [xml]$m = Get-Content $path -Raw
+          $m.Package.Identity.Version = "$v.0"
+          if ($env:STORE_IDENTITY_NAME) { $m.Package.Identity.Name = $env:STORE_IDENTITY_NAME }
+          if ($env:STORE_PUBLISHER) { $m.Package.Identity.Publisher = $env:STORE_PUBLISHER }
+          if ($env:STORE_PUBLISHER_DISPLAY_NAME) { $m.Package.Properties.PublisherDisplayName = $env:STORE_PUBLISHER_DISPLAY_NAME }
+          if (-not $env:STORE_IDENTITY_NAME) { Write-Host "::warning::STORE_IDENTITY_NAME etc. aren't set; this package has placeholder identity and Partner Center will reject it." }
+          $m.Save((Resolve-Path $path))
+          Write-Host "Identity: $($m.Package.Identity.Name) / $($m.Package.Identity.Publisher) / $v.0"
+          "value=$v" >> $env:GITHUB_OUTPUT
+          "publisher=$($m.Package.Identity.Publisher)" >> $env:GITHUB_OUTPUT
+
+      - name: Build Explorer preview handler (x64 + ARM64 DLLs)
+        shell: pwsh
+        run: ./scripts/build-shell.ps1
+
+      - name: Build MSIX (${{ matrix.platform }})
+        shell: pwsh
+        run: |
+          $rid = if ('${{ matrix.platform }}' -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
+          dotnet publish src/Quill.App/Quill.App.csproj -c Release `
+            -p:Platform=${{ matrix.platform }} -r $rid `
+            -p:SelfContained=true -p:DebugType=none `
+            -p:Version=${{ steps.version.outputs.value }} `
+            -p:WindowsPackageType=MSIX `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:AppxPackageSigningEnabled=false `
+            -p:AppxBundle=Never `
+            -p:UapAppxPackageBuildMode=SideloadOnly `
+            -p:AppxPackageDir="$PWD\store\pkg\"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
+          $msix = Get-ChildItem store/pkg -Recurse -Filter *.msix | Where-Object { $_.Name -notlike '*Dependencies*' }
+          if (-not $msix) { Get-ChildItem store -Recurse | Format-Table FullName, Length; throw 'No .msix produced' }
+          New-Item -ItemType Directory store/out -Force | Out-Null
+          $msix | ForEach-Object { Copy-Item $_.FullName "store/out/Quill_${{ steps.version.outputs.value }}_${{ matrix.platform }}.msix" }
+          Get-ChildItem store/out | Format-Table Name, Length
+
+      - name: Check package contents
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $msix = Get-ChildItem store/out/*.msix | Select-Object -First 1
+          $zip = [IO.Compression.ZipFile]::OpenRead($msix.FullName)
+          $names = $zip.Entries.FullName
+          $zip.Dispose()
+          foreach ($f in 'Quill.exe', 'QuillShell.dll', 'AppxManifest.xml', 'resources.pri', 'LICENSE.txt') {
+            if ($names -notcontains $f) { throw "$f missing from $($msix.Name)" }
+          }
+          Write-Host "$($names.Count) files in $($msix.Name)"
+
+      - name: Smoke test (sign a test copy, install, launch, stay up for 20 s)
+        if: matrix.platform == 'x64'
+        shell: pwsh
+        env:
+          PUBLISHER: ${{ steps.version.outputs.publisher }}
+        run: |
+          $msix = (Get-ChildItem store/out/*.msix | Select-Object -First 1).FullName
+          $test = Join-Path $env:RUNNER_TEMP 'Quill-test.msix'
+          Copy-Item $msix $test
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $env:PUBLISHER -KeyUsage DigitalSignature `
+            -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $cer = Join-Path $env:RUNNER_TEMP 'test.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint /s My $test
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
+          Add-AppxPackage -Path $test
+          $pkg = Get-AppxPackage | Where-Object { $_.Publisher -eq $env:PUBLISHER -and $_.Name -like '*Quill*' } | Select-Object -First 1
+          if (-not $pkg) { throw 'Package did not install' }
+          Write-Host "Installed $($pkg.PackageFullName)"
+          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
+          Start-Sleep -Seconds 20
+          $p = Get-Process Quill -ErrorAction SilentlyContinue
+          if (-not $p) { throw 'Quill exited during startup.' }
+          Write-Host "Quill is running from the package (pid $($p.Id))."
+          $log = Get-ChildItem "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)" -Recurse -Filter quill.log -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($log) { Get-Content $log.FullName; if (Select-String -Path $log.FullName -Pattern 'Unhandled' -Quiet) { throw 'Quill logged an unhandled exception.' } }
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 2
+          Remove-AppxPackage -Package $pkg.PackageFullName
+
+      - name: Crash details
+        if: failure() && matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          Get-AppxLog -All -ErrorAction SilentlyContinue | Select-Object -First 20 | Format-List TimeCreated, Message
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error','.NET Runtime' } | Select-Object -First 5 | Format-List TimeCreated, ProviderName, Message
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix-${{ matrix.platform }}
+          path: store/out/*.msix
+          retention-days: 7
+
+  bundle:
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: msix-*
+          path: msix
+          merge-multiple: true
+
+      - name: Bundle
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem msix/*.msix
+          $files | Format-Table Name, Length
+          $version = ($files[0].BaseName -split '_')[1]
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          New-Item -ItemType Directory dist -Force | Out-Null
+          & $makeappx.FullName bundle /d msix /p "dist/Quill_$version.msixbundle" /bv "$version.0" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed ($LASTEXITCODE)" }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quill-Microsoft-Store
+          path: dist/*.msixbundle
+          retention-days: 90
