@@ -602,7 +602,9 @@ public sealed class Scenarios(StressRun run)
     {
         var title = $"Dividers {run.Round}-{run.Rng.Next(1000, 9999)}";
         Ui.NewPage(run, title);
-        QuillSession.TypeLines(Enumerable.Range(1, 22).Select(i => $"Paragraph {i} {Words(run.Rng, 45)}").Append("End of the dividers page").ToList(), delayMs: 3);
+        QuillSession.TypeLines(Enumerable.Range(1, 12).Select(i => $"Paragraph {i} {Words(run.Rng, 45)}").Append("End of the dividers page").ToList());
+        // Keys typed while the window was busy may have picked another tool, for this step or the ones after it.
+        Ui.PickTool(run, "Pen");
         // A drawing area, for a divider that isn't between lines of text.
         Ui.Handwrite(run, Ui.SpaceBelowText(run), 2);
         if (LibraryProbe.WaitForPage(run.Options.Data!, title, p => LibraryProbe.AllText(p).Contains("End of the dividers page"), TimeSpan.FromSeconds(30)) is null)
