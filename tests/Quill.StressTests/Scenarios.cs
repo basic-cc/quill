@@ -762,7 +762,6 @@ public sealed class Scenarios(StressRun run)
             Ui.Nudge();
             if (!Showing("NewButton")) throw new StressFailure("The sidebar didn't slide out at the left edge.");
             run.Screenshot($"edge-panel-r{run.Round}");
-            foreach (var notch in new[] { -1, 1 }) { Mouse.Scroll(notch); Thread.Sleep(350); run.Screenshot($"edge-fill{notch}"); Thread.Sleep(1500); } // TEMP
             var before = Title();
             foreach (var notch in new[] { -1, -1, 1, 1 })
             {
