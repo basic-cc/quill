@@ -466,10 +466,10 @@ public sealed class MainWindow : Window
         if (animate) Animate(shown, fromX: 0, fromY: 24);
     }
 
-    /// <summary>The open page's name beside "Quill". Only while the page is showing.</summary>
+    /// <summary>The open page's name beside "Quill". Only while the page is showing, and not when it's right below, at the top left.</summary>
     private void UpdateTitleBar()
     {
-        var page = _view == View.Editor ? _editor.Page : null;
+        var page = _view == View.Editor && !_editor.HeaderInCorner ? _editor.Page : null;
         var name = page?.DisplayTitle ?? "";
         if (name.Length > 60) name = name[..59].TrimEnd() + "…"; // leave room for the window buttons
         if (_titleBar.Subtitle != name) _titleBar.Subtitle = name;
@@ -923,6 +923,8 @@ public sealed class MainWindow : Window
             SettingsView.Choice("Page layout", null, new[] { "Pageless", "Page" },
                 () => PageEditor.DefaultPaged ? 1 : 0,
                 i => _editor.SetDefaultPaged(i == 1), "\uE8A5"),
+            SettingsView.Toggle("Title and date in the top left corner", "Off shows them at the top of the page.",
+                () => PageEditor.DefaultHeaderInCorner, v => _editor.SetDefaultHeaderInCorner(v), "\uE8A1"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
                 i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "\uE790"),
@@ -1198,6 +1200,9 @@ public sealed class MainWindow : Window
                 AddItem(menu, "Open file location", "", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
                 AddLayoutItem(menu, item);
+                var inCorner = _editor.IsHeaderInCorner(item.Id);
+                AddItem(menu, inCorner ? "Move title to the page (This document only)" : "Move title to the corner (This document only)", "\uE8A1",
+                    () => _editor.SetPageHeaderInCorner(item.Id, !inCorner));
                 menu.Items.Add(new MenuFlyoutSeparator());
                 AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
                 AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));

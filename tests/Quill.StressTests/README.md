@@ -50,6 +50,7 @@ Scripted scenarios, each round:
 | `undo-after-typing` | Undoing a stroke after typing above the drawing changes only the drawing |
 | `select-all-undo` | Select everything on a page with lists, formatting and drawings, then delete, cut or type over it: Ctrl+Z brings back every line, looking the same. Also switches Windows between light and dark (and back to light), which must not change the page |
 | `title` | A long title stays on one line after a short one, and the title bar shows the open page's name. The pill at the bottom shows "Page x out of y", with the zoom level only while scrolling or zooming |
+| `title-place` | Move the title and date to the top left corner, for one page from its … menu and for all in Settings, rename there, narrow the window, and move them back; ink over text must not move |
 | `navigate` | Switch pages from the sidebar, Settings, the notebook explorer |
 | `text-size` | Import the same text twice, edit one copy, and check both show at the same size, also after opening the page again |
 | `export-pdf` | Export the page and the whole notebook as PDF through the Save As dialog |
@@ -95,5 +96,5 @@ dotnet run -c Release --project tests/Quill.StressTests -- --app artifacts/Quill
 
 - `QUILL_DATA` points Quill at the test notes folder (and its crash logs at `QUILL_DATA\logs`).
 - `QUILL_UI_TEST=1` stops Quill opening exported PDFs in a viewer and showing the update banner.
-- Automation ids (`NewButton`, `NewMenuButton`, `SettingsButton`, `PageTitle`, `PagePosition`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
+- Automation ids (`NewButton`, `NewMenuButton`, `SettingsButton`, `PageTitle`, `ParagraphStyle`, `PagePosition`, `PageScroll`, `TextBlock`, `ZoomPill`, `Tool<name>`,
   `WriteOverTextButton`) let the tests find things without relying on wording.

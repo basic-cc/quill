@@ -40,6 +40,16 @@ public class PageGapsTests
         Assert.Equal(1900 + PageLayout.LetterHeight, gaps.WritableEnd(2), 6);
     }
 
+    [Fact]
+    public void ATitleOffThePaperLeavesMoreEmptyPaperNotAShorterSheet()
+    {
+        var gaps = new PageGaps([], 300, start: 80);
+        Assert.Equal((80, 300), gaps.Page(0));
+        Assert.Equal(PageLayout.LetterHeight, 300 - 80 + gaps.Blank(0), 6);
+        Assert.False(gaps.SameAs(new PageGaps([], 300)));
+        Assert.Equal((0, 200, PageZone.Content), gaps.Locate(200));
+    }
+
     private static Page Paged(params Block[] blocks) => new() { Title = "Sheets", Paged = true, Blocks = blocks.ToList() };
 
     private static Block Text(string text, BlockType type = BlockType.Paragraph) => new() { Type = type, Text = text };

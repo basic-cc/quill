@@ -40,6 +40,9 @@ public static class PageFile
     /// <summary>Page header: <c>"paged": true</c> (page layout) or <c>false</c> (pageless). Absent: the app's default (see <see cref="Page.Paged"/>).</summary>
     public const string PagedProperty = "paged";
 
+    /// <summary>Page header: <c>"header": "corner"</c> or <c>"page"</c>. Absent: the app's default (see <see cref="Page.HeaderInCorner"/>).</summary>
+    public const string HeaderProperty = "header";
+
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static byte[] Serialize(Page page)
@@ -56,6 +59,7 @@ public static class PageFile
             w.WriteString("created", S(page.CreatedAt));
             w.WriteString("updated", S(page.UpdatedAt));
             if (page.Preview is { Length: > 0 } preview) w.WriteBase64String(PreviewProperty, preview);
+            if (page.HeaderInCorner is { } corner) w.WriteString(HeaderProperty, corner ? "corner" : "page");
             if (page.Paged is { } paged) w.WriteBoolean(PagedProperty, paged);
             w.WritePropertyName("annotations");
             w.WriteRawValue(StrokeSerializer.Serialize(page.Annotations), skipInputValidation: true);
@@ -130,6 +134,7 @@ public static class PageFile
                 CreatedAt = Date(root, "created"),
                 UpdatedAt = Date(root, "updated"),
             };
+            page.HeaderInCorner = Str(root, HeaderProperty) switch { "corner" => true, "page" => false, _ => null };
             if (root.TryGetProperty(PagedProperty, out var pg) && pg.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 page.Paged = pg.GetBoolean();
             if (headerOnly) return page;
