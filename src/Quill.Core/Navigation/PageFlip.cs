@@ -42,19 +42,24 @@ public sealed class PageFlip
     public double Progress => Math.Clamp((double)_moved / _threshold, -1, 1);
 
     /// <summary>A page on the page wheel, <paramref name="Offset"/> flips from the open one.</summary>
-    public sealed record Slice(int Offset, string Title, string FolderId, string Folder, int Number, int Count);
+    /// <param name="First">Nothing comes before it in the notebook.</param>
+    /// <param name="Last">Nothing comes after it in the notebook.</param>
+    public sealed record Slice(int Offset, string Title, string FolderId, string Folder, int Number, int Count, string Notebook, bool First, bool Last);
 
     /// <summary>The open page and up to <paramref name="reach"/> pages either side, in the order the wheel flips through them.</summary>
     public static List<Slice> Around(NotebookStore store, string pageId, int reach)
     {
         var slices = new List<Slice>();
+        if (store.GetPageHeader(pageId) is not { } open || store.GetSection(open.SectionId) is not { } here) return slices;
+        var notebook = store.GetNotebooks().Find(n => n.Id == here.NotebookId)?.Title ?? "";
         void Add(int offset, string id, Section folder)
         {
             var pages = store.GetPages(folder.Id);
             var i = pages.FindIndex(p => p.Id == id);
-            if (i >= 0) slices.Add(new Slice(offset, pages[i].DisplayTitle, folder.Id, folder.Title, i + 1, pages.Count));
+            if (i < 0) return;
+            slices.Add(new Slice(offset, pages[i].DisplayTitle, folder.Id, folder.Title, i + 1, pages.Count, notebook,
+                First: i == 0 && Neighbour(store, id, false) is null, Last: i == pages.Count - 1 && Neighbour(store, id, true) is null));
         }
-        if (store.GetPageHeader(pageId) is not { } open || store.GetSection(open.SectionId) is not { } here) return slices;
         Add(0, pageId, here);
         foreach (var forward in new[] { true, false })
         {

@@ -4,10 +4,22 @@ What's new in Quill, newest first. This file is built into the app and shown in 
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
 ## 2026-12-24 · Floating sidebar and page thumbnails
-- The sidebar is now a floating panel. Click the bar down its right edge to hide it, and the bar on the window's left edge to bring it back.
-- Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page.
-- With the sidebar hidden, turn the mouse wheel at the far left edge to flip through the folder's pages on a page wheel that turns into view. Keep going to reach the notebook's other folders.
+- The sidebar is now a floating panel. The button at the top left still hides it and brings it back.
+- Point at the sidebar and it stretches out a little. Click any empty part of it, or the arrow right of search, to open your notebooks across the whole window, with a preview thumbnail for every page. Press Esc to go back.
+- With the sidebar hidden, turn the mouse wheel at the far left edge to flip through the folder's pages on a page wheel that turns into view. The next page fills with colour as you get closer to it. Keep going to reach the notebook's other folders, whose names show between their pages.
 - Picking a search result or importing a file from Home now takes you straight to the page.
+
+## 2026-12-24 · Page name and number in the title bar
+- The open page's name shows next to Quill at the top left.
+- The top right shows where you are, such as "Page 2 out of 5". Imported PDFs count the PDF's pages; other notes count US Letter pages, the size PDF export uses.
+- A page's title no longer sometimes wraps into a narrow column on the left.
+
+## 2026-12-21 · One click for a new page
+- The New button is now **New page** and makes a page with a single click.
+- New notebook and New folder moved to the arrow beside it, together with Import PDF and Import Markdown.
+
+## 2026-12-24 · The toolbar stays open while you write
+- The drawing toolbar no longer shrinks by itself while you write, and the setting for it is gone. You can still tap the grip to shrink it yourself.
 
 ## 2026-12-21 · Shorter ⋯ menu on the toolbar
 - The toolbar's ⋯ menu now only has settings. The actions at the bottom are gone from it, but each one still has its usual place: select ink for To text and Delete, use + on the toolbar to import a PDF or Markdown into the page, and press `?` or F1 for keyboard shortcuts.

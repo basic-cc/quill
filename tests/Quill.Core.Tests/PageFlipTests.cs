@@ -59,6 +59,8 @@ public class PageFlipTests
         var slices = PageFlip.Around(store, a2.Id, 4);
         Assert.Equal(new[] { (-1, "a1", "A", 1, 2), (0, "a2", "A", 2, 2), (1, "b1", "B", 1, 1) },
             slices.Select(s => (s.Offset, s.Title, s.Folder, s.Number, s.Count)));
+        Assert.Equal(new[] { (true, false), (false, false), (false, true) }, slices.Select(s => (s.First, s.Last))); // the notebook's ends
+        Assert.All(slices, s => Assert.Equal("School", s.Notebook));
         Assert.Equal(new[] { 0, 1 }, PageFlip.Around(store, a1.Id, 1).Select(s => s.Offset));
     }
 
