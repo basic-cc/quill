@@ -1336,9 +1336,7 @@ public sealed class MainWindow : Window
             }
         };
         _updateBar.ActionButton = updateNow;
-        // Under the message; the negative margin lines the link's text up with the title.
-        var notes = new HyperlinkButton { Content = "See what's new", Margin = new Thickness(-12, 0, 0, 8) };
-        _updateBar.Content = notes;
+        var notes = new HyperlinkButton { Content = "See what's new" };
 
         async void Check()
         {
@@ -1350,6 +1348,7 @@ public sealed class MainWindow : Window
                 ? $"{latest.Title} is out. Download the installer and run it; your notes stay as they are."
                 : $"{latest.Title} is ready.";
             _updateBar.IsOpen = true;
+            if (notes.Parent is null) AddBeforeActionButton(_updateBar, notes);
         }
 
         _updateTimer = dq.CreateTimer();
@@ -1358,6 +1357,35 @@ public sealed class MainWindow : Window
         _updateTimer.Tick += (_, _) => Check();
         _updateTimer.Start();
         dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Check);
+    }
+
+    /// <summary>
+    /// Puts a link on an InfoBar's own row, between the message and the action button. InfoBar has room for only one
+    /// button there and shows Content on a second row, so the link goes straight into the panel that lays out the row.
+    /// </summary>
+    private static void AddBeforeActionButton(InfoBar bar, HyperlinkButton link)
+    {
+        bar.ApplyTemplate();
+        if (FindRow(bar) is not { Children.Count: > 0 } row)
+        {
+            bar.Content = link; // a future WinUI with another template: second row rather than no link
+            return;
+        }
+        var action = row.Children[^1];
+        // The same spacing as the action button, in the one-row layout and in the stacked one for narrow windows.
+        InfoBarPanel.SetHorizontalOrientationMargin(link, InfoBarPanel.GetHorizontalOrientationMargin(action));
+        InfoBarPanel.SetVerticalOrientationMargin(link, InfoBarPanel.GetVerticalOrientationMargin(action));
+        row.Children.Insert(row.Children.Count - 1, link);
+
+        static InfoBarPanel? FindRow(DependencyObject d)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var child = VisualTreeHelper.GetChild(d, i);
+                if ((child as InfoBarPanel ?? FindRow(child)) is { } found) return found;
+            }
+            return null;
+        }
     }
 
     // =====================================================================================  search
