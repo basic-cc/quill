@@ -31,11 +31,13 @@ run.Step("startup", () =>
 
 RecognitionStress.Run(run);
 var scenarios = new Scenarios(run);
+var dataSafety = new DataSafety(run);
 var bursts = new Bursts(run);
 for (var round = 1; round <= options.Rounds; round++)
 {
     run.Round = round;
     scenarios.RunRound();
+    dataSafety.RunRound();
     bursts.RunRound();
 }
 
