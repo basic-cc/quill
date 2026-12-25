@@ -178,9 +178,9 @@ jobs:
           $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
           $q = New-Object System.Drawing.Imaging.EncoderParameters 1
           $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 55L
-          Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Filter '*fail*.png' -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object {
+          Get-ChildItem (Join-Path $env:RESULTS 'screenshots') -Filter '*title-*.png' -ErrorAction SilentlyContinue | Select-Object -First 14 | ForEach-Object {
             $img = [System.Drawing.Image]::FromFile($_.FullName)
-            $w = [Math]::Min(960, $img.Width); $h = [int]($img.Height * $w / $img.Width)
+            $w = [Math]::Min(1280, $img.Width); $h = [int]($img.Height * $w / $img.Width)
             $small = New-Object System.Drawing.Bitmap $img, $w, $h
             $ms = New-Object System.IO.MemoryStream
             $small.Save($ms, $jpeg, $q); $img.Dispose(); $small.Dispose()
