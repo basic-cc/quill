@@ -46,11 +46,14 @@ public sealed class PdfExporter
         {
             using var source = new PdfPageSource(_library);
             using var doc = NewDocument("");
-            var writer = new Writer(doc, _library, source, layoutOnly: true);
+            var writer = new Writer(doc, _library, source, IsPaged(page), layoutOnly: true);
             writer.WritePage(page, Breadcrumb(page));
             return writer.Breaks;
         }
     }
+
+    /// <summary>The note shows in page view: its own choice, or the default in Settings.</summary>
+    private bool IsPaged(Page page) => page.Paged ?? _library.Store.GetSetting(PageLayout.PagedSetting) == "page";
 
     public void ExportSection(Section section, string file)
     {
@@ -156,10 +159,10 @@ public sealed class PdfExporter
         var any = false;
         foreach (var (page, crumb) in pages)
         {
-            new Writer(doc, _library, source).WritePage(page, crumb);
+            new Writer(doc, _library, source, IsPaged(page)).WritePage(page, crumb);
             any = true;
         }
-        if (!any) new Writer(doc, _library, source).WritePage(new Page { Title = title }, "");
+        if (!any) new Writer(doc, _library, source, paged: false).WritePage(new Page { Title = title }, "");
         Save(doc, file);
     }
 
@@ -186,6 +189,11 @@ public sealed class PdfExporter
         /// <summary>Drawing areas shrunk to fit a page: their left edge and scale (others are at Margin and InkScale).</summary>
         private readonly Dictionary<Block, (double Left, double Scale)> _shrunk = new();
         private readonly bool _layoutOnly;
+        /// <summary>
+        /// The note is in page view, so its PDF pages are the sheets on screen: text has its size on screen, a
+        /// paragraph isn't split over two pages, and a drawing is cut between the lines of writing where possible.
+        /// </summary>
+        private readonly bool _paged;
         private XGraphics? _g;
         private double _y;
 
@@ -212,9 +220,11 @@ public sealed class PdfExporter
         private static readonly XFont TitleBlock = new(QuillFontResolver.Sans, 22);
         private static readonly XFont Subtitle = new(QuillFontResolver.Sans, 13.5);
 
+        /// <param name="paged">Lay the note out as page view shows it.</param>
         /// <param name="layoutOnly">Only <see cref="Breaks"/> is wanted: skips drawing imported PDF pages.</param>
-        public Writer(PdfDocument doc, Library library, PdfPageSource source, bool layoutOnly = false)
+        public Writer(PdfDocument doc, Library library, PdfPageSource source, bool paged, bool layoutOnly = false)
         {
+            _paged = paged;
             _layoutOnly = layoutOnly;
             _source = source;
             _doc = doc;
@@ -251,7 +261,7 @@ public sealed class PdfExporter
                 G.DrawString(crumb, Small, XBrushes.Gray, new XRect(Margin, _y, ContentW, 12), XStringFormats.TopLeft);
                 _y += 16;
             }
-            WriteWrapped(page.DisplayTitle, Title, XBrushes.Black, Margin, ContentW, 1.2);
+            WriteWrapped(page.DisplayTitle, _paged ? PagedTitle : Title, XBrushes.Black, Margin, ContentW, 1.2);
             G.DrawString(page.UpdatedAt.ToLocalTime().ToString("dddd, MMMM d, yyyy"), Small, XBrushes.Gray,
                 new XRect(Margin, _y, ContentW, 12), XStringFormats.TopLeft);
             _y += 22;
@@ -326,6 +336,7 @@ public sealed class PdfExporter
         /// <summary>Height of a heading's own lines and spacing, as <see cref="WriteBlock"/> lays it out.</summary>
         private double HeadingHeight(Block b, XFont font)
         {
+            if (_paged) return PagedHeight(b);
             var (factor, space) = b.Type switch
             {
                 BlockType.Title => (1.2, 12.0),
@@ -348,6 +359,7 @@ public sealed class PdfExporter
             for (; i < blocks.Count && HeadingFont(blocks[i]) is { } font; i++) height += HeadingHeight(blocks[i], font);
             if (i >= blocks.Count) return height;
             var next = blocks[i];
+            if (_paged && HasPagedText(next) && PagedHeight(next) is var whole && height + whole <= Bottom - Margin) return height + whole;
             var lines = next.IsText ? Math.Min(2, Math.Max(1, Wrap(next.Text, Body, ContentW).Count())) : 3;
             return height + lines * Body.Height * 1.4;
         }
@@ -360,8 +372,120 @@ public sealed class PdfExporter
             return (i, Margin + distance - _pages[i].Start);
         }
 
+        // ---- page view: text as big as it is on screen (see TextBlockView's styles), at the scale ink is drawn at.
+
+        private static XFont PagedFont(double pixels, XFontStyleEx style = XFontStyleEx.Regular, string family = QuillFontResolver.Sans) =>
+            new(family, pixels * InkScale, style);
+
+        private static readonly XFont PagedTitle = PagedFont(34, XFontStyleEx.Bold);
+        private static readonly XFont PagedBody = PagedFont(11 * 96 / 72.0);
+        private static readonly XFont PagedQuote = PagedFont(11 * 96 / 72.0, XFontStyleEx.Italic);
+        private static readonly XFont PagedCode = PagedFont(13, family: QuillFontResolver.Mono);
+        private static readonly XFont PagedTitleBlock = PagedFont(32 * 96 / 72.0);
+        private static readonly XFont PagedSubtitle = PagedFont(19 * 96 / 72.0);
+        private static readonly XFont PagedH1 = PagedFont(28 * 96 / 72.0, XFontStyleEx.Bold);
+        private static readonly XFont PagedH2 = PagedFont(22 * 96 / 72.0, XFontStyleEx.Bold);
+        private static readonly XFont PagedH3 = PagedFont(18 * 96 / 72.0, XFontStyleEx.Bold);
+
+        /// <summary>Blocks <see cref="WritePagedText"/> writes. Equations are pictures, laid out the same either way.</summary>
+        private static bool HasPagedText(Block b) => b.IsText && b.Type != BlockType.Math;
+
+        /// <summary>A text block in page view: its font, the space above and below, and where its lines start.</summary>
+        private static (XFont Font, double Above, double Below, double Left, double LineHeight) PagedStyle(Block b)
+        {
+            var font = b.Type switch
+            {
+                BlockType.Title => PagedTitleBlock,
+                BlockType.Subtitle => PagedSubtitle,
+                BlockType.Heading1 => PagedH1,
+                BlockType.Heading2 => PagedH2,
+                BlockType.Heading3 => PagedH3,
+                BlockType.Quote => PagedQuote,
+                BlockType.Code => PagedCode,
+                _ => PagedBody,
+            };
+            double above = 4, below = 4, left = 32;
+            switch (b.Type)
+            {
+                case BlockType.Title: above += 16; break;
+                case BlockType.Heading1: above += 14; break;
+                case BlockType.Heading2: above += 10; break;
+                case BlockType.Heading3: above += 6; break;
+                case BlockType.Quote: left += 12; break;
+                case BlockType.Code: above += 14; below += 50; left += 12; break; // the grey card, and the language and Copy under the code
+            }
+            if (b.IsList) left += 26 + Math.Clamp(b.Indent, 0, 6) * 24;
+            var spacing = b.Type == BlockType.Code || b.LineSpacing <= 0 ? 1 : b.LineSpacing;
+            return (font, above * InkScale, below * InkScale, left * InkScale, font.Height * spacing);
+        }
+
+        private double PagedHeight(Block b)
+        {
+            var (font, above, below, left, line) = PagedStyle(b);
+            return above + Math.Max(1, Wrap(b.Text, font, ContentW - left - PagedRight(b)).Count()) * line + below;
+        }
+
+        private static double PagedRight(Block b) => (b.Type == BlockType.Code ? 16 : 4) * InkScale;
+
+        private void WritePagedText(Block b, int number)
+        {
+            var (font, above, below, left, line) = PagedStyle(b);
+            // A paragraph goes to the next page whole. Only one that's longer than a page is split.
+            var height = PagedHeight(b);
+            if (height <= Bottom - Margin) Ensure(height);
+            _y += above;
+            if (b.IsList) Ensure(line);
+            var marker = new XRect(Margin + left - 22 * InkScale, _y, 16 * InkScale, line);
+            var brush = b.Type is BlockType.Quote or BlockType.Subtitle ? XBrushes.DimGray : b is { Type: BlockType.Checklist, Checked: true } ? XBrushes.Gray : XBrushes.Black;
+            if (b.Type == BlockType.Checklist)
+            {
+                var size = 14 * InkScale;
+                var box = new XRect(marker.X - 2 * InkScale, _y + (line - size) / 2, size, size);
+                G.DrawRectangle(new XPen(XColors.DimGray, 0.7), box);
+                if (b.Checked)
+                {
+                    var pen = new XPen(XColor.FromArgb(255, 37, 99, 235), 1.2) { LineCap = XLineCap.Round, LineJoin = XLineJoin.Round };
+                    G.DrawLines(pen, new[] { new XPoint(box.X + size * 0.22, box.Y + size * 0.53), new XPoint(box.X + size * 0.44, box.Y + size * 0.78), new XPoint(box.X + size * 0.83, box.Y + size * 0.22) });
+                }
+            }
+            else if (b.Type is BlockType.Bullet or BlockType.Numbered)
+                G.DrawString(b.Type == BlockType.Bullet ? "•" : number + ".", font, brush, marker, XStringFormats.TopLeft);
+            var card = new XSolidBrush(XColor.FromArgb(255, 245, 245, 245));
+            foreach (var (text, start) in Wrap(b.Text, font, ContentW - left - PagedRight(b)))
+            {
+                _at = _at with { Char = start };
+                Ensure(line);
+                if (b.Type == BlockType.Code) G.DrawRectangle(card, Margin + left - 6 * InkScale, _y, ContentW - left, line);
+                if (b.Type == BlockType.Quote) G.DrawLine(new XPen(XColors.LightGray, 2), Margin + 29 * InkScale, _y, Margin + 29 * InkScale, _y + line);
+                G.DrawString(text, font, brush, new XRect(Margin + left, _y, ContentW - left, line), XStringFormats.TopLeft);
+                _y += line;
+            }
+            _y += below;
+        }
+
+        /// <summary>
+        /// How much of a drawing goes on this page in page view: up to the page's end, or less if that would cut
+        /// through writing with clear space not too far above. Heights are in points from the top of the drawing.
+        /// </summary>
+        private static double CutBetweenStrokes(Block b, double from, double to, double scale)
+        {
+            // A stroke that only just touches the page's end (the pen stops there in page view) stays on this page.
+            const double touch = 3;
+            var spans = b.Strokes.Where(s => s.Points.Count > 0)
+                .Select(s => (Top: (s.Points.Min(p => p.Y) - s.Width) * scale, Bottom: (s.Points.Max(p => p.Y) - touch) * scale)).ToList();
+            var cut = to;
+            for (var moved = true; moved;)
+            {
+                moved = false;
+                foreach (var (top, bottom) in spans)
+                    if (top < cut && bottom > cut) { cut = top - 0.5; moved = true; }
+            }
+            return cut >= to - (Bottom - Margin) * 0.3 && cut > from ? cut : to;
+        }
+
         private void WriteBlock(Block b, int number)
         {
+            if (_paged && HasPagedText(b)) { WritePagedText(b, number); return; }
             var indent = Math.Clamp(b.Indent, 0, 6) * 18.0;
             switch (b.Type)
             {
@@ -510,7 +634,7 @@ public sealed class PdfExporter
             var totalPt = blockH * scale;
 
             // Move to a fresh page if it fits there but not here.
-            if (bgH <= 0 && _y + totalPt > Bottom && totalPt <= Bottom - Margin) NewPage();
+            if (bgH <= 0 && !_paged && _y + totalPt > Bottom && totalPt <= Bottom - Margin) NewPage();
 
             double offsetPt = 0;
             while (offsetPt < totalPt - 0.5)
@@ -518,15 +642,26 @@ public sealed class PdfExporter
                 _at = _at with { InkY = offsetPt / scale };
                 if (_y >= Bottom - 20) NewPage();
                 var slice = Math.Min(totalPt - offsetPt, Bottom - _y);
+                var cut = false;
+                if (_paged && bgH <= 0 && slice < totalPt - offsetPt - 0.5)
+                {
+                    slice = CutBetweenStrokes(b, offsetPt, offsetPt + slice, scale) - offsetPt;
+                    cut = true;
+                }
                 var state = G.Save();
                 G.IntersectClip(new XRect(left, _y, PageLayout.ContentWidth * scale, slice));
                 G.TranslateTransform(left, _y - offsetPt);
                 G.ScaleTransform(scale);
                 if (!_layoutOnly && bgH > 0 && offsetPt < bgH * scale - 0.5) _source.Draw(G, b, new XRect(PdfPageSize.Left(b), 0, PdfPageSize.Width(b), bgH));
-                foreach (var s in b.Strokes) DrawStroke(G, s);
+                if (!_layoutOnly) foreach (var s in b.Strokes) DrawStroke(G, s);
                 G.Restore(state);
                 offsetPt += slice;
                 _y += slice;
+                if (cut)
+                {
+                    _at = _at with { InkY = offsetPt / scale };
+                    NewPage();
+                }
             }
             _y += 6;
         }

@@ -21,6 +21,10 @@ public sealed class InkBlockView : Grid, IBlockView
     private CanvasControl _canvas;
     private bool _canvasReleased;
     private readonly Border _frame;
+    /// <summary>The frame's parts, one per sheet of paper, while the area runs over several (see <see cref="SetPageCuts"/>).</summary>
+    private readonly Grid _pieces = new() { IsHitTestVisible = false };
+    private IReadOnlyList<(double Y, double Gap)> _pageCuts = [];
+    private double _shownGaps, _shownFlow;
     private readonly Button _expandButton;
     private readonly Border _expandPlate;
     private readonly StackPanel _footer;
@@ -111,6 +115,7 @@ public sealed class InkBlockView : Grid, IBlockView
             IsHitTestVisible = false,
         };
         Children.Add(_frame);
+        Children.Add(_pieces);
 
         if (block.ImagePath is not null)
         {
@@ -524,9 +529,6 @@ public sealed class InkBlockView : Grid, IBlockView
 
     private double BackgroundHeight => PdfPageSize.Height(Block);
 
-    /// <summary>Page view: the tallest this area can be and still end on its sheet (null in pageless).</summary>
-    public Func<InkBlockView, double>? RoomOnPage { get; set; }
-
     public void SetHeight(double h)
     {
         Block.Height = Math.Max(80, h);
@@ -536,8 +538,52 @@ public sealed class InkBlockView : Grid, IBlockView
     private void ApplyHeight()
     {
         StopLayoutAnimation();
-        Height = Math.Max(Block.Height, BackgroundHeight);
+        ShowHeight(Math.Max(Block.Height, BackgroundHeight));
         _canvas.Invalidate();
+    }
+
+    /// <summary>The area's height without the gaps between sheets of paper that it runs across.</summary>
+    public double FlowHeight => _pageCuts.Count > 0 && ActualHeight > 0 ? _shownFlow : ActualHeight;
+
+    /// <summary>
+    /// Page view: where the area is cut by the end of a sheet (block coordinates), and how far below that the next
+    /// sheet starts. Only the drawing on screen comes apart: strokes keep their coordinates.
+    /// </summary>
+    public void SetPageCuts(IReadOnlyList<(double Y, double Gap)> cuts)
+    {
+        if (cuts.Count == _pageCuts.Count && cuts.Zip(_pageCuts).All(c => Math.Abs(c.First.Y - c.Second.Y) < 0.25 && Math.Abs(c.First.Gap - c.Second.Gap) < 0.25)) return;
+        _pageCuts = cuts;
+        ApplyHeight();
+    }
+
+    /// <summary>Makes the area this tall, plus the gaps between sheets that fall inside it.</summary>
+    private void ShowHeight(double flow)
+    {
+        var cuts = _pageCuts.Where(c => c.Y < flow - 0.5).ToList();
+        _shownGaps = cuts.Sum(c => c.Gap);
+        _shownFlow = flow;
+        Height = flow + _shownGaps;
+        // The frame would run across the desk between the sheets: a part on each sheet instead.
+        _frame.Visibility = cuts.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        while (_pieces.Children.Count > (cuts.Count > 0 ? cuts.Count + 1 : 0)) _pieces.Children.RemoveAt(_pieces.Children.Count - 1);
+        if (cuts.Count == 0) return;
+        double from = 0, shift = 0;
+        for (var i = 0; i <= cuts.Count; i++)
+        {
+            var to = i < cuts.Count ? cuts[i].Y : flow;
+            if (_pieces.Children.Count <= i)
+                _pieces.Children.Add(new Border
+                {
+                    BorderThickness = _frame.BorderThickness, CornerRadius = _frame.CornerRadius, BorderBrush = _frame.BorderBrush,
+                    Background = _frame.Background, VerticalAlignment = VerticalAlignment.Top,
+                });
+            var piece = (Border)_pieces.Children[i];
+            piece.HorizontalAlignment = _frame.HorizontalAlignment;
+            piece.Width = _frame.Width;
+            piece.Height = Math.Max(0, to - from);
+            piece.Margin = new Thickness(0, from + shift, 0, 0);
+            if (i < cuts.Count) { shift += cuts[i].Gap; from = to; }
+        }
     }
 
     // ---- trim animation: the model changes at once; only the drawing glides from where it was to where it is now.
@@ -573,7 +619,7 @@ public sealed class InkBlockView : Grid, IBlockView
         var t = Math.Min(1.0, _layoutClock.Elapsed.TotalMilliseconds / LayoutAnimationMs);
         var k = Core.Ink.Motion.EaseOutCubic(t);
         var target = Math.Max(Block.Height, BackgroundHeight);
-        Height = _animFromHeight + (target - _animFromHeight) * k;
+        ShowHeight(_animFromHeight + (target - _animFromHeight) * k);
         _drawOffset = (float)(_animFromOffset * (1 - k));
         _canvas.Invalidate();
         if (t >= 1) StopLayoutAnimation();
@@ -585,12 +631,13 @@ public sealed class InkBlockView : Grid, IBlockView
         _layoutClock = null;
         CompositionTarget.Rendering -= OnLayoutFrame;
         _drawOffset = 0;
-        Height = Math.Max(Block.Height, BackgroundHeight);
+        ShowHeight(Math.Max(Block.Height, BackgroundHeight));
         _canvas.Invalidate();
     }
 
     /// <summary>Makes room below the lowest stroke so you can keep writing.</summary>
-    public void GrowToFit(double padding = 140)
+    /// <param name="most">Don't add empty room past this height (the end of a sheet of paper with more pages after it).</param>
+    public void GrowToFit(double padding = 140, double most = double.PositiveInfinity)
     {
         if (OnPaper)
         {
@@ -602,10 +649,8 @@ public sealed class InkBlockView : Grid, IBlockView
         var needed = Core.Ink.InkGeometry.MaxY(Block.Strokes) + 40;
         if (needed > Block.Height - 40)
         {
-            // Page view: no further than the bottom of its sheet, or the area would jump to the next one.
-            var room = RoomOnPage?.Invoke(this) ?? double.PositiveInfinity;
-            var grown = Math.Min(needed + padding, Math.Max(room, Block.Height));
-            if (grown > Block.Height) SetHeight(grown);
+            var height = Math.Min(needed + padding, Math.Max(most, needed - 32));
+            if (height > Block.Height) SetHeight(height);
         }
     }
 
@@ -614,9 +659,40 @@ public sealed class InkBlockView : Grid, IBlockView
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
-        if (_drawOffset != 0) ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, _drawOffset);
+        if (_shownGaps <= 0)
+        {
+            if (_drawOffset != 0) ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, _drawOffset);
+            DrawStrokes(ds, float.MinValue, float.MaxValue);
+            return;
+        }
+        // Over several sheets of paper: each sheet's part of the drawing, moved down to that sheet and cut at its edges.
+        double from = 0, shift = 0, width = Math.Max(1, sender.ActualWidth), end = Math.Max(1, FlowHeight);
+        for (var i = 0; i <= _pageCuts.Count && from < end; i++)
+        {
+            var to = i < _pageCuts.Count ? Math.Min(end, _pageCuts[i].Y) : end;
+            if (to > from)
+            {
+                ds.Transform = System.Numerics.Matrix3x2.Identity;
+                using (ds.CreateLayer(1f, new Windows.Foundation.Rect(0, from + shift, width, to - from)))
+                {
+                    ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, (float)shift + _drawOffset);
+                    DrawStrokes(ds, (float)from - _drawOffset, (float)to - _drawOffset);
+                }
+            }
+            if (i < _pageCuts.Count) { shift += _pageCuts[i].Gap; from = _pageCuts[i].Y; }
+        }
+    }
+
+    /// <summary>Draws the strokes that reach into this part of the area (block coordinates).</summary>
+    private void DrawStrokes(Microsoft.Graphics.Canvas.CanvasDrawingSession ds, float top, float bottom)
+    {
         foreach (var s in Block.Strokes)
         {
+            if (top > float.MinValue)
+            {
+                var b = Core.Ink.InkGeometry.Bounds(s).Inflate(8);
+                if (b.Bottom < top || b.Y > bottom) continue;
+            }
             if (Selected.Contains(s))
             {
                 // Selected strokes get a soft accent halo underneath.
