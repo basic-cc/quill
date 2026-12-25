@@ -942,6 +942,13 @@ public sealed class TextBlockView : Grid, IBlockView
     private void OnTextChanged(object sender, RoutedEventArgs e)
     {
         if (_updating) return;
+        // When the theme changes, the text box puts its own text colour on everything, colours picked by hand included,
+        // and says so here before the theme change is announced. Put the block's colours back instead of storing that.
+        if (_formatKey is { } shown && shown.Theme != ActualTheme && ReadDocumentText() == _lastText)
+        {
+            ApplyFormatting();
+            return;
+        }
         var before = Block.Text;
         var spansBefore = Block.Spans;
         SyncFromEditor();
