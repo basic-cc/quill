@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using Quill.Core.Ink;
 using Quill.Core.Model;
 using Quill.Core.Text;
 
@@ -49,12 +50,17 @@ public sealed class MarkdownExporter
     private bool Embed => _options.Images == MarkdownImageMode.Embedded;
 
     /// <summary>
-    /// Added to pages that have "write over text" ink. Markdown has no way to draw over its own text, and the text
-    /// reflows in every viewer, so that ink can't be placed over the words it was written on.
+    /// True if the page has "write over text" ink. Markdown can't draw over its own text (it reflows in every viewer),
+    /// so that ink is saved as pictures of its own below the text; the app says so before exporting such pages.
     /// </summary>
-    public const string InkOverTextNote =
-        "> **Note:** This page has handwriting written over its text, which Markdown can't show. " +
-        "Export the page as PDF to keep it.";
+    public static bool HasInkOverText(Page page) => page.Annotations.Any(a => a.Points.Count > 0);
+
+    /// <summary>True if any page of the section <see cref="HasInkOverText(Page)"/>.</summary>
+    public bool HasInkOverText(Section section) =>
+        _library.Store.GetPages(section.Id).Any(p => _library.Store.LoadPage(p.Id) is { } page && HasInkOverText(page));
+
+    /// <summary>True if any page of the notebook <see cref="HasInkOverText(Page)"/>.</summary>
+    public bool HasInkOverText(Notebook notebook) => _library.Store.GetSections(notebook.Id).Any(HasInkOverText);
 
     /// <summary>Converts a page to Markdown. Assets are written to <paramref name="assetsDir"/>, referenced via <paramref name="assetsRelative"/>.</summary>
     public string ToMarkdown(Page page, string? assetsDir = null, string assetsRelative = ImagesFolder)
@@ -65,9 +71,13 @@ public sealed class MarkdownExporter
         int inkIndex = 0;
         var slug = Slug(page.DisplayTitle);
         BlockType? previous = null;
+        var overText = InkOverText(page);
+        int overTextIndex = 0;
+        WriteInkOverText(-1);
 
-        foreach (var b in page.Blocks)
+        for (int i = 0; i < page.Blocks.Count; i++)
         {
+            var b = page.Blocks[i];
             // Lists stay tight; everything else is separated by a blank line.
             bool tightList = b.IsList && previous is not null && previous == b.Type;
             if (!tightList && sb.Length > 0 && !EndsWithBlankLine(sb)) sb.AppendLine();
@@ -106,13 +116,52 @@ public sealed class MarkdownExporter
                     break;
             }
             previous = b.Type;
-        }
-        if (page.Annotations.Any(a => a.Points.Count > 0))
-        {
-            if (!EndsWithBlankLine(sb)) sb.AppendLine();
-            sb.AppendLine(InkOverTextNote);
+            WriteInkOverText(i);
         }
         return sb.ToString().TrimEnd() + "\n";
+
+        // The picture of the ink written over the text that ends with this block (-1: over the title).
+        void WriteInkOverText(int block)
+        {
+            if (!overText.TryGetValue(block, out var ink)) return;
+            if (!EndsWithBlankLine(sb)) sb.AppendLine();
+            WriteInk(sb, ink, $"{slug}-over-text-{++overTextIndex}", assetsDir, assetsRelative, "drawing over text");
+            previous = null;
+        }
+    }
+
+    /// <summary>
+    /// The page's "write over text" ink as drawing areas of its own, by the index of the block each goes below (-1 for
+    /// ink over the title). Ink that joins several blocks stays one picture, below the last of them. On a page whose
+    /// layout was never saved there's no telling which text the ink is on, so it all goes in one picture at the end.
+    /// </summary>
+    private static Dictionary<int, Block> InkOverText(Page page)
+    {
+        var ink = page.Annotations.Where(s => s.Points.Count > 0).ToList();
+        if (ink.Count == 0) return new();
+        if (page.Blocks.Any(b => b.Layout is null))
+            return new() { [page.Blocks.Count - 1] = Drawing(ink) };
+
+        var slots = page.Blocks.Select(b => new AnchorSlot(b.Id, b.Layout!.Value, b.Type != BlockType.Ink)).ToList();
+        var plain = slots.Select(s => s.Slot).ToList();
+        var anchors = new TextInkAnchors();
+        anchors.Reset(slots);
+        var groups = anchors.Groups(ink, slots, page.Blocks.Select(b => b.JoinNext).ToList());
+        return ink.GroupBy(s =>
+        {
+            var block = TextInkAnchors.Locate(s, plain);
+            return block < 0 || groups[block] < 0 ? block : Array.LastIndexOf(groups, groups[block]);
+        }).ToDictionary(g => g.Key, g => Drawing(g));
+    }
+
+    /// <summary>A drawing area holding copies of the strokes, moved to its top left corner.</summary>
+    private static Block Drawing(IEnumerable<Stroke> strokes)
+    {
+        const float margin = 16;
+        var copies = strokes.Select(s => s.Clone()).ToList();
+        var bounds = InkGeometry.Bounds(copies);
+        foreach (var s in copies) InkGeometry.Translate(s, margin - bounds.X, margin - bounds.Y);
+        return new Block { Type = BlockType.Ink, Strokes = copies, Height = bounds.Height + 2 * margin };
     }
 
     /// <summary>Writes one page to "&lt;dir&gt;/&lt;title&gt;.md" (+ assets). Returns the file path.</summary>
@@ -172,7 +221,7 @@ public sealed class MarkdownExporter
     /// One drawing area: a single PNG of the ink over any PDF page behind it when a renderer is available,
     /// otherwise the page picture plus an SVG of the ink, as before.
     /// </summary>
-    private void WriteInk(StringBuilder sb, Block b, string baseName, string? assetsDir, string assetsRelative)
+    private void WriteInk(StringBuilder sb, Block b, string baseName, string? assetsDir, string assetsRelative, string? alt = null)
     {
         var bgExists = b.ImagePath is not null && File.Exists(_library.ResolveAttachment(b.ImagePath));
         var hasContent = b.Strokes.Count > 0 || bgExists;
@@ -181,7 +230,7 @@ public sealed class MarkdownExporter
         byte[]? png = hasContent && canWrite ? _options.RenderInkPng?.Invoke(b) : null;
         if (png is not null)
         {
-            sb.Append("![drawing](").Append(Write(png, baseName + ".png", "image/png", assetsDir, assetsRelative)).AppendLine(")");
+            sb.Append("![").Append(alt ?? "drawing").Append("](").Append(Write(png, baseName + ".png", "image/png", assetsDir, assetsRelative)).AppendLine(")");
         }
         else if (canWrite)
         {
@@ -189,8 +238,8 @@ public sealed class MarkdownExporter
                 sb.Append("![page](").Append(bg).AppendLine(")");
             if (b.Strokes.Count > 0)
             {
-                var svg = Encoding.UTF8.GetBytes(SvgInk.Render(b.Strokes, PageLayout.ContentWidth, PageLayout.InkHeight(b)));
-                sb.Append("![handwriting](").Append(Write(svg, baseName + ".svg", "image/svg+xml", assetsDir, assetsRelative)).AppendLine(")");
+                var svg = Encoding.UTF8.GetBytes(SvgInk.Render(b.Strokes, Math.Max(PageLayout.ContentWidth, InkGeometry.Bounds(b.Strokes).Right + 8), PageLayout.InkHeight(b)));
+                sb.Append("![").Append(alt ?? "handwriting").Append("](").Append(Write(svg, baseName + ".svg", "image/svg+xml", assetsDir, assetsRelative)).AppendLine(")");
             }
         }
         if (!string.IsNullOrWhiteSpace(b.Text))
