@@ -67,8 +67,8 @@ public class PagedExportTests
     {
         using var t = new TempLibrary();
         var exporter = new PdfExporter(t.Library);
-        var page = Note(null, 30);
-        Assert.Contains(exporter.PageBreaks(page), b => b.Char > 0);
+        // A note whose pageless PDF splits a paragraph (where depends on the fonts' widths).
+        var page = Enumerable.Range(20, 40).Select(n => Note(null, n)).First(p => exporter.PageBreaks(p).Any(b => b.Char > 0));
         t.Library.Store.SetSetting(PdfExporter.PagedSetting, "page");
         Assert.All(exporter.PageBreaks(page), b => Assert.Equal(0, b.Char));
     }
