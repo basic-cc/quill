@@ -5,6 +5,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 
 ## 2026-12-24 · Steadier with lots of input
 - Handwriting is read in the background, one line at a time, and only the lines you changed. Reading it is the likely cause of a crash while writing with the pen.
+- Fixed Quill freezing for good when you deleted a blank line right below a drawing, picture or divider (with the Delete key or the block's menu).
 - Holding Enter or Backspace no longer makes the window freeze while Quill catches up, and adding lines to a long page is faster.
 - Closing Quill saves first and then stops straight away, which fixes a crash on closing. The last letters typed just before closing are kept.
 - Pressing a menu item twice quickly no longer logs an error about two dialogs.

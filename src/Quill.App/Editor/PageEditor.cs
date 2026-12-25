@@ -1671,8 +1671,10 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
+    /// <summary>Moves the caret to the nearest text block above (<paramref name="direction"/> -1) or below (1) the view.</summary>
     public void FocusNeighbour(IBlockView? view, int direction, bool caretAtEnd)
     {
+        if (direction is not (1 or -1)) throw new ArgumentOutOfRangeException(nameof(direction)); // 0 would never end
         var i = view is null ? (direction > 0 ? -1 : _views.Count) : IndexOf(view);
         for (int j = i + direction; j >= 0 && j < _views.Count; j += direction)
         {
@@ -1767,8 +1769,12 @@ public sealed class PageEditor : Grid, IBlockHost
         if (block.Type is BlockType.Image or BlockType.Divider || hadInk)
             Undo.Push(() => InsertBlockAt(Math.Min(i, _views.Count), block),
                       () => { if (ViewFor(block) is { } v) DeleteBlockWithInk(v); });
-        if (i > 0 && i - 1 < _views.Count) FocusNeighbour(_views[i - 1], 0, true);
-        if (i > 0 && i - 1 < _views.Count && _views[i - 1] is TextBlockView t) t.FocusText();
+        if (i == 0 || i > _views.Count) return;
+        // The caret goes to the end of the text above. Below a drawing, picture or divider it goes to the next text
+        // down the page, or else to the nearest above.
+        if (_views[i - 1] is TextBlockView above) above.FocusText();
+        else if (_views.Skip(i).Any(v => v is TextBlockView)) FocusNeighbour(_views[i - 1], 1, false);
+        else FocusNeighbour(_views[i - 1], -1, true);
     }
 
     /// <summary>Removes a block on purpose: write-over ink tied to it is set aside with it (see ReconcileInk).</summary>
