@@ -77,6 +77,8 @@ public sealed class MainWindow : Window
     private double? _edgeDragY;
     private readonly PageFlip _flip = new();
     private readonly PageWheel _wheel = new();
+    /// <summary>Holds the page wheel, and cuts it off at the pen bar when that is docked on the left.</summary>
+    private readonly Grid _wheelHost;
     /// <summary>Lightens the sidebar while the mouse is over it.</summary>
     private readonly Border _sidebarGlow;
     private readonly Grid _body;
@@ -319,7 +321,8 @@ public sealed class MainWindow : Window
         _sidebarHost.PointerExited += (_, _) => { if (_sidebarPeek) KeepPeekFor(500); };
         _sidebarHost.PointerWheelChanged += (sender, e) => { if (_sidebarPeek) OnEdgeWheel(sender, e); };
         // The background makes empty parts of the page report the mouse too.
-        _body = new Grid { Background = new SolidColorBrush(Colors.Transparent), Children = { content, _edgeStrip, _wheel, _sidebarHost } };
+        _wheelHost = new Grid { Children = { _wheel }, Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, -10000, 20000, 30000) } };
+        _body = new Grid { Background = new SolidColorBrush(Colors.Transparent), Children = { content, _edgeStrip, _wheelHost, _sidebarHost } };
         _body.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(FitEdgeStrip), true);
         _body.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(FitEdgeStrip), true);
         _body.SizeChanged += (_, e) => { UpdateSidebarLayout(); _wheel.FitHeight(e.NewSize.Height); };
@@ -512,6 +515,7 @@ public sealed class MainWindow : Window
         var showing = open || _sidebarPeek;
         _sidebarHost.Visibility = showing ? Visibility.Visible : Visibility.Collapsed;
         // While it is only out for a moment, scrolling goes through the pages (see OnEdgeWheel) instead of moving the list.
+        _sidebarHost.Margin = new Thickness(_sidebarPeek ? EdgeStart : 0, 0, 0, 0);
         _treeScroll.VerticalScrollMode = _sidebarPeek ? ScrollMode.Disabled : ScrollMode.Auto;
         if (!showing) HintSidebar(false);
         if (!strip) { _wheel.Dismiss(); _edgeHover.Stop(); }
@@ -554,6 +558,9 @@ public sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ flipping pages at the left edge
 
+    /// <summary>Where the page wheel or slid-out sidebar starts: the window's edge, or right of a pen bar docked on the left.</summary>
+    private double EdgeStart => _view == View.Editor && _editor.LeftBarWidth is > 0 and var bar ? EdgeStripWidth + bar + 6 : 0;
+
     /// <summary>
     /// Widens the strip while a mouse or touchpad points near the left edge, over the page's empty margin. A pen or
     /// finger keeps the narrow one, so writing there still works.
@@ -565,7 +572,7 @@ public sealed class MainWindow : Window
         if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
         {
             var margin = (_body.ActualWidth - PageLayout.ContentWidth * _editor.ZoomFactor) / 2 - 40; // 40: the blocks' handles
-            var reach = _view == View.Editor ? Math.Clamp(margin, EdgeStripWidth, EdgeStripReach) : EdgeStripWidth;
+            var reach = _view == View.Editor && EdgeStart == 0 ? Math.Clamp(margin, EdgeStripWidth, EdgeStripReach) : EdgeStripWidth;
             var at = e.GetCurrentPoint(_body);
             if (at.Position.X < reach && !at.Properties.IsLeftButtonPressed) width = reach;
             if (at.Position.X >= reach)
@@ -573,6 +580,7 @@ public sealed class MainWindow : Window
                 _edgeHover.Stop();
                 _edgePeeked = false;
             }
+            else if (at.Properties.IsLeftButtonPressed) _edgeHover.Stop(); // dragging the pen bar or selecting text
             else if (!_edgePeeked && !_edgeHover.IsRunning && !_sidebarPeek && _wheel.Visibility != Visibility.Visible) _edgeHover.Start();
         }
         if (_edgeStrip.Width != width) _edgeStrip.Width = width;
@@ -589,7 +597,14 @@ public sealed class MainWindow : Window
         if (_edgeStrip.Visibility != Visibility.Visible || _editor.Page is not { } page) return;
         _edgePeeked = true;
         if (EdgeShowsPanel) PeekSidebar();
-        else _wheel.Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+        else Wheel().Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+    }
+
+    /// <summary>The page wheel, placed clear of the pen bar.</summary>
+    private PageWheel Wheel()
+    {
+        if (_wheelHost.Margin.Left != EdgeStart) _wheelHost.Margin = new Thickness(EdgeStart, 0, 0, 0);
+        return _wheel;
     }
 
     /// <summary>Slides the hidden sidebar out over the page until the pointer leaves it.</summary>
@@ -674,13 +689,13 @@ public sealed class MainWindow : Window
         {
             _flip.Reset();
             if (EdgeShowsPanel) PeekSidebar();
-            else _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
+            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
             return;
         }
         if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
         {
             if (EdgeShowsPanel) PeekSidebar();
-            else _wheel.Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
+            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
             return;
         }
         FlipTo(next.Page.Id, forward ? 1 : -1);
@@ -695,7 +710,7 @@ public sealed class MainWindow : Window
         if (_view != View.Editor) ShowView(View.Editor, animate: false);
         if (offset != 0) Animate(_editor, fromX: 0, fromY: offset > 0 ? 24 : -24);
         if (EdgeShowsPanel) PeekSidebar();
-        else _wheel.Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+        else Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
     }
 
     private AutoSuggestBox BuildSearchBox()
