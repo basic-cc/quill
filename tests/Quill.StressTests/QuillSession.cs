@@ -205,23 +205,16 @@ public sealed class QuillSession : IDisposable
     }
 
     /// <summary>
-    /// Where the page is on screen. While Quill zooms, UI Automation can briefly report it above the window; a pen
-    /// stroke placed by that lands on the title bar and drags the window. So wait until it's below the title bar.
+    /// Where the page is on screen. After zooming in, UI Automation can report it reaching far above the window; a pen
+    /// stroke placed by that lands on the title bar and drags the window. So it's cut off below the bars at the top.
     /// </summary>
     public Rectangle PageArea
     {
         get
         {
-            const int titleBar = 40;
-            var sw = Stopwatch.StartNew();
-            while (true)
-            {
-                var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
-                var window = _window.BoundingRectangle;
-                if (area.Top >= window.Top + titleBar) return area;
-                if (sw.ElapsedMilliseconds > 3000) throw new StressFailure($"The page's position doesn't make sense: {area} in the window {window}.");
-                Thread.Sleep(100);
-            }
+            const int bars = 112; // the title bar and the formatting bar
+            var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+            return Rectangle.FromLTRB(area.Left, Math.Max(area.Top, _window.BoundingRectangle.Top + bars), area.Right, area.Bottom);
         }
     }
 
