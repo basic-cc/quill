@@ -4,7 +4,7 @@ What's new in Quill, newest first. This file is built into the app and shown in 
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
 ## 2026-12-25 · Page dividers
-- Turn on **Show page dividers** in the toolbar's ⋯ menu to see a dashed line wherever a new page starts when you export to PDF. It's off by default.
+- Turn on **Show page dividers** in the toolbar's ⋯ menu to see a dashed line across the window, with the page number, wherever a new page starts when you export to PDF. It's off by default.
 - While the dividers are on, the page count in the title bar matches them.
 
 ## 2026-12-24 · Export imported PDF pages, with your writing

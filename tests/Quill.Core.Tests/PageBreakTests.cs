@@ -105,5 +105,7 @@ public class PageBreakTests
         Assert.Equal((3, 4), PageLayout.PageAt(blocks, 1500, 700, 0.5, breaks));
         Assert.Equal((4, 4), PageLayout.PageAt(blocks, 2700, 700, 1, breaks));
         Assert.Equal((1, 1), PageLayout.PageAt(blocks, 0, 700, 0, []));
+        // Also for an imported PDF, whose export has a page more for the note's title.
+        Assert.Equal((2, 3), PageLayout.PageAt([(90, 1035, true), (1125, 1035, true)], 200, 700, 0, [90, 1125]));
     }
 }

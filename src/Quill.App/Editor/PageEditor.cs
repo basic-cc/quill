@@ -105,6 +105,9 @@ public sealed class PageEditor : Grid, IBlockHost
     private List<(IBlockView View, int Char, double InkY)>? _pageBreaks;
     /// <summary>Where the dividers are (column coordinates), or null while they're off.</summary>
     private List<double>? _dividerYs;
+    private readonly List<(Microsoft.UI.Xaml.Shapes.Line Line, Border Label)> _dividers = new();
+    /// <summary>The part of the page the window shows, left to right (column coordinates), that the dividers were last fitted to.</summary>
+    private (double Left, double Right) _dividerSpan;
     private bool _dividersShown, _dividersRunning, _dividersStale, _dividersQueued;
     private double _wheelTarget = double.NaN;
     /// <summary>Where an animated zoom is heading (NaN when idle), so quick wheel notches build on each other.</summary>
@@ -356,10 +359,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _scroll.ViewChanged += (_, e) =>
         {
             PageInfoChanged?.Invoke();
+            FitDividersToWindow();
             if (!e.IsIntermediate) { OnZoomSettled(); _wheelTarget = double.NaN; _zoomTarget = double.NaN; }
         };
         _scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty,
-            (_, _) => _scrollContent.MinWidth = Math.Max(0, _scroll.ViewportWidth));
+            (_, _) => { _scrollContent.MinWidth = Math.Max(0, _scroll.ViewportWidth); QueuePlaceDividers(); });
         // Ctrl+wheel with a mouse or touchpad: the ScrollViewer's built-in wheel zoom doesn't keep the point under the
         // pointer still, so take it over (the content sees the wheel before the ScrollViewer does).
         // handledEventsToo: a text box's own scroller may already have marked the wheel handled.
@@ -674,6 +678,7 @@ public sealed class PageEditor : Grid, IBlockHost
             ToolbarDock.Right => new Thickness(16, 0, 80, 0),
             _ => new Thickness(16, 0, 16, 0),
         };
+        QueuePlaceDividers(); // the labels keep clear of a toolbar docked on the right
         if (_dividersShown == Tools.ShowPageDividers) return;
         _dividersShown = Tools.ShowPageDividers;
         UpdatePageDividers();
@@ -4178,6 +4183,7 @@ public sealed class PageEditor : Grid, IBlockHost
     {
         _pageBreaks = null;
         _dividerYs = null;
+        _dividers.Clear();
         _dividerLayer.Children.Clear();
     }
 
@@ -4254,16 +4260,73 @@ public sealed class PageEditor : Grid, IBlockHost
             ys.Add(top + view.Element.ActualOffset.Y + into);
         }
         _dividerYs = ys;
-        var lines = _dividerLayer.Children;
-        while (lines.Count > ys.Count) lines.RemoveAt(lines.Count - 1);
-        while (lines.Count < ys.Count)
-            lines.Add(new Microsoft.UI.Xaml.Shapes.Line
+        while (_dividers.Count > ys.Count)
+        {
+            _dividerLayer.Children.Remove(_dividers[^1].Line);
+            _dividerLayer.Children.Remove(_dividers[^1].Label);
+            _dividers.RemoveAt(_dividers.Count - 1);
+        }
+        while (_dividers.Count < ys.Count)
+        {
+            var line = new Microsoft.UI.Xaml.Shapes.Line
             {
-                X2 = PageLayout.ContentWidth, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 6, 5 },
+                StrokeThickness = 1, StrokeDashArray = new DoubleCollection { DividerDash, DividerGap },
                 Stroke = Palette.Get("PageDivider"),
-            });
-        for (var i = 0; i < ys.Count; i++) Canvas.SetTop(lines[i], ys[i] - _column.Padding.Top);
+            };
+            // The page that starts here, just under the line. Solid behind, for narrow windows where it's over the text.
+            var label = new Border
+            {
+                Background = Palette.Get("SolidBackgroundFillColorBaseBrush"), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2),
+                Child = new TextBlock { Text = $"Page {_dividers.Count + 2}", FontSize = 11, Foreground = Palette.TextSecondary },
+            };
+            _dividerLayer.Children.Add(line);
+            _dividerLayer.Children.Add(label);
+            _dividers.Add((line, label));
+        }
+        for (var i = 0; i < ys.Count; i++)
+        {
+            var y = ys[i] - _column.Padding.Top;
+            Canvas.SetTop(_dividers[i].Line, y);
+            Canvas.SetTop(_dividers[i].Label, y + 3);
+        }
+        _dividerSpan = default;
+        FitDividersToWindow();
         PageInfoChanged?.Invoke();
+    }
+
+    private const double DividerDash = 6, DividerGap = 5;
+
+    /// <summary>
+    /// Stretches the dividers across the window, with the page numbers at its right edge, however the page is zoomed or
+    /// scrolled sideways.
+    /// </summary>
+    private void FitDividersToWindow()
+    {
+        if (_dividers.Count == 0) return;
+        double left, right, labelRight;
+        try
+        {
+            var column = _column.TransformToVisual(_scroll).TransformPoint(new Point(0, 0)).X;
+            var clear = Tools.ToolbarDock == ToolbarDock.Right ? 84 : 20; // the toolbar, or the scroll bar
+            var zoom = Math.Max(0.01, _scroll.ZoomFactor);
+            left = -column / zoom;
+            right = (_scroll.ViewportWidth - column) / zoom;
+            labelRight = right - clear / zoom;
+        }
+        catch { return; }
+        if (Math.Abs(left - _dividerSpan.Left) < 0.5 && Math.Abs(right - _dividerSpan.Right) < 0.5) return;
+        _dividerSpan = (left, right);
+        // A bit past both edges, so none shows while scrolling sideways, and starting on a whole dash, so the dashes
+        // stay still on the page.
+        const double step = DividerDash + DividerGap, spare = 20 * step;
+        var start = Math.Floor(left / step) * step - spare;
+        foreach (var (line, label) in _dividers)
+        {
+            Canvas.SetLeft(line, start);
+            line.X2 = right + spare - start;
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(label, labelRight - label.DesiredSize.Width);
+        }
     }
 
     // =====================================================================================  menus
