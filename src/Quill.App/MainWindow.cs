@@ -895,17 +895,12 @@ public sealed class MainWindow : Window
             {
                 Enter = ShowSidebar, Target = to => _editor.Page is { } page ? TourOverlay.BoundsOf(_tree.MoreButton(page.Id), to) : null,
             },
-            new("Flip through your notes", "Hide the sidebar, point at the left edge and scroll. With a finger, drag up or down the edge.", TourScenes.Flip)
+            new("Flip through your notes", "Hide the sidebar, point at the left edge and scroll. With a finger, drag up or down the edge. You can replay this tour from Settings.", TourScenes.Flip)
             {
                 Enter = () => { ShowPage(); SetSidebarOpen(false, remember: false); },
                 Hold = PeekPages, // the real wheel, or the sidebar if that's what shows there
                 Target = to => TourOverlay.BoundsOf(_edgeStrip, to),
                 Gap = 280, // clear of the page wheel
-            },
-            new("Turn handwriting into text", "Circle it with Select, then press To text. That's it! You can replay this tour from Settings.", TourScenes.InkToText)
-            {
-                Keys = new[] { (ToolShortcuts.Select, "Select"), ("?", "All shortcuts") },
-                Enter = () => { _wheel.Dismiss(); ShowTop(); }, Target = to => TourOverlay.BoundsOf(_editor.PenBar.SelectTarget, to),
             },
         };
     }

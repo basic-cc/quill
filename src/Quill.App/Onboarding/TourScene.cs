@@ -181,7 +181,7 @@ public class TourScene : Canvas
         private readonly Polyline _line;
         private int _shown;
 
-        public Stroke(TourScene scene, IEnumerable<Point> points, double thickness = 2.2, string color = "TourInk", bool dashed = false)
+        public Stroke(TourScene scene, IEnumerable<Point> points, double thickness = 2.2, string color = "TourInk")
         {
             _points = points.ToArray();
             _line = new Polyline
@@ -189,7 +189,6 @@ public class TourScene : Canvas
                 Stroke = Palette.Get(color), StrokeThickness = thickness, StrokeLineJoin = PenLineJoin.Round,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
             };
-            if (dashed) _line.StrokeDashArray = new DoubleCollection { 3, 2.5 };
             scene.Put(_line, 0, 0);
         }
 
