@@ -511,6 +511,9 @@ public sealed class Scenarios(StressRun run)
             if (i == 0) run.Screenshot("title-long");
             if (box.Height > oneLine * 1.4) throw new StressFailure($"\"{wide}\" wraps: its title is {box.Width} x {box.Height}, one line is {oneLine} high.");
             if (!InTitleBar(wide)) throw new StressFailure($"The title bar doesn't show \"{wide}\".");
+            var app = run.Session.WaitFor(cf => cf.ByAutomationId("PART_TitleText"), TimeSpan.FromSeconds(5), "\"Quill\" in the title bar").BoundingRectangle;
+            var name = run.Session.WaitFor(cf => cf.ByAutomationId("PART_SubtitleText"), TimeSpan.FromSeconds(5), "the page name in the title bar").BoundingRectangle;
+            if (name.Left - app.Right < 20) throw new StressFailure($"The page name is only {name.Left - app.Right} px from \"Quill\".");
             Ui.ScrollTo(run, 0);
             var first = Position();
             Ui.ScrollTo(run, 100);
