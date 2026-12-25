@@ -7,6 +7,12 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - New switch in **Settings → General**: **Title and date in the top left corner**. It takes the title and date off the page and shows them at the top left, beside the formatting bar. Exports still start with the title.
 - To change it for one page, right-click it in the sidebar, or press its **⋯**, and choose **Move title to the corner (This document only)**.
 
+## 2026-12-25 · Page view
+- A note can now sit on separate sheets of paper, like Google Docs, numbered at the bottom with gaps between them. Something that doesn't fit at the bottom of a sheet moves to the top of the next one. Pageless, one continuous canvas, is still the default.
+- Pen strokes stay on one sheet: a stroke stops at the bottom of its sheet, and a drawing area doesn't grow past it.
+- Pick it for one note from its **…** menu in the sidebar (**Switch to paged (This document only)**), or for every note in **Settings → General → Page layout**.
+- In a PDF export, a heading no longer ends a page on its own: it moves to the next page with the text below it. The page dividers follow.
+
 ## 2026-12-25 · Undo a deleted page in one press
 - After you select everything on a page and delete, cut or type over it, Ctrl+Z brings every line back together with the first one. Before, only the first line came back at first, and the rest took more presses.
 - Bringing back a long page is about four times faster.

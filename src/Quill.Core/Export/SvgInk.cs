@@ -69,6 +69,15 @@ public static class PageLayout
     /// <summary>Width (DIPs) of the page column in the editor. Ink coordinates are relative to this width.</summary>
     public const double ContentWidth = 800;
 
+    /// <summary>Page view (see <see cref="Page.Paged"/>): the paper around the column, in DIPs. The sides leave room for the page numbers.</summary>
+    public const double SheetMarginX = 64, SheetMarginTop = 56, SheetMarginBottom = 56;
+
+    /// <summary>Page view: the desk showing between two sheets, and around them.</summary>
+    public const double SheetGap = 20;
+
+    /// <summary>Width of the sheet of paper in page view: the column plus its side margins.</summary>
+    public const double SheetWidth = ContentWidth + 2 * SheetMarginX;
+
     /// <summary>How much of the column (DIPs) fits on one US Letter page of a PDF export: 11 in less the margins, at export scale.</summary>
     public const double LetterHeight = (792 - 2 * 54) * ContentWidth / (612 - 2 * 54);
 

@@ -20,6 +20,51 @@ public class PageBreakTests
     }
 
     [Fact]
+    public void HeadingsStayWithTheTextBelowThem()
+    {
+        using var t = new TempLibrary();
+        var filler = string.Concat(Enumerable.Repeat("Words to fill the page with something to read. ", 9));
+        var headings = new[] { BlockType.Heading1, BlockType.Heading2, BlockType.Heading3, BlockType.Title, BlockType.Subtitle };
+        var moved = 0;
+        // Push the heading down a little at a time, so on some of the notes it lands right at the bottom of page 1.
+        for (var n = 1; n < 40; n++)
+            foreach (var type in headings)
+            {
+                var blocks = Enumerable.Range(0, n).Select(i => Text(i % 3 == 0 ? filler : "Line " + i)).ToList();
+                blocks.Add(Text("A heading", type));
+                blocks.Add(Text(filler));
+                var page = NewPage(blocks.ToArray());
+                var breaks = new PdfExporter(t.Library).PageBreaks(page);
+                var heading = blocks.Count - 2;
+                // Never a break straight after the heading: then it would end page 1 on its own.
+                Assert.DoesNotContain(breaks, b => b.Block == heading + 1 && b.Char == 0);
+                // Nor a break after only one line of the text below it.
+                foreach (var b in breaks.Where(b => b.Block == heading + 1))
+                    Assert.True(b.Char > 60, $"Only {b.Char} characters of the text under a {type} stayed with it.");
+                if (breaks.Any(b => b.Block == heading && b.Char == 0)) moved++;
+                Assert.Equal(ExportedPages(t, page), breaks.Count + 1);
+            }
+        Assert.True(moved > 0, "No heading ever needed moving to the next page, so the test doesn't test anything.");
+    }
+
+    [Fact]
+    public void HeadingsUnderHeadingsMoveTogether()
+    {
+        using var t = new TempLibrary();
+        var filler = string.Concat(Enumerable.Repeat("Words to fill the page with something to read. ", 9));
+        for (var n = 1; n < 40; n++)
+        {
+            var blocks = Enumerable.Range(0, n).Select(i => Text(i % 3 == 0 ? filler : "Line " + i)).ToList();
+            blocks.Add(Text("Chapter", BlockType.Heading1));
+            blocks.Add(Text("Section", BlockType.Heading2));
+            blocks.Add(Text(filler));
+            var breaks = new PdfExporter(t.Library).PageBreaks(NewPage(blocks.ToArray()));
+            Assert.DoesNotContain(breaks, b => b.Block == n + 1 && b.Char == 0); // between the two headings
+            Assert.DoesNotContain(breaks, b => b.Block == n + 2 && b.Char == 0); // under the second one
+        }
+    }
+
+    [Fact]
     public void ShortNoteHasNoBreaks()
     {
         using var t = new TempLibrary();
