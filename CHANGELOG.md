@@ -7,6 +7,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - A note can now sit on a sheet of paper, with a dashed line and the page number wherever a PDF export would start a new page. Pageless, one continuous canvas, is still the default.
 - Pick it for one note in the **…** menu under **Page → Layout**, or for every note in **Settings → General → Page layout**.
 - Switching never moves your text or ink.
+- In a PDF export, a heading no longer ends a page on its own: it moves to the next page with the text below it. The page breaks in Page view and the page dividers follow.
 
 ## 2026-12-25 · Page number and zoom in one place
 - "Page 2 out of 5" moved from the title bar to the bottom right, in the same pill as the zoom level.

@@ -259,11 +259,14 @@ public sealed class PdfExporter
             int number = 0;
             var blocksStart = Distance;
             var spans = new List<(double Start, double End)>(page.Blocks.Count);
-            foreach (var b in page.Blocks)
+            for (var i = 0; i < page.Blocks.Count; i++)
             {
+                var b = page.Blocks[i];
                 number = b.Type == BlockType.Numbered ? number + 1 : 0;
                 var start = Distance;
                 _at = new PdfBreak(spans.Count, 0, 0);
+                // A heading goes to the next page with what follows it, rather than end a page on its own.
+                if (HeadingFont(b) is not null) Ensure(KeepWithNext(page.Blocks, i));
                 WriteBlock(b, number);
                 spans.Add((start, Distance));
             }
@@ -307,6 +310,46 @@ public sealed class PdfExporter
                     g.Restore(state);
                 }
             }
+        }
+
+        /// <summary>The font of a heading-like block (title, subtitle, headings), or null for any other block.</summary>
+        private static XFont? HeadingFont(Block b) => b.Type switch
+        {
+            BlockType.Title => TitleBlock,
+            BlockType.Subtitle => Subtitle,
+            BlockType.Heading1 => H1,
+            BlockType.Heading2 => H2,
+            BlockType.Heading3 => H3,
+            _ => null,
+        };
+
+        /// <summary>Height of a heading's own lines and spacing, as <see cref="WriteBlock"/> lays it out.</summary>
+        private double HeadingHeight(Block b, XFont font)
+        {
+            var (factor, space) = b.Type switch
+            {
+                BlockType.Title => (1.2, 12.0),
+                BlockType.Subtitle => (1.3, 4.0),
+                BlockType.Heading1 => (1.25, 12.0),
+                BlockType.Heading2 => (1.25, 9.0),
+                _ => (1.25, 6.0),
+            };
+            return Math.Max(1, Wrap(b.Text, font, ContentW).Count()) * font.Height * factor + space;
+        }
+
+        /// <summary>
+        /// Room needed on this page to start the heading at <paramref name="index"/>: the heading, any headings right
+        /// under it, and the first two lines of what comes next (a few lines' worth for a drawing or picture).
+        /// </summary>
+        private double KeepWithNext(List<Block> blocks, int index)
+        {
+            var height = 0.0;
+            var i = index;
+            for (; i < blocks.Count && HeadingFont(blocks[i]) is { } font; i++) height += HeadingHeight(blocks[i], font);
+            if (i >= blocks.Count) return height;
+            var next = blocks[i];
+            var lines = next.IsText ? Math.Min(2, Math.Max(1, Wrap(next.Text, Body, ContentW).Count())) : 3;
+            return height + lines * Body.Height * 1.4;
         }
 
         /// <summary>The PDF page (index into this Quill page's PDF pages) and y for a content distance.</summary>
