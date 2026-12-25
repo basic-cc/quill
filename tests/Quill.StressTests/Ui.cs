@@ -203,6 +203,20 @@ public static class Ui
         WaitUntilClosed(run, dialog, "Save As");
     }
 
+    /// <summary>Picks the file at <paramref name="path"/> in an Open dialog.</summary>
+    public static void OpenFile(StressRun run, string path)
+    {
+        var dialog = WaitForDialog(run, "Open") ?? throw new StressFailure("The Open dialog didn't open.");
+        run.Log($"dialog: {dialog.Describe()}");
+        var name = dialog.FindFirstDescendant(cf => cf.ByAutomationId("1148").And(cf.ByControlType(ControlType.Edit)))
+                   ?? dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(e => e.SafeName().StartsWith("File name"))
+                   ?? throw new StressFailure("No file name box in the Open dialog.");
+        TypeInto(name, path);
+        QuillSession.Press(VirtualKeyShort.RETURN);
+        run.Log($"open file: {path}");
+        WaitUntilClosed(run, dialog, "Open");
+    }
+
     /// <summary>Picks <paramref name="folder"/> in a Select Folder dialog.</summary>
     public static void PickFolder(StressRun run, string folder)
     {

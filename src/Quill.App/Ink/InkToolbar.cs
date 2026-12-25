@@ -122,7 +122,9 @@ public sealed class InkToolbar : UserControl
         }
         else
         {
-            row.Children.Add(PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout()));
+            var add = PlainButton(IconPaths.Plus, "Add a drawing area, divider, image, PDF or Markdown", null, AddFlyout());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(add, "ToolbarAdd"); // for the UI stress tests
+            row.Children.Add(add);
             _undoButton = PlainButton(IconPaths.Undo, ToolShortcuts.Tip("Undo", "Ctrl+Z"), (_, _) => _undo.Undo());
             _redoButton = PlainButton(IconPaths.Redo, ToolShortcuts.Tip("Redo", "Ctrl+Y"), (_, _) => _undo.Redo());
             row.Children.Add(_undoButton);
@@ -733,6 +735,7 @@ public sealed class InkToolbar : UserControl
                 Background = selected ? Res("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Colors.Transparent),
                 BorderThickness = new Thickness(0), Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(8),
             };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, text); // it holds an icon and a label, which screen readers don't join up
             b.Click += (_, _) => { flyout.Hide(); action(); };
             panel.Children.Add(b);
         }
