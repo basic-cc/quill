@@ -557,6 +557,19 @@ public sealed class Scenarios(StressRun run)
         Thread.Sleep(500);
         if (Showing("NewButton")) throw new StressFailure("The sidebar is still showing after hiding it.");
         run.Screenshot($"sidebar-hidden-r{run.Round}");
+        // TEMP: more pages and a second folder for the wheel
+        {
+            var nbDir = Path.Combine(run.Session.DataDir, "My Notebook");
+            Directory.CreateDirectory(Path.Combine(nbDir, "Lectures"));
+            foreach (var (dir, t) in new[] { ("Quick Notes", "Heat engines"), ("Quick Notes", "Reading list for the history essay"), ("Lectures", "Week 1 Kinematics"), ("Lectures", "Week 2 Forces"), ("Lectures", "Week 3") })
+                File.WriteAllBytes(Path.Combine(nbDir, dir, t + ".quillnote"), Quill.Core.Storage.PageFile.Serialize(new Page { Title = t, SortOrder = 10, Blocks = { new Block { Type = BlockType.Paragraph, Text = "Text" } } }));
+            Thread.Sleep(3500);
+            Mouse.Position = new Point(6, 500);
+            for (var i = 0; i < 24; i++) { Mouse.Scroll(1); Thread.Sleep(330); }
+            run.Screenshot("wheel-a-start");
+            for (var i = 0; i < 20; i++) { Mouse.Scroll(-1); Thread.Sleep(450); if (i is 0 or 4 or 7 or 9 or 11) run.Screenshot($"wheel-b-{i:00}"); }
+            run.Screenshot("wheel-c-end");
+        }
         // With the sidebar hidden, the wheel at the far left edge flips to another page of the folder.
         if (titles.Count > 1)
         {
