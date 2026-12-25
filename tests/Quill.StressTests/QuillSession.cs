@@ -204,8 +204,26 @@ public sealed class QuillSession : IDisposable
         return nested?.AsWindow();
     }
 
-    public Rectangle PageArea =>
-        Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+    /// <summary>
+    /// Where the page is on screen. While Quill zooms, UI Automation can briefly report it above the window; a pen
+    /// stroke placed by that lands on the title bar and drags the window. So wait until it's below the title bar.
+    /// </summary>
+    public Rectangle PageArea
+    {
+        get
+        {
+            const int titleBar = 40;
+            var sw = Stopwatch.StartNew();
+            while (true)
+            {
+                var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+                var window = _window.BoundingRectangle;
+                if (area.Top >= window.Top + titleBar) return area;
+                if (sw.ElapsedMilliseconds > 3000) throw new StressFailure($"The page's position doesn't make sense: {area} in the window {window}.");
+                Thread.Sleep(100);
+            }
+        }
+    }
 
     /// <summary>The page's text blocks that are on screen, top to bottom.</summary>
     public List<AutomationElement> VisibleTextBlocks()

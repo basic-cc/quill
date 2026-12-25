@@ -22,7 +22,7 @@ run.PrepareData();
 
 run.Step("startup", () =>
 {
-    run.Launch();
+    // The step has already started Quill; starting it here too left a second copy running for the whole test.
     DumpTree(run.Session.Window, Path.Combine(options.Out, "ui-tree.txt"));
     run.Screenshot("startup");
 });
