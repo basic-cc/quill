@@ -1236,7 +1236,7 @@ public sealed class Scenarios(StressRun run)
     /// <summary>
     /// Page view under load: a long note in page view with fast typing, drawings, two pictures and an imported PDF,
     /// scrolling and zooming, then switching between Page and Pageless quickly, also while typing and writing.
-    /// Afterwards nothing may be lost, the file must say page view, and the sheets must be close to a PDF export's pages.
+    /// Afterwards nothing may be lost, the file must say page view, and the sheets must match a PDF export's pages.
     /// </summary>
     private void PageViewStress()
     {
@@ -1351,13 +1351,10 @@ public sealed class Scenarios(StressRun run)
         var exported = LibraryCheck.ReadPdf(file).Count;
         var labels = PageLabels();
         run.Log($"page view stress: the PDF has {exported} pages; labels {string.Join(", ", labels)}; page number at the end: {last}");
-        // Page view moves a block that doesn't fit on to the next sheet whole, where the PDF can split a paragraph, so
-        // the counts can differ a little; the sheets must be numbered in order, and the page number must agree.
-        if (labels.Count < 2 || !labels.SequenceEqual(Enumerable.Range(1, labels.Count).Select(n => $"Page {n}")))
-            throw new StressFailure($"Page view numbers its sheets: {string.Join(", ", labels)}.");
-        if (last != $"Page {labels.Count} out of {labels.Count}") throw new StressFailure($"Page view has {labels.Count} sheets, but the page number says \"{last}\".");
-        if (Math.Abs(labels.Count - exported) > Math.Max(2, exported / 3))
-            throw new StressFailure($"Page view has {labels.Count} sheets, far from the PDF's {exported} pages.");
+        // The sheets break where the PDF's pages do: numbered in order, as many as the PDF has, and the page number agrees.
+        if (!labels.SequenceEqual(Enumerable.Range(1, exported).Select(n => $"Page {n}")))
+            throw new StressFailure($"The PDF has {exported} pages, but page view numbers its sheets: {string.Join(", ", labels)}.");
+        if (last != $"Page {exported} out of {exported}") throw new StressFailure($"The PDF has {exported} pages, but the page number says \"{last}\" in page view.");
     }
 
     /// <summary>

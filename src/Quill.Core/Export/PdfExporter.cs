@@ -46,10 +46,40 @@ public sealed class PdfExporter
         {
             using var source = new PdfPageSource(_library);
             using var doc = NewDocument("");
-            var writer = new Writer(doc, _library, source, layoutOnly: true);
+            var writer = new Writer(doc, _library, source, layoutOnly: true) { NewPageBefore = SheetStarts(page, source) };
             writer.WritePage(page, Breadcrumb(page));
             return writer.Breaks;
         }
+    }
+
+    /// <summary>Settings key for the default layout of notes without their own: "page" or "pageless".</summary>
+    public const string PagedSetting = "page.layout";
+
+    /// <summary>The note is shown in page view: its own choice, or the default in Settings.</summary>
+    public bool IsPaged(Page page) => page.Paged ?? _library.Store.GetSetting(PagedSetting) == "page";
+
+    /// <summary>
+    /// Page view: the blocks that start a new PDF page. Like the sheets on screen, a block that would run from one page
+    /// onto the next starts the next one instead (with any headings right above it), unless it's taller than a page.
+    /// Empty for a pageless note, whose pages break wherever they fill up.
+    /// </summary>
+    private HashSet<int> SheetStarts(Page page, PdfPageSource source)
+    {
+        var starts = new HashSet<int>();
+        if (!IsPaged(page)) return starts;
+        // Each pass moves the first block that runs across a page on to the next page, and lays the rest out again.
+        for (var pass = 0; pass < page.Blocks.Count; pass++)
+        {
+            using var doc = NewDocument("");
+            var writer = new Writer(doc, _library, source, layoutOnly: true) { NewPageBefore = starts };
+            writer.WritePage(page, "");
+            var split = writer.Spans.FindIndex(sp => sp.Last > sp.First && !sp.AtTop && sp.Height <= Writer.PageContentHeight);
+            if (split < 0) break;
+            var at = split;
+            while (at > 0 && Writer.HeadingFont(page.Blocks[at - 1]) is not null && !writer.Spans[at - 1].AtTop) at--;
+            if (!starts.Add(at)) break;
+        }
+        return starts;
     }
 
     public void ExportSection(Section section, string file)
@@ -156,7 +186,7 @@ public sealed class PdfExporter
         var any = false;
         foreach (var (page, crumb) in pages)
         {
-            new Writer(doc, _library, source).WritePage(page, crumb);
+            new Writer(doc, _library, source) { NewPageBefore = SheetStarts(page, source) }.WritePage(page, crumb);
             any = true;
         }
         if (!any) new Writer(doc, _library, source).WritePage(new Page { Title = title }, "");
@@ -193,6 +223,14 @@ public sealed class PdfExporter
         private PdfBreak _at = new(-1, 0, 0);
         /// <summary>Where each PDF page after the first starts.</summary>
         public List<PdfBreak> Breaks { get; } = new();
+
+        /// <summary>Page view: blocks (by index) that start a new PDF page.</summary>
+        public HashSet<int> NewPageBefore { get; init; } = new();
+
+        /// <summary>Each block's first and last PDF page, whether it started at the top of one, and its height.</summary>
+        public List<(int First, int Last, bool AtTop, double Height)> Spans { get; } = new();
+
+        public const double PageContentHeight = PageH - 2 * Margin;
 
         // Ink over text is placed by "distance": how far down the page's content we are, not counting the unused
         // space left at the bottom of a PDF page before a break. Each PDF page records the distance at its top.
@@ -265,9 +303,14 @@ public sealed class PdfExporter
                 number = b.Type == BlockType.Numbered ? number + 1 : 0;
                 var start = Distance;
                 _at = new PdfBreak(spans.Count, 0, 0);
+                if (NewPageBefore.Contains(i) && _y > Margin + 1) NewPage();
                 // A heading goes to the next page with what follows it, rather than end a page on its own.
                 if (HeadingFont(b) is not null) Ensure(KeepWithNext(page.Blocks, i));
+                var firstPage = _pages.Count - 1;
+                var atTop = _y <= Margin + 1;
+                start = Distance;
                 WriteBlock(b, number);
+                Spans.Add((firstPage, _pages.Count - 1, atTop, Distance - start));
                 spans.Add((start, Distance));
             }
             _g?.Dispose();
@@ -313,7 +356,7 @@ public sealed class PdfExporter
         }
 
         /// <summary>The font of a heading-like block (title, subtitle, headings), or null for any other block.</summary>
-        private static XFont? HeadingFont(Block b) => b.Type switch
+        internal static XFont? HeadingFont(Block b) => b.Type switch
         {
             BlockType.Title => TitleBlock,
             BlockType.Subtitle => Subtitle,

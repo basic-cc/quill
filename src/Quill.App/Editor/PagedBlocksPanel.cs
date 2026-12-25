@@ -35,6 +35,24 @@ public sealed class PagedBlocksPanel : Panel
     }
     private double _originY;
 
+    /// <summary>
+    /// Blocks that start a sheet, from the PDF export's layout (<see cref="Quill.Core.Export.PdfExporter.PageBreaks"/>),
+    /// so the sheets and the PDF's pages break in the same places. A block that still doesn't fit on screen moves on too.
+    /// Null until that layout is known.
+    /// </summary>
+    public IReadOnlySet<UIElement>? SheetStarts
+    {
+        get => _sheetStarts;
+        set
+        {
+            if (_sheetStarts is null && value is null) return;
+            if (_sheetStarts is not null && value is not null && _sheetStarts.SetEquals(value)) return;
+            _sheetStarts = value;
+            if (_paged) InvalidateMeasure();
+        }
+    }
+    private IReadOnlySet<UIElement>? _sheetStarts;
+
     /// <summary>Blocks that move to the next sheet together with the start of the block after them (headings).</summary>
     public Func<UIElement, bool>? KeepsWithNext { get; set; }
 
@@ -106,9 +124,11 @@ public sealed class PagedBlocksPanel : Panel
             var need = h;
             if (i + 1 < n && KeepsWithNext?.Invoke(Children[i]) == true)
                 need += Math.Min(Children[i + 1].DesiredSize.Height, 60); // the heading and the start of what follows
-            // Doesn't fit in what's left: on to the next sheet, unless nothing is on this one yet (the first sheet has
-            // the title on it, so even its first block can move on).
-            if (at + need > pageBottom + 0.5 && (onPage > 0 || at > pageTop + 0.5))
+            // Starts a page in the PDF, or doesn't fit in what's left: on to the next sheet, unless nothing is on this
+            // one yet (the first sheet has the title on it, so even its first block can move on).
+            var starts = _sheetStarts?.Contains(Children[i]) == true;
+            if (_sheetStarts is not null) need = h; // headings: the PDF's layout already keeps them with what follows
+            if ((starts || at + need > pageBottom + 0.5) && (onPage > 0 || at > pageTop + 0.5))
             {
                 pages.Add((pageTop, pageBottom));
                 pageTop = pageBottom + SheetInterval;

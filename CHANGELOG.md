@@ -5,7 +5,8 @@ so write entries for people using Quill: one `## date · title` heading per chan
 
 ## 2026-12-25 · Page view
 - A note can now sit on separate sheets of paper, like Google Docs, numbered at the bottom with gaps between them. Something that doesn't fit at the bottom of a sheet moves to the top of the next one. Pageless, one continuous canvas, is still the default.
-- Pen strokes stay on one sheet: a stroke stops at the bottom of its sheet, and a drawing area doesn't grow past it.
+- Pen strokes stay on one sheet: a stroke stops at the bottom of its sheet, and a drawing area doesn't grow past it. A drawing taller than a sheet is cut into one drawing area per sheet (Ctrl+Z puts it back whole).
+- A PDF export of a note in page view starts its pages where the sheets do.
 - Pick it for one note from its **…** menu in the sidebar (**Switch to paged (This document only)**), or for every note in **Settings → General → Page layout**.
 - In a PDF export, a heading no longer ends a page on its own: it moves to the next page with the text below it. The page dividers follow.
 
