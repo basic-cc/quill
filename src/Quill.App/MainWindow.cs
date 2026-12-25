@@ -897,12 +897,8 @@ public sealed class MainWindow : Window
             },
             new("Flip through your notes", "Hide the sidebar, point at the left edge and scroll. With a finger, drag up or down the edge.", TourScenes.Flip)
             {
-                Enter = () =>
-                {
-                    ShowPage();
-                    SetSidebarOpen(false, remember: false);
-                    DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, PeekPages); // the real thing, for a moment
-                },
+                Enter = () => { ShowPage(); SetSidebarOpen(false, remember: false); },
+                Hold = PeekPages, // the real wheel, or the sidebar if that's what shows there
                 Target = to => TourOverlay.BoundsOf(_edgeStrip, to),
                 Gap = 280, // clear of the page wheel
             },

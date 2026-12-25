@@ -24,6 +24,8 @@ public sealed record TourStep(string Title, string Text, Func<TourScene> Scene)
     public (string Key, string Meaning)[] Keys { get; init; } = Array.Empty<(string, string)>();
     /// <summary>Gets the window ready: opens the page, shows or hides the sidebar.</summary>
     public Action Enter { get; init; } = () => { };
+    /// <summary>Runs about every second while the step shows, to keep something open that would close by itself.</summary>
+    public Action Hold { get; init; } = () => { };
     /// <summary>The part of the window it's about, relative to the element given; null when that isn't showing.</summary>
     public Func<UIElement, Rect?> Target { get; init; } = _ => null;
     /// <summary>Space between that part and the card.</summary>
@@ -50,7 +52,7 @@ public sealed class TourOverlay : Grid
     private readonly TextBlock _nextLabel;
     private int _index = -1;
     private TourScene? _scene;
-    private TimeSpan _now, _sceneFrom, _glideFrom, _lookedAt;
+    private TimeSpan _now, _sceneFrom, _glideFrom, _lookedAt, _heldAt;
     /// <summary>The ring and the card's corner: where they glide from, where to, and where they are.</summary>
     private Place _from, _to, _at;
     private Box? _target;
@@ -175,6 +177,7 @@ public sealed class TourOverlay : Grid
         _index = index;
         var step = _steps[index];
         step.Enter();
+        _heldAt = _now;
 
         _words.Children.Clear();
         _words.Children.Add(new TextBlock { Text = step.Title, FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Palette.TextPrimary });
@@ -353,6 +356,11 @@ public sealed class TourOverlay : Grid
         if ((_now - _lookedAt).TotalMilliseconds > 150)
         {
             _lookedAt = _now;
+            if ((_now - _heldAt).TotalMilliseconds > 700)
+            {
+                _heldAt = _now;
+                _steps[_index].Hold();
+            }
             var target = FindTarget();
             if (Moved(target, _target)) Aim(_animate);
         }
