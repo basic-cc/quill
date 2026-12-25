@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -336,7 +337,7 @@ public static class Ui
         var s = run.Session;
         for (var i = 0; i < 6; i++)
         {
-            var dialog = s.FindDialog("Open", "Save As", "Select Folder", "Save", "Insert", "Select an app");
+            var dialog = s.FindDialog("Open", "Save As", "Select Folder", "Save", "Insert");
             if (dialog is null) break;
             // A message on top of it ("File not found") has to go first.
             while (dialog.FindFirstChild(cf => cf.ByControlType(ControlType.Window)) is { } message) dialog = message.AsWindow();
@@ -345,6 +346,13 @@ public static class Ui
             if (cancel is not null) Invoke(cancel);
             else { dialog.Focus(); QuillSession.Press(VirtualKeyShort.ESCAPE); }
             Thread.Sleep(400);
+        }
+        // "Select an app to open this file" (mashed keys can press a page's Open file location button). Its window has no
+        // title to find it by.
+        foreach (var p in Process.GetProcessesByName("OpenWith"))
+        {
+            run.Log("closing Windows' app picker");
+            try { p.Kill(); } catch { /* already gone */ }
         }
         // Quill's own dialogs (rename, Markdown options, restore...) have a Cancel button. Never "Close": that's
         // also the window's own close button.
