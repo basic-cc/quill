@@ -45,7 +45,8 @@ public sealed class ScrollOver(StressRun run)
         Rectangle Marked() => run.Session.VisibleTextBlocks().First(b => Ui.GetText(b) == name).BoundingRectangle;
         Rectangle More() => run.Session.WaitFor(cf => cf.ByAutomationId("InkMore"), TimeSpan.FromSeconds(10), "the drawing area's More button").BoundingRectangle;
         Place("plain text", 50, () => { var r = run.Session.VisibleTextBlocks()[2].BoundingRectangle; return new Point(r.Left + 100, r.Top + r.Height / 2); });
-        Place("writing over text", 50, () => { var r = Marked(); return new Point(r.Left + 100, r.Top + r.Height / 2); });
+        Place("writing over text", 50, () => { var r = Marked(); return new Point(r.Left + 330, // beside the ink: a finger on it selects it
+            r.Top + r.Height / 2); });
         Place("edge of the writing over text", 50, () => { var r = Marked(); return new Point(r.Left + 100, r.Top + 1); });
         Place("blank part of a drawing area", 100, () => { var r = More(); return new Point(r.Left - 250, r.Top - 20); });
         Place("ink in a drawing area", 100, () => { var r = More(); return new Point(r.Left - 520, r.Top - 60); });
@@ -62,6 +63,7 @@ public sealed class ScrollOver(StressRun run)
             Thread.Sleep(700);
             var moved = Position() - before;
             run.Log($"scroll over {place}, {how}: {before:0.0}% moved {moved:0.0} at {p}");
+            Console.WriteLine($"  {place}, {how}: moved {moved:0.0}%");
             if (Math.Abs(moved) < 1) _stuck.Add($"{place}, {how}");
         }
         Point Go()

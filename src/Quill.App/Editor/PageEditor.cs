@@ -61,7 +61,9 @@ public sealed class PageEditor : Grid, IBlockHost
     private int _strokePage = -1;
     private double _strokeTop, _strokeEnd, _strokeShift;
     private bool _paged;
-    private Brush? _pagelessBackground;
+    // See-through but not null: the wheel, a touchpad or a finger only reaches the page where it has a background, and
+    // drawing areas and blank space have nothing else there to take them.
+    private readonly Brush _pagelessBackground = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     private readonly BlockStack _blocksPanel;
     /// <summary>Never shown: measures the title's text (see <see cref="FitTitleWidth"/>).</summary>
     private readonly TextBlock _titleSizer = new() { FontSize = TitleFontSize, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
@@ -348,7 +350,7 @@ public sealed class PageEditor : Grid, IBlockHost
             MaxZoomFactor = MaxZoom,
         };
         AutomationProperties.SetAutomationId(_scroll, "PageScroll");
-        _pagelessBackground = _scroll.Background;
+        _scroll.Background = _pagelessBackground;
         _scroll.ViewChanged += (_, e) =>
         {
             PageInfoChanged?.Invoke();
