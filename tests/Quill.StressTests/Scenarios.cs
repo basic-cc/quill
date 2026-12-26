@@ -976,6 +976,7 @@ public sealed class Scenarios(StressRun run)
             void OnWheel(string what, params Action[] tries)
             {
                 var from = Title();
+                var moves = new List<string>();
                 foreach (var attempt in tries)
                 {
                     Mouse.Position = new Point(Math.Max(window.Left, 0) + 45, middle);
@@ -983,15 +984,12 @@ public sealed class Scenarios(StressRun run)
                     Thread.Sleep(600);
                     var start = Mouse.Position;
                     attempt();
-                    var end = Mouse.Position;
+                    moves.Add($"{start.X},{start.Y} to {Mouse.Position.X},{Mouse.Position.Y}");
                     Thread.Sleep(700);
-                    var moved = $"wheel {what}: mouse {start.X},{start.Y} to {end.X},{end.Y}, \"{from}\" to \"{Title()}\"";
-                    run.Log(moved);
-                    Console.WriteLine("  " + moved); // a drag that fails now and then is hard to explain without it
                     run.Screenshot($"wheel-{what}-r{run.Round}");
                     if (Title() != from) return;
                 }
-                throw new StressFailure($"The page wheel didn't change the page on a {what}.");
+                throw new StressFailure($"The page wheel didn't change the page on a {what} from \"{from}\" (mouse {string.Join(", then ", moves)}).");
             }
             void ClickAt(int dy)
             {
@@ -1002,6 +1000,7 @@ public sealed class Scenarios(StressRun run)
             }
             OnWheel("click", () => ClickAt(110), () => ClickAt(-110));
             OnWheel("drag", () => Ui.DragBy(-200), () => Ui.DragBy(200));
+            OnWheel("quick drag", () => Ui.Flick(-250), () => Ui.Flick(250));
             PenBarOnTheLeft("wheel");
         }
         ToggleSidebar();

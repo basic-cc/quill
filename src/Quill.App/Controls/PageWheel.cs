@@ -164,6 +164,7 @@ public sealed class PageWheel : Canvas
     private void OnReleased(object sender, PointerRoutedEventArgs e)
     {
         if (_press is null) return;
+        OnMoved(sender, e); // a quick drag while this thread was busy can end without a move of its own
         var chosen = _dragging ? null : _press?.Slice;
         e.Handled = true;
         EndPress();
