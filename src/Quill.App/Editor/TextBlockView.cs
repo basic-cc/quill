@@ -1180,19 +1180,33 @@ public sealed class TextBlockView : Grid, IBlockView
         _mathPanel.PointerEntered += (_, _) => ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
         _mathPanel.PointerExited += (_, _) => ProtectedCursor = null;
         _content.Children.Add(_mathPanel);
-
-        _mathTimer = DispatcherQueue.CreateTimer();
-        _mathTimer.Interval = TimeSpan.FromMilliseconds(180);
-        _mathTimer.IsRepeating = false;
-        _mathTimer.Tick += (_, _) => _ = RenderMathAsync();
     }
 
     private void QueueMathRender(bool immediate = false)
     {
+        if (_mathPanel is null) return;
+        StopMathTimer();
+        if (immediate) { _ = RenderMathAsync(); return; }
+        _mathTimer = DispatcherQueue.CreateTimer();
+        _mathTimer.Interval = TimeSpan.FromMilliseconds(180);
+        _mathTimer.IsRepeating = false;
+        _mathTimer.Tick += OnMathTimer;
+        _mathTimer.Start();
+    }
+
+    private void OnMathTimer(DispatcherQueueTimer sender, object e)
+    {
+        StopMathTimer();
+        _ = RenderMathAsync();
+    }
+
+    /// <summary>Lets go of the timer too: the block and a timer holding each other would stay in memory for good.</summary>
+    private void StopMathTimer()
+    {
         if (_mathTimer is null) return;
         _mathTimer.Stop();
-        if (immediate) _ = RenderMathAsync();
-        else _mathTimer.Start();
+        _mathTimer.Tick -= OnMathTimer;
+        _mathTimer = null;
     }
 
     private bool IsEditingMath => _box.FocusState != FocusState.Unfocused;

@@ -21,13 +21,17 @@ internal sealed class SmoothCaret
     private const int BlinkMs = 530;
     private static readonly Windows.UI.ViewManagement.UISettings MotionSettings = new();
 
+    // One timer for every caret, as only one shows at a time. A timer of its own kept a caret, and with it the whole text
+    // block, in memory for good: the garbage collector can't see that nothing but the two of them hold each other.
+    private static DispatcherQueueTimer? _blink;
+    private static SmoothCaret? _blinking;
+
     private readonly RichEditBox _box;
     private readonly Func<double> _fontSize;
     private readonly Canvas _layer = new() { IsHitTestVisible = false };
     private readonly Rectangle _bar = new() { Visibility = Visibility.Collapsed };
     private readonly CaretGlide _glide = new();
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    private DispatcherQueueTimer? _blink;
     private bool _rendering;
     private bool _active;
     private bool _queued;
@@ -170,8 +174,9 @@ internal sealed class SmoothCaret
         {
             _blink = _box.DispatcherQueue.CreateTimer();
             _blink.IsRepeating = true;
-            _blink.Tick += (_, _) => _bar.Opacity = _bar.Opacity > 0.5 ? 0 : 1;
+            _blink.Tick += (_, _) => { if (_blinking is { } caret) caret._bar.Opacity = caret._bar.Opacity > 0.5 ? 0 : 1; };
         }
+        _blinking = this;
         _blink.Stop();
         _blink.Interval = TimeSpan.FromMilliseconds(BlinkMs);
         _blink.Start();
@@ -180,7 +185,11 @@ internal sealed class SmoothCaret
     private void Hide()
     {
         _bar.Visibility = Visibility.Collapsed;
-        _blink?.Stop();
+        if (_blinking == this)
+        {
+            _blinking = null;
+            _blink?.Stop();
+        }
         if (_rendering)
         {
             CompositionTarget.Rendering -= OnFrame;
