@@ -7,6 +7,7 @@ internal static partial class Native
 {
     // ------------------------------------------------------------------ synthetic pointer (pen) input, Windows 10 1809+
 
+    public const int PT_TOUCH = 2;
     public const int PT_PEN = 3;
     public const int POINTER_FEEDBACK_DEFAULT = 1;
 
