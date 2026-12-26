@@ -6,19 +6,27 @@ using Microsoft.UI.Xaml.Controls;
 namespace Quill.App.Editor;
 
 /// <summary>
-/// The page's title and date at the top left, at the start of the formatting bar's row, for people who don't want them
-/// on the page (Settings → General). Being in that row, it never covers the page, however far that is zoomed in.
+/// The page's title and date at the top left, for people who don't want them on the page (Settings → General): at the
+/// start of the formatting bar's row, or on a line of their own above the tools when there isn't room beside them.
+/// Being in that row, it never covers the page, however far that is zoomed in.
 /// </summary>
 public sealed class CornerHeader : Grid
 {
-    private const double LeftGap = 40, TopGap = 24, RightGap = 8, Narrowest = 180, Widest = 320, ButtonWidth = 28;
+    /// <summary>Beside the tools it's never narrower than the longest date (a Wednesday in September).</summary>
+    private const double Narrowest = 250, Widest = 320;
+    private const double LeftGap = 40, RightGap = 24, TopGap = 24, ButtonWidth = 28;
+    /// <summary>On its own line: the space above it, between title and date, and the widest a title gets.</summary>
+    private const double LineTopGap = 8, LineSpacing = 12, LineWidest = 480;
 
     /// <summary>How tall the formatting bar's row has to be to hold the header and the space above it.</summary>
     public const double RowHeight = 64;
 
+    /// <summary>How much of the top of the row the header takes when it's on its own line.</summary>
+    private const double LineHeight = 36;
+
     private readonly TextBlock _name;
     private readonly TextBlock _date;
-    private readonly StackPanel _titleRow;
+    private readonly StackPanel _titleRow, _texts;
     private bool _editing;
 
     /// <summary>For renaming. Hidden until then: a read-only text box can't shorten a long title with "…".</summary>
@@ -38,7 +46,12 @@ public sealed class CornerHeader : Grid
             TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
         };
         AutomationProperties.SetAccessibilityView(_name, AccessibilityView.Raw); // the text box says the same
-        _date = new TextBlock { FontSize = 11, Foreground = Palette.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis };
+        _date = new TextBlock
+        {
+            FontSize = 11, Foreground = Palette.TextSecondary,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(_date, "CornerDate");
 
         editButton.Width = ButtonWidth;
         editButton.Height = 20;
@@ -56,7 +69,8 @@ public sealed class CornerHeader : Grid
         TitleBox.Resources["TextControlBorderBrushFocused"] = Palette.Get("ControlStrongStrokeColorDefaultBrush");
 
         Children.Add(TitleBox);
-        Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _titleRow, _date } });
+        _texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _titleRow, _date } };
+        Children.Add(_texts);
     }
 
     public void SetTitle(string title)
@@ -86,17 +100,25 @@ public sealed class CornerHeader : Grid
     private void PlaceButton() => _titleRow.Margin = new Thickness(_editing ? TitleBox.Width - 4 : 0, 0, 0, 0);
 
     /// <summary>
-    /// Fits the header beside the formatting tools, which are <paramref name="tools"/> wide and centred in
-    /// <paramref name="row"/>. Returns how much of the row's left end it takes, the same for every title, so the tools
-    /// stay still from one page to the next.
+    /// Fits the header around the formatting tools, which are <paramref name="tools"/> wide and centred in
+    /// <paramref name="row"/>: beside them, or on a line above them when that would cut it short. Returns what the tools
+    /// have to leave free, at the row's left end or above them. It's the same for every title, so the tools stay still
+    /// from one page to the next.
     /// </summary>
-    public double FitBeside(double tools, double row)
+    public (double Left, double Above) FitAround(double tools, double row)
     {
-        var width = Math.Clamp(row - tools - LeftGap - RightGap, Narrowest, Widest);
-        _name.MaxWidth = width - ButtonWidth - 2;
-        _date.MaxWidth = width;
-        TitleBox.Width = width - ButtonWidth;
+        var beside = row - tools - LeftGap - RightGap;
+        var ownLine = beside < Narrowest;
+        _texts.Orientation = ownLine ? Orientation.Horizontal : Orientation.Vertical;
+        _texts.Spacing = ownLine ? LineSpacing : 0;
+        Margin = new Thickness(LeftGap, ownLine ? LineTopGap : TopGap, 0, 0);
+
+        var width = ownLine ? Math.Max(0, row - LeftGap - RightGap) : Math.Min(beside, Widest);
+        _date.MaxWidth = ownLine ? Math.Min(Narrowest, width / 2) : width;
+        var title = ownLine ? Math.Min(LineWidest, width - _date.MaxWidth - LineSpacing) : width;
+        _name.MaxWidth = Math.Max(0, title - ButtonWidth - 2);
+        TitleBox.Width = Math.Max(0, Math.Min(width, Widest) - ButtonWidth);
         PlaceButton();
-        return LeftGap + width + RightGap;
+        return ownLine ? (0, LineHeight) : (LeftGap + width + RightGap, 0);
     }
 }

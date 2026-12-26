@@ -762,7 +762,11 @@ public sealed class Scenarios(StressRun run)
         void Expect(bool corner, string when)
         {
             if (InCorner() != corner) throw new StressFailure($"{when}, the title is at {TitleBox()}, which isn't {(corner ? "the top left corner" : "on the page")}.");
-            if (corner && TitleBox().Right > Style().Left) throw new StressFailure($"{when}, the title {TitleBox()} is under the formatting bar's buttons {Style()}.");
+            if (!corner) return;
+            // Beside the formatting bar's buttons or above them, and the date too, but never touching.
+            var style = Style();
+            foreach (var (what, at) in new[] { ("title", TitleBox()), ("date", run.Session.WaitFor(cf => cf.ByAutomationId("CornerDate"), wait, "the date in the corner").BoundingRectangle) })
+                if (at.Right > style.Left && at.Bottom > style.Top) throw new StressFailure($"{when}, the {what} {at} runs into the formatting bar's buttons {style}.");
         }
         void Default(bool corner)
         {
@@ -836,11 +840,12 @@ public sealed class Scenarios(StressRun run)
         frame.SetWindowVisualState(WindowVisualState.Normal);
         Thread.Sleep(600);
         var size = window.BoundingRectangle.Size;
-        foreach (var width in new[] { 1200, 900 })
+        foreach (var width in new[] { 1800, 1650, 1500, 1400, 1300, 1200, 1050, 900, 700 })
         {
             window.Patterns.Transform.Pattern.Resize(width, size.Height);
             Thread.Sleep(800);
             run.Screenshot($"title-in-corner-{width}-r{run.Round}");
+            run.Log($"window {width} wide: title {TitleBox()}, formatting bar from {Style()}");
             Expect(true, $"In a window {width} wide");
         }
         window.Patterns.Transform.Pattern.Resize(size.Width, size.Height);

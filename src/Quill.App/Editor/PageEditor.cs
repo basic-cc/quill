@@ -1256,9 +1256,12 @@ public sealed class PageEditor : Grid, IBlockHost
         }
     }
 
-    /// <summary>Gives the header at the top left its room, moving the formatting tools over when the window is narrow.</summary>
-    private void FitCornerHeader() =>
-        _formatBar.SetReserved(HeaderInCorner ? _corner.FitBeside(_formatBar.ToolsWidth, ActualWidth - Padding.Left) : 0);
+    /// <summary>Gives the header at the top left its room, moving the formatting tools over, or below it when the window is narrow.</summary>
+    private void FitCornerHeader()
+    {
+        var (left, above) = HeaderInCorner ? _corner.FitAround(_formatBar.ToolsWidth, ActualWidth - Padding.Left) : (0, 0);
+        _formatBar.SetReserved(left, above);
+    }
 
     public void MarkDirty()
     {

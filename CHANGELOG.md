@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-25 · v1.2.1
+- **Title in the corner:** the title and date no longer run into the formatting bar. When there isn't room beside it, they get a line of their own above it.
+
 ## 2026-12-25 · v1.2.0
 - **Floating sidebar:** point at the sidebar and click its arrow to open your notebooks across the whole window, with a picture of every page. Press Esc to go back.
 - **Page wheel:** with the sidebar hidden, point near the left edge and scroll to flip through your pages. It turns smoothly, and only the page you stop on opens. Settings can show the sidebar there instead.
