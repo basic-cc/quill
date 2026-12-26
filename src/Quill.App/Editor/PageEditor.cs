@@ -1263,7 +1263,7 @@ public sealed class PageEditor : Grid, IBlockHost
     public void MarkDirty()
     {
         _areaVersion++;
-        if (_loading || _page is null) return;
+        if (_loading || _batching || _page is null) return;
         _dirty = true;
         _saveTimer.Stop();
         _saveTimer.Start();
@@ -2285,6 +2285,7 @@ public sealed class PageEditor : Grid, IBlockHost
         try { change(); }
         finally { _batching = false; }
         Renumber();
+        MarkDirty();
     }
 
     private void RemoveBlock(IBlockView view)
@@ -2348,7 +2349,8 @@ public sealed class PageEditor : Grid, IBlockHost
         var end = Math.Clamp(selectionEnd, caret, text.Length);
         var afterSpans = Quill.Core.Text.RichText.Slice(b.Spans, end, text.Length);
         var after = text[end..];
-        view.SetText(text[..caret], Quill.Core.Text.RichText.Slice(b.Spans, 0, caret));
+        // Enter at the end of the text, as when typing on, leaves this block as it is.
+        if (caret < text.Length) view.SetText(text[..caret], Quill.Core.Text.RichText.Slice(b.Spans, 0, caret));
         var t = b.Type;
         var next = new Block
         {

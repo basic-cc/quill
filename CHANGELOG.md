@@ -17,7 +17,7 @@ so write entries for people using Quill: one `## date · title` heading per chan
 - **Toolbar:** it stays open while you write, its ⋯ menu is shorter, and the write-over-text button is orange while it's on. To convert or delete ink, select it first. Press `?` or F1 for keyboard shortcuts.
 - **Settings** is shorter. To put the Home widgets back in place, choose **Reset layout** in any widget's ⋯ menu.
 - **Markdown exports** keep what you wrote over text, as separate pictures below it.
-- **Smaller and faster:** Quill takes up about a quarter less disk space and opens sooner, and long pages scroll more smoothly.
+- **Smaller and faster:** Quill takes up about a quarter less disk space and opens sooner, and long pages scroll more smoothly. It also keeps up with very fast typing and no longer slows down the longer it stays open.
 - **Backups:** they were empty if your backup folder has your notes folder inside it. If you chose one like that, press **Back up now** once. A damaged backup is now refused before any of your notes change.
 - **Safer notes:** if another app has a page locked, your changes are kept as a separate page called "(unsaved changes)". A damaged page no longer stops Quill from opening, and pages that went missing while being renamed come back.
 - **Fixes:** crashes when writing with the pen, typing fast and closing Quill, a freeze when deleting a blank line below a drawing, undo changing the wrong lines, and coloured text turning plain when you switch between light and dark.
