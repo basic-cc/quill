@@ -64,7 +64,7 @@ internal static class KeepDrawing
             _turns++; _ms += turn.Elapsed.TotalMilliseconds;
             if (Since.ElapsedMilliseconds > 2000)
             {
-                App.Log($"KEEP {_turns} turns {_ms:0} ms, {_timers} timers, {_posts} posted, {_waits} waits, {_full} full");
+                App.Log($"KEEP {Editor.TextBlockView.Live} views alive, heap {GC.GetTotalMemory(false) >> 20} MB, gc {GC.CollectionCount(0)}/{GC.CollectionCount(2)} paused {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, {_turns} turns {_ms:0} ms, {_timers} timers, {_posts} posted, {_waits} waits, {_full} full");
                 (_turns, _timers, _posts, _full, _waits, _ms) = (0, 0, 0, 0, 0, 0);
                 Since.Restart();
             }
