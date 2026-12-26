@@ -3,8 +3,8 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
-## 2026-12-26 · Scrolling over drawing areas
-- The mouse wheel, touchpad and a finger scroll the page again when they're over a drawing area or blank space.
+## 2026-12-26 · v1.2.2
+- **Scrolling:** the mouse wheel, touchpad and a finger scroll the page again when they're over a drawing area or blank space.
 
 ## 2026-12-25 · v1.2.1
 - **Title in the corner:** the title and date no longer run into the formatting bar. When there isn't room beside it, they get a line of their own above it.
