@@ -61,7 +61,6 @@ public sealed class App : Application, IXamlMetadataProvider
         Library.Store.Delete = Services.ShellFiles.MoveToRecycleBin;
         Library.Store.PreviewError = ex => Log("Page preview not drawn: " + ex.GetType().Name + ": " + ex.Message);
 
-        Services.KeepDrawing.Start();
         Window = new MainWindow();
         try { Window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Quill.ico")); }
         catch (Exception ex) { Log("Couldn't set window icon: " + ex.Message); }

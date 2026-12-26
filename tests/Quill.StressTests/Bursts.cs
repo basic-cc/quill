@@ -49,7 +49,6 @@ public sealed class Bursts(StressRun run)
         {
             if (_behind) { run.Close(); run.Launch(); _behind = false; } // so one burst's backlog doesn't fail the next
             _lastKeys.Clear();
-            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
             string result;
             long? behind;
             try

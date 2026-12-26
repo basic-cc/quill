@@ -80,8 +80,6 @@ public sealed record FormatState(
 public sealed class TextBlockView : Grid, IBlockView
 {
     private const int BoldWeight = 700;
-    public static int Live; // TEMPORARY
-    ~TextBlockView() => Interlocked.Decrement(ref Live);
     private static readonly FontFamily TextFont = new("Segoe UI Variable Text, Segoe UI");
     private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas");
 
@@ -128,7 +126,6 @@ public sealed class TextBlockView : Grid, IBlockView
     {
         Block = block;
         _host = host;
-        Interlocked.Increment(ref Live);
         if (block.Text.Contains('\r')) block.Text = block.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         block.Spans = RichText.Normalize(block.Spans, block.Text.Length);
 
