@@ -233,6 +233,9 @@ button.btn{border:0;font-size:inherit;cursor:pointer}
 .rel .head{margin-bottom:0}
 .rel .head a{color:var(--bink)}
 .rel .facts{margin-top:clamp(24px,3vw,36px)}
+.rel h3{margin:clamp(24px,3vw,36px) 0 0;font-size:20px}
+.rel h3+.facts{margin-top:14px}
+.rel h3[hidden]{display:none}
 .rel .facts div{font-size:16px}
 .rel .facts{grid-template-columns:repeat(3,minmax(0,1fr))}
 .rel .facts[hidden],.dl small[hidden]{display:none}
@@ -628,10 +631,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
 <section class="band rel" id="release">
   <div class="wrap">
     <div class="head">
-      <h2 id="relname">Quill 1.2 is out.</h2>
-      <p><span id="reldate"></span>The <a id="rellink" href="https://github.com/basic-cc/quill/releases/latest">full notes are on GitHub</a>.</p>
+      <h2 id="relname">Quill 1.2.1 is out.</h2>
+      <p><span id="reldate"></span><span id="relfix">Quill 1.2.1 fixes the page title running into the formatting bar when it's shown in the top left corner. </span>The <a id="rellink" href="https://github.com/basic-cc/quill/releases/latest">full notes are on GitHub</a>.</p>
     </div>
-    <div class="facts" id="relfacts" data-version="1.2.0">
+    <h3 id="relwhat">New in 1.2</h3>
+    <div class="facts" id="relfacts" data-version="1.2.1">
       <div><b>Floating sidebar</b>Open your notebooks across the whole window, with a picture of every page.</div>
       <div><b>Page wheel</b>With the sidebar hidden, point at the left edge and scroll to flip through your pages.</div>
       <div><b>More for PDFs</b>Export only the pages you pick, with your writing on them.</div>
@@ -947,6 +951,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     return (withText.length ? withText : bullets).slice(0, 6);
   };
 
+  // 1.2.0 is called 1.2.
+  const short = version => version.replace(/^(\d+\.\d+)\.0$/, '$1');
+  const versionOf = release => release.tag_name.replace(/^v/, '');
+  const compare = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+
   const card = ({ title, text }) => {
     const div = document.createElement('div');
     if (title) div.append(Object.assign(document.createElement('b'), { textContent: title }));
@@ -954,18 +963,25 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
     return div;
   };
 
-  fetch('https://api.github.com/repos/basic-cc/quill/releases/latest')
+  fetch('https://api.github.com/repos/basic-cc/quill/releases?per_page=30')
     .then(response => response.ok ? response.json() : Promise.reject(new Error(`GitHub answered with error ${response.status}`)))
-    .then(release => {
-      const version = release.tag_name.replace(/^v/, '');
-      if (version.localeCompare($('relfacts').dataset.version, 'en', { numeric: true }) < 0) return; // the page is ahead of GitHub while a release is being built
-      const cards = highlights(release.body ?? '').map(card);
-      $('relname').textContent = `Quill ${version.replace(/^(\d+\.\d+)\.0$/, '$1')} is out.`;
-      $('reldate').textContent = `Released ${new Date(release.published_at).toLocaleDateString('en-US', { dateStyle: 'long' })}. `;
-      $('rellink').href = release.html_url;
-      $('relfacts').replaceChildren(...cards);
-      $('relfacts').hidden = !cards.length;
-      $('dlversion').textContent = `Latest version: ${version}`;
+    .then(all => {
+      const releases = all.filter(r => !r.draft && !r.prerelease).sort((a, b) => compare(versionOf(b), versionOf(a)));
+      const newest = releases[0];
+      if (!newest || compare(versionOf(newest), $('relfacts').dataset.version) < 0) return; // the page is ahead of GitHub while a release is being built
+      // A small release with a fix or two says what it fixes in a sentence, above what the last bigger one brought.
+      const noted = releases.map(release => ({ release, cards: highlights(release.body ?? '') }));
+      const { release: bigger, cards } = noted.find(n => n.cards.length >= 3) ?? noted[0];
+      const small = bigger !== newest;
+      $('relname').textContent = `Quill ${short(versionOf(newest))} is out.`;
+      $('reldate').textContent = `Released ${new Date(newest.published_at).toLocaleDateString('en-US', { dateStyle: 'long' })}. `;
+      const intro = small ? firstSentence((newest.body ?? '').trim().split(/\r?\n/)[0]) : '';
+      $('relfix').textContent = intro && !intro.startsWith('#') ? `${intro} ` : '';
+      $('rellink').href = newest.html_url;
+      $('relwhat').textContent = `New in ${short(versionOf(bigger))}`;
+      $('relwhat').hidden = !small;
+      if (cards.length) $('relfacts').replaceChildren(...cards.map(card));
+      $('dlversion').textContent = `Latest version: ${versionOf(newest)}`;
       $('dlversion').hidden = false;
     })
     .catch(error => console.warn('Showing the built-in release notes.', error));
