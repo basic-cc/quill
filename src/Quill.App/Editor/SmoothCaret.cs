@@ -101,7 +101,6 @@ internal sealed class SmoothCaret
 
     private void Place()
     {
-        using var prof = Prof.Time("caret");
         var sel = _box.Document.Selection;
         if (sel.Length != 0 || _box.Visibility != Visibility.Visible || _box.ActualWidth <= 0)
         {

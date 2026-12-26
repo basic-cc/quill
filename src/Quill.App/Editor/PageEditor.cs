@@ -297,8 +297,6 @@ public sealed class PageEditor : Grid, IBlockHost
         // Any change in the blocks' layout (typing, a block growing, blocks moved or deleted) moves the write-over ink.
         _blocksPanel.LayoutUpdated += (_, _) =>
         {
-            using var prof = Prof.Time("layoutupdated");
-            Prof.Blocks = _views.Count;
             if (_blocksMoved) { _blocksMoved = false; _blockPlaces = null; }
             ReconcileInk();
         };
@@ -530,7 +528,6 @@ public sealed class PageEditor : Grid, IBlockHost
         OnToolsChanged();
         ActualThemeChanged += (_, _) => ApplyInkTheme();
         Loaded += (_, _) => ApplyInkTheme();
-        CompositionTarget.Rendering += (_, _) => Prof.Add("frame", 0);
 
         AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => Undo.Undo());
         Undo.Unfinished = CancelPageResize;
@@ -1980,7 +1977,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void Renumber()
     {
-        using var prof = Prof.Time("renumber");
         _blockPlaces = null;
         _blocksMoved = true;
         if (_batching) return;
@@ -2080,7 +2076,6 @@ public sealed class PageEditor : Grid, IBlockHost
     /// <summary>Selects text from <paramref name="a"/> to <paramref name="b"/> (either order) and shows it in every block it covers.</summary>
     private void SetTextSelection(Quill.Core.Text.BlockPosition a, Quill.Core.Text.BlockPosition b, TextBlockView? dragging)
     {
-        using var prof = Prof.Time("setsel");
         if (Quill.Core.Text.CrossBlockSelection.Normalize(BlockTexts(), a, b) is not { } r || r.Start.Block == r.End.Block)
         {
             ClearTextSelection();
@@ -2103,7 +2098,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void ClearTextSelection()
     {
-        using var prof = Prof.Time("clearsel");
         _textSel = null;
         if (_textSelShown.Count == 0) return;
         foreach (var t in _textSelShown) t.HideSelection();
@@ -2218,7 +2212,6 @@ public sealed class PageEditor : Grid, IBlockHost
     /// </summary>
     private TextBlockView? JoinTextSelection()
     {
-        using var prof = Prof.Time("join");
         if (TextSelectionRange() is not { } r) return null;
         var first = (TextBlockView)_views[r.Start.Block];
         var last = (TextBlockView)_views[r.End.Block];
@@ -2246,7 +2239,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
     public bool UndoTextJoin(TextBlockView view)
     {
-        using var prof = Prof.Time("undojoin");
         if (_lastJoin is not { } j || !ReferenceEquals(view.Block, j.First)) return false;
         var at = IndexOf(view);
         if (at < 0) return false;
@@ -2351,7 +2343,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
     public void SplitBlock(TextBlockView view, int caret, int selectionEnd)
     {
-        using var prof = Prof.Time("split");
         var b = view.Block;
         var text = b.Text;
         caret = Math.Clamp(caret, 0, text.Length);
@@ -4888,7 +4879,6 @@ public sealed class PageEditor : Grid, IBlockHost
     /// </summary>
     private void UpdatePageDividers()
     {
-        using var prof = Prof.Time("dividers");
         _dividerTimer.Stop();
         if (!_dividersShown || _page is null)
         {
@@ -4946,7 +4936,6 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private void PlacePageDividers()
     {
-        using var prof = Prof.Time("placedividers");
         if (_paged) { PlaceSheets(); return; }
         if (_pageBreaks is null) return;
         var ys = new List<double>(_pageBreaks.Count);

@@ -46,7 +46,7 @@ internal static class KeepDrawing
         {
             var turn = Stopwatch.StartNew();
             while (turn.ElapsedMilliseconds < LongestTurnMs && PeekMessage(out var timer, 0, WM_TIMER, WM_TIMER, PM_REMOVE))
-            { using var prof = Editor.Prof.Time("timer"); DispatchMessage(timer); }
+                DispatchMessage(timer);
         }
         finally
         {
