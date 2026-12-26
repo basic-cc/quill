@@ -147,10 +147,18 @@ jobs:
               if (!$q) { Start-Sleep 1; continue }
               "#### $(Get-Date -Format HH:mm:ss.f)" | Out-File "$out\stacks.txt" -Append
               $n++
-              $in = 'Microsoft_UI_Xaml!CPendingMessages::ReleaseResource'
-              $look = "r `$t0=0; r `$t1=0; .if (@rip >= $in & @rip < $in+0xc8) { r `$t2=poi(@r14+0x28); .printf \"L work %d\\n\", dwo(@`$t2+0x30); .for (r `$t0=poi(@r14+0x30); @`$t0 != 0 & @`$t1 < 0n20000; r `$t0=poi(@`$t0+8)) { r `$t1=@`$t1+1; .if (@`$t1 < 0n25) { r `$t3=poi(@`$t0); .printf \"L msg %x %p %p\\n\", dwo(@`$t3), poi(@`$t3+8), poi(@`$t3+0x10); .if (poi(@`$t3+0x10) > 0n65536) { dps poi(@`$t3+0x10) Lc } } }; .printf \"L count %d\\n\", @`$t1 }"
-              $text = & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c ".lines -d; ~0s; kc 60; $look; qd" 2>&1 | ForEach-Object { "$_" }
-              $text | Select-String '^L |^[0-9a-f]{8}`[0-9a-f]{8}  ' | ForEach-Object { "l $($_.Line)" } | Out-File "$out\stacks.txt" -Append
+              if ($n -eq 1) {
+                @(
+                  '.lines -d',
+                  '~0s',
+                  'kc 60',
+                  'r $t0=0; r $t1=0',
+                  '.if (@rip >= Microsoft_UI_Xaml!CPendingMessages::ReleaseResource & @rip < Microsoft_UI_Xaml!CPendingMessages::ReleaseResource+0xc8) { r $t2=poi(@r14+0x28); .printf "L work %d\n", dwo(@$t2+0x30); .for (r $t0=poi(@r14+0x30); @$t0 != 0 & @$t1 < 0n20000; r $t0=poi(@$t0+8)) { r $t1=@$t1+1; .if (@$t1 < 0n25) { r $t3=poi(@$t0); .printf "L msg %x %p %p\n", dwo(@$t3), poi(@$t3+8), poi(@$t3+0x10); .if (poi(@$t3+0x10) > 0n65536) { dps poi(@$t3+0x10) Lc } } }; .printf "L count %d\n", @$t1 }',
+                  'qd'
+                ) | Set-Content C:\look.txt
+              }
+              $text = & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -cf C:\look.txt 2>&1 | ForEach-Object { "$_" }
+              $text | Select-String '^L |^[0-9a-f]{8}`[0-9a-f]{8}  |rror' | ForEach-Object { "l $($_.Line)" } | Out-File "$out\stacks.txt" -Append
               if ($n -eq 3) { $text | ForEach-Object { "raw $_" } | Out-File "$out\stacks.txt" -Append }
               if ($n -eq 1) {
                 $m = 'Microsoft_UI_Xaml!CPendingMessages'
