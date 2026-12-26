@@ -148,6 +148,10 @@ jobs:
               "#### $(Get-Date -Format HH:mm:ss.f)" | Out-File "$out\stacks.txt" -Append
               $n++
               $text = & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c '.lines -d; ~0s; kc 60; qd' 2>&1 | ForEach-Object { "$_" }
+              if ($n -eq 1) {
+                $m = 'Microsoft_UI_Xaml!CPendingMessages'
+                & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c ".lines -d; x ${m}::*; dt $m; dt Microsoft_UI_Xaml!CXcpDispatcher; dt Microsoft_UI_Xaml!CDeferredInvoke; dt Microsoft_UI_Xaml!PendingMessage; uf ${m}::FindMessage; uf ${m}::ReleaseResource; uf ${m}::AddMessage; x Microsoft_UI_Xaml!CDeferredInvoke::*; x Microsoft_UI_Xaml!CXcpDispatcher::*; uf Microsoft_UI_Xaml!CDeferredInvoke::DispatchQueuedMessage; uf Microsoft_UI_Xaml!CXcpDispatcher::MessageTimerCallback; uf Microsoft_UI_Xaml!CDeferredInvoke::QueueMessage; uf Microsoft_UI_Xaml!CXcpDispatcher::QueueDeferredInvoke; uf Microsoft_UI_Xaml!CXcpDispatcher::OnScriptCallback; qd" 2>&1 | ForEach-Object { "d $_" } | Out-File "$out\stacks.txt" -Append
+              }
               if ($n -le 0) { $text | Select-Object -Last 90 | ForEach-Object { "raw $_" } | Out-File "$out\stacks.txt" -Append }
               $text | Select-String '^[A-Za-z_][\w.]*!' | ForEach-Object { "f $($_.Line)" } | Out-File "$out\stacks.txt" -Append
               Start-Sleep -Milliseconds 1000
