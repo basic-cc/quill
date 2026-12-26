@@ -218,7 +218,9 @@ public sealed class QuillSession : IDisposable
         get
         {
             const int bars = 112; // the title bar and the formatting bar
-            var area = Find(cf => cf.ByAutomationId("PageScroll"))?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
+            // One look can miss it while the page's controls are changing (seen right after a PDF was added to a long page).
+            var scroll = Retry.WhileNull(() => Find(cf => cf.ByAutomationId("PageScroll")), TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(250)).Result;
+            var area = scroll?.BoundingRectangle ?? throw new StressFailure("The page editor isn't showing.");
             var window = _window.BoundingRectangle;
             return Rectangle.FromLTRB(area.Left, Math.Max(area.Top, window.Top + bars), Math.Min(area.Right, window.Right), Math.Min(area.Bottom, window.Bottom));
         }
