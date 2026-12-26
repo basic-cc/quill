@@ -21,7 +21,7 @@ The GitHub installer (`Quill-Setup-*.exe`) keeps working as before. The Store ve
 
 The version comes from the tag (`v1.2.0` becomes `1.2.0.0`). Every Store submission needs a higher version than the last.
 
-## One-time setup (Rohan)
+## One-time setup
 
 1. **Create the developer account.** Go to <https://storedeveloper.microsoft.com>, sign in with your personal Microsoft
    account, and choose **Individual**. Verify your identity with a government ID and a selfie. No fee and no credit card.
@@ -41,7 +41,7 @@ The version comes from the tag (`v1.2.0` becomes `1.2.0.0`). Every Store submiss
    tag (for example `v1.0.1`) for the real one. Download the `Quill-Microsoft-Store` artifact and unzip it to get
    `Quill_<version>.msixbundle`.
 
-## First submission (Rohan)
+## First submission
 
 In Partner Center, open Quill and choose **Start submission**. Fill in each section:
 
