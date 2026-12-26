@@ -14,7 +14,7 @@ namespace Quill.StressTests;
 /// <summary>
 /// The scripted scenarios: what people do in Quill, each one checked against what Quill saved. Names (for --only):
 /// create-page, fast-enter, pen-writing, write-over-text, zoom, drag-blocks, eraser-and-lasso, undo-redo, slash-menu, delete-blank-line,
-/// undo-after-typing, select-all-undo, title, title-place, navigate, text-size, export-pdf, page-dividers, page-view, page-view-pen, page-view-stress, pdf-pages, export-markdown, big-page, restart, tour, plus "chaos" for the random actions.
+/// undo-after-typing, select-all-undo, title, title-place, navigate, text-size, export-pdf, page-dividers, page-view, page-view-pen, page-view-stress, pdf-pages, export-markdown, big-page, scroll-over, restart, tour, plus "chaos" for the random actions.
 /// </summary>
 public sealed class Scenarios(StressRun run)
 {
@@ -51,6 +51,7 @@ public sealed class Scenarios(StressRun run)
         run.Step("pdf-pages", PdfPages);
         run.Step("export-markdown", ExportMarkdown);
         run.Step("big-page", BigPage);
+        run.Step("scroll-over", new ScrollOver(run).Run);
         run.Step("restart", Restart);
         run.Step("tour", Tour);
     }

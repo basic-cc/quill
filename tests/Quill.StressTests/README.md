@@ -61,6 +61,7 @@ Scripted scenarios, each round:
 | `pdf-pages` | Import a PDF as a note and a second one into it, write on a page, resize all its pages and one page, undo, add a blank page, export that page and all pages of its PDF from its More menu, then the whole note |
 | `export-markdown` | Export the page as Markdown through the folder picker |
 | `big-page` | 70+ lines of mixed blocks and handwriting, scrolling |
+| `scroll-over` | Mouse wheel, touchpad and finger scroll the page over text, writing over text, drawing areas and their edges and buttons, also right after the pen was there |
 | `restart` | Close Quill, check every page opens and exports (PDF and Markdown), reopen, check the text is back |
 | `tour` | The tour from Settings, every step in light, dark and a small window, with a picture of each; keys pressed on it stay out of the page |
 | `kill-while-saving` | Quill killed 8 times just as it saves: nothing already saved is gone |
