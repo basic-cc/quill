@@ -34,26 +34,54 @@ internal static class KeepDrawing
         {
             var id = (uint)Marshal.ReadInt32(message, nint.Size); // MSG.message, after MSG.hwnd
             if (id == WM_TIMER) SinceTimer.Restart();
-            else if (id is WM_KEYDOWN or WM_SYSKEYDOWN && SinceTimer.ElapsedMilliseconds > LongestWaitMs) RunTimers();
+            else if (id is WM_KEYDOWN or WM_SYSKEYDOWN && (_behind || SinceTimer.ElapsedMilliseconds > LongestWaitMs)) RunTimers();
         }
         return CallNextHookEx(0, code, removed, message);
     }
 
+    // TEMPORARY counts
+    private static int _turns, _timers, _posts, _full, _waits;
+    private static readonly Stopwatch Since = Stopwatch.StartNew();
+    private static double _ms;
+
     private static void RunTimers()
     {
         _running = true;
+        var behind = false;
         try
         {
             var turn = Stopwatch.StartNew();
-            while (turn.ElapsedMilliseconds < LongestTurnMs && PeekMessage(out var timer, 0, WM_TIMER, WM_TIMER, PM_REMOVE))
-                DispatchMessage(timer);
+            nint worker = 0; // the window WinUI's timers belong to, which also posts itself messages to carry on
+            while (true)
+            {
+                if (turn.ElapsedMilliseconds >= LongestTurnMs) { behind = true; _full++; break; }
+                if (PeekMessage(out var next, 0, WM_TIMER, WM_TIMER, PM_REMOVE)) { worker = next.Hwnd; _timers++; }
+                else if (worker != 0 && PeekMessage(out next, worker, 0, 0, PM_REMOVE)) _posts++;
+                else if (worker != 0 && MsgWaitForMultipleObjects(0, 0, false, 5, QS_TIMER | QS_POSTMESSAGE) == 0) { _waits++; continue; }
+                else break;
+                DispatchMessage(next);
+            }
+            _turns++; _ms += turn.Elapsed.TotalMilliseconds;
+            if (Since.ElapsedMilliseconds > 2000)
+            {
+                App.Log($"KEEP {_turns} turns {_ms:0} ms, {_timers} timers, {_posts} posted, {_waits} waits, {_full} full");
+                (_turns, _timers, _posts, _full, _waits, _ms) = (0, 0, 0, 0, 0, 0);
+                Since.Restart();
+            }
         }
         finally
         {
             _running = false;
+            _behind = behind;
             SinceTimer.Restart();
         }
     }
+
+    private static bool _behind;
+    private const uint QS_POSTMESSAGE = 8, QS_TIMER = 0x10;
+
+    [DllImport("user32.dll")]
+    private static extern uint MsgWaitForMultipleObjects(uint count, nint handles, [MarshalAs(UnmanagedType.Bool)] bool all, uint ms, uint wake);
 
     private delegate nint HookProc(int code, nint wParam, nint lParam);
 
