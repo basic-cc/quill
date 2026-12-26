@@ -48,7 +48,7 @@ public sealed class FormatBar : UserControl
 
     private readonly Border _band;
     private readonly StackPanel _row;
-    private double _leftInset, _reserved;
+    private double _leftInset, _reserved, _above;
 
     public FormatBar(PageEditor editor)
     {
@@ -230,10 +230,14 @@ public sealed class FormatBar : UserControl
     public double ToolsWidth => _row.ActualWidth;
     public event Action? ToolsWidthChanged;
 
-    /// <summary>Keeps the buttons out of the first <paramref name="width"/> after the inset (the page's title, see <see cref="CornerHeader"/>).</summary>
-    public void SetReserved(double width)
+    /// <summary>
+    /// Keeps the buttons out of the first <paramref name="width"/> after the inset, and out of the top
+    /// <paramref name="above"/> of the bar (the page's title, see <see cref="CornerHeader"/>).
+    /// </summary>
+    public void SetReserved(double width, double above)
     {
         _reserved = width;
+        _above = above;
         Place();
     }
 
@@ -242,7 +246,7 @@ public sealed class FormatBar : UserControl
     {
         var spare = _band.ActualWidth - _leftInset - _row.ActualWidth; // both sides of the buttons together
         var shift = Math.Clamp(2 * _reserved - spare, 0, _reserved);
-        var padding = new Thickness(8 + _leftInset + shift, 4, 8, 4);
+        var padding = new Thickness(8 + _leftInset + shift, 4 + _above, 8, 4);
         if (_band.Padding != padding) _band.Padding = padding;
     }
 
