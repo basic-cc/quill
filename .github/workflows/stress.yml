@@ -137,43 +137,8 @@ jobs:
           if ($env:COMPARE) { $testArgs += @('--compare', (Resolve-Path artifacts/Quill-other/Quill.exe).Path) }
           if ($env:MOUSE_INK -eq 'true') { $testArgs += '--mouse-ink' }
           if ($env:FREQUENT_GC -eq 'true') { $env:DOTNET_GCgen0size = '80000' } # hex: 512 KB
-          # TEMPORARY: what the UI thread is doing, sampled with the Windows debugger.
-          $sampler = Start-Job -ArgumentList $env:RESULTS {
-            param($out)
-            $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-            "cdb there: $(Test-Path $cdb)" | Out-File "$out\stacks.txt"
-            while ($true) {
-              $q = Get-Process Quill -ErrorAction SilentlyContinue | Select-Object -First 1
-              if (!$q) { Start-Sleep 1; continue }
-              "#### $(Get-Date -Format HH:mm:ss.f)" | Out-File "$out\stacks.txt" -Append
-              $n++
-              if ($n -eq 1) {
-                @(
-                  '.lines -d',
-                  '~0s',
-                  'kc 60',
-                  'r $t0=0; r $t1=0',
-                  '.if (@rip >= Microsoft_UI_Xaml!CPendingMessages::ReleaseResource & @rip < Microsoft_UI_Xaml!CPendingMessages::ReleaseResource+0xc8) { r $t2=poi(@r14+0x28); .printf "L work %d\n", dwo(@$t2+0x30); .for (r $t0=poi(@r14+0x30); @$t0 != 0 & @$t1 < 0n20000; r $t0=poi(@$t0+8)) { r $t1=@$t1+1; .if (@$t1 < 0n25) { r $t3=poi(@$t0); .printf "L msg %x %p %p\n", dwo(@$t3), poi(@$t3+8), poi(@$t3+0x10); .if (poi(@$t3+0x10) > 0n65536) { dps poi(@$t3+0x10) Lc } } }; .printf "L count %d\n", @$t1 }',
-                  'qd'
-                ) | Set-Content C:\look.txt
-              }
-              $text = & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -cf C:\look.txt 2>&1 | ForEach-Object { "$_" }
-              $text | Select-String '^L |^[0-9a-f]{8}`[0-9a-f]{8}  |rror' | ForEach-Object { "l $($_.Line)" } | Out-File "$out\stacks.txt" -Append
-              if ($n -eq 3) { $text | ForEach-Object { "raw $_" } | Out-File "$out\stacks.txt" -Append }
-              if ($n -eq 1) {
-                $m = 'Microsoft_UI_Xaml!CPendingMessages'
-                & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c ".lines -d; x Microsoft_UI_Xaml!CDeferredInvoke::*; x Microsoft_UI_Xaml!CXcpDispatcher::*; dt Microsoft_UI_Xaml!CDeferredInvoke::DeferredInvoke; dt Microsoft_UI_Xaml!CPendingMessage; dt Microsoft_UI_Xaml!CScriptCallback; uf ${m}::PostMessageW; uf Microsoft_UI_Xaml!CDeferredInvoke::DispatchQueuedMessage; uf Microsoft_UI_Xaml!CXcpDispatcher::MessageTimerCallback; uf Microsoft_UI_Xaml!CXcpDispatcher::OnScriptCallback; uf Microsoft_UI_Xaml!CXcpBrowserHost::SyncScriptCallbackRequest; qd" 2>&1 | ForEach-Object { "d $_" } | Out-File "$out\stacks.txt" -Append
-              }
-              if ($n -le 0) { $text | Select-Object -Last 90 | ForEach-Object { "raw $_" } | Out-File "$out\stacks.txt" -Append }
-              $text | Select-String '^[A-Za-z_][\w.]*!' | ForEach-Object { "f $($_.Line)" } | Out-File "$out\stacks.txt" -Append
-              Start-Sleep -Milliseconds 1000
-            }
-          }
           ./artifacts/stress/Quill.StressTests.exe @testArgs
-          $code = $LASTEXITCODE
-          Stop-Job $sampler; Receive-Job $sampler -ErrorAction SilentlyContinue | Select-Object -Last 5
-          Write-Host '===== stacks'; Get-Content "$env:RESULTS\stacks.txt" | Select-Object -First 14000
-          exit $code
+          exit $LASTEXITCODE
 
       - name: Summary
         if: always()
