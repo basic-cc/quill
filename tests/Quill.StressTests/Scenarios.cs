@@ -1602,7 +1602,17 @@ public sealed class Scenarios(StressRun run)
             && LibraryProbe.AllText(p).Contains("switch3"), TimeSpan.FromSeconds(30))
             ?? throw new StressFailure($"The page view stress note wasn't saved with all its text and page view (saved: {LibraryProbe.FindPage(data, title)?.Paged?.ToString() ?? "no layout"}).");
         var missing = lines.Where(l => l.Length > 0).Select(l => l.TrimStart('#', '-', '1', '.', '[', ']', '>', ' ')).Where(l => !LibraryProbe.AllText(page).Contains(l)).ToList();
-        if (missing.Count > 0) throw new StressFailure($"{missing.Count} typed line(s) are missing, e.g. \"{missing[0]}\".");
+        if (missing.Count > 0)
+        {
+            foreach (var line in missing)
+            {
+                // What the page has instead: the blocks that hold any of the line's longer words next to its number.
+                var number = string.Join(' ', line.Split(' ').Take(2));
+                var at = page.Blocks.FindIndex(b => b.Text.Contains(number) || b.Text.Contains(line[^Math.Min(12, line.Length)..]));
+                run.Log($"missing \"{line}\"; saved there: {(at < 0 ? "nothing like it" : string.Join(" | ", page.Blocks.Skip(Math.Max(0, at - 1)).Take(4).Select(b => $"{b.Type}: {b.Text}")))}");
+            }
+            throw new StressFailure($"{missing.Count} typed line(s) are missing, e.g. \"{missing[0]}\".");
+        }
         var pictures = page.Blocks.Count(b => b.Type == BlockType.Image);
         var pdfPages = page.Blocks.Count(b => b.Type == BlockType.Ink && b.ImagePath is not null);
         var strokes = LibraryProbe.InkStrokes(page) + LibraryProbe.Annotations(page);

@@ -368,26 +368,31 @@ public sealed class InkBlockView : Grid, IBlockView
         if (_deletePill.Child is StackPanel sp && sp.Children[0] is Icon icon) icon.Tint = Palette.Solid(0xFFFFFFFF);
         ToolTipService.SetToolTip(_deleteButton, "Press again to delete this drawing area");
         _footer.Opacity = 1;
-        _deleteTimer ??= CreateDeleteTimer();
-        _deleteTimer?.Stop();
-        _deleteTimer?.Start();
+        StopDeleteTimer();
+        if (DispatcherQueue?.CreateTimer() is not { } timer) return;
+        _deleteTimer = timer;
+        timer.Interval = TimeSpan.FromSeconds(3);
+        timer.IsRepeating = false;
+        timer.Tick += OnDeleteTimer;
+        timer.Start();
     }
 
-    private DispatcherQueueTimer? CreateDeleteTimer()
+    private void OnDeleteTimer(DispatcherQueueTimer sender, object e) => DisarmDelete();
+
+    /// <summary>Lets go of the timer too: the drawing area and a timer holding each other would stay in memory for good.</summary>
+    private void StopDeleteTimer()
     {
-        var t = DispatcherQueue?.CreateTimer();
-        if (t is null) return null;
-        t.Interval = TimeSpan.FromSeconds(3);
-        t.IsRepeating = false;
-        t.Tick += (_, _) => DisarmDelete();
-        return t;
+        if (_deleteTimer is null) return;
+        _deleteTimer.Stop();
+        _deleteTimer.Tick -= OnDeleteTimer;
+        _deleteTimer = null;
     }
 
     private void DisarmDelete()
     {
         if (!_deleteArmed) return;
         _deleteArmed = false;
-        _deleteTimer?.Stop();
+        StopDeleteTimer();
         _deletePill.Background = Palette.Solid(0x00000000);
         _deleteLabel.Visibility = Visibility.Collapsed;
         if (_deletePill.Child is StackPanel sp && sp.Children[0] is Icon icon) icon.Tint = null;
