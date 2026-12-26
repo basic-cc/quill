@@ -148,8 +148,8 @@ jobs:
               "#### $(Get-Date -Format HH:mm:ss.f)" | Out-File "$out\stacks.txt" -Append
               $n++
               $text = & $cdb -pv -p $q.Id -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c '.lines -d; ~0s; kc 60; qd' 2>&1 | ForEach-Object { "$_" }
-              if ($n -le 2) { $text | Select-Object -Last 90 | ForEach-Object { "raw $_" } | Out-File "$out\stacks.txt" -Append }
-              $text | Select-String '^\s*[0-9a-f]{2} ' | ForEach-Object { $_.Line } | Out-File "$out\stacks.txt" -Append
+              if ($n -le 0) { $text | Select-Object -Last 90 | ForEach-Object { "raw $_" } | Out-File "$out\stacks.txt" -Append }
+              $text | Select-String '^[A-Za-z_][\w.]*!' | ForEach-Object { "f $($_.Line)" } | Out-File "$out\stacks.txt" -Append
               Start-Sleep -Milliseconds 1000
             }
           }
