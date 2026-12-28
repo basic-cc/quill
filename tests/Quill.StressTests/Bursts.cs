@@ -35,11 +35,21 @@ public sealed class Bursts(StressRun run)
             var state = false;
             Ui.SetWriteOverText(run, true, ref state);
             try { return Together(Mash, WheelZoom, Scribble); }
-            finally { if (!run.Session.HasExited) Ui.SetWriteOverText(run, false, ref state); }
+            finally
+            {
+                if (!run.Session.HasExited)
+                {
+                    // Tab and Enter among the keys can end on the sidebar and leave the page, and its toolbar with it.
+                    try { _ = run.Session.PageArea; }
+                    catch (StressFailure) { Ui.OpenPage(run, _title); }
+                    Ui.SetWriteOverText(run, false, ref state);
+                }
+            }
         });
     }
 
     private bool _behind;
+    private string _title = "";
 
     /// <summary>One burst: runs it, waits for Quill to catch up, and prints how it coped.</summary>
     private void Step(string name, Func<string> burst)
@@ -98,7 +108,8 @@ public sealed class Bursts(StressRun run)
         Ui.DismissStrays(run);
         Chord(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_0); // the last burst may have zoomed
         Thread.Sleep(600);
-        Ui.NewPage(run, $"Burst {run.Round}-{run.Rng.Next(1000, 9999)}");
+        _title = $"Burst {run.Round}-{run.Rng.Next(1000, 9999)}";
+        Ui.NewPage(run, _title);
         QuillSession.TypeText("Some text to start with");
     }
 

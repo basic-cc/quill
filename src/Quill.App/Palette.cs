@@ -65,17 +65,36 @@ public static class Palette
         Def("AccentTextFillColorPrimaryBrush", 0xFF003E92, 0xFF99EBFF);
         Def("AccentSubtleFillBrush", 0x1F005FB8, 0x2960CDFF);
         Def("ToolSelectedFill", 0x1F005FB8, 0x0FFFFFFF); // the pill behind the active pen-bar tool
+        // The write-over-text button while it's on: orange, so it can't be mistaken for the selected tool. The fill is
+        // see-through to let the button's hover show. Icon on fill: about 5:1 in both themes.
+        Def("WriteOverTextIcon", 0xFF9A3000, 0xFFFFD9A0);
+        Def("WriteOverTextFill", 0x70FF9A1F, 0x59FF9A1F);
         Def("GripFill", Grip, 0x4CFFFFFF);
         Def("PageDivider", 0xFF9AA3B0, 0x66FFFFFF); // dashed lines between PDF pages: 2.5:1 on Page, there but quiet
         Def("FooterButtonFill", Field, 0x0FFFFFFF); // buttons under a drawing area
         Def("PaperPillFill", Raised, 0xFF2B2B2B);     // behind buttons that sit on a PDF page: solid, as the paper is always white
         Def("PaperPillStroke", StrokeStrong, 0xFF4A4A4A);
 
+        // The tour (Onboarding): its card, the little pictures on it, and what dims the window around the part it shows.
+        Def("TourScrim", 0x34303A4A, 0x73000000);
+        Def("TourCard", 0xFFFFFFFF, 0xFF2D2D2D);
+        Def("TourStage", 0xFFEDF1F7, 0xFF232323);
+        Def("TourPaper", Page, 0xFF2D2D2D);
+        Def("TourArea", 0xFFF1F4F8, 0xFF383838);
+        Def("TourLine", 0xFFD5DAE1, 0xFF565656);
+        Def("TourInk", 0xFF1F5FE0, 0xFF7FB2FF);
+        Def("TourPaperInk", 0xFF1F5FE0, 0xFF1F5FE0);  // on a PDF page, which stays white
+        Def("TourPointer", 0x401F5FE0, 0x5060CDFF);
+        Def("TourOnAccent", 0xFFFFFFFF, 0xFF000000);  // text on the accent colour
 
         // Surfaces that are see-through (Mica) in dark mode and solid slate in light mode.
         Def("WindowBackground", Chrome, 0x00000000);
         Def("PageBackground", Page, 0x00000000);
         Def("ChromeBackground", Chrome, 0x00000000);
+        // Page layout: sheets of paper on a slightly darker desk.
+        Def("PageDesk", 0xFFE9ECF1, 0x00000000);
+        Def("PageSheet", Page, 0x0FFFFFFF);
+        Def("PageSheetStroke", Stroke, 0x19FFFFFF);
     }
 
     private static void Def(string key, uint light, uint dark) =>

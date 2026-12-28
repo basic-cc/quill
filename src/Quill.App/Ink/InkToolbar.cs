@@ -103,6 +103,9 @@ public sealed class InkToolbar : UserControl
     private FrameworkElement? Host => Parent as FrameworkElement;
     public bool IsCollapsed => _collapsed;
 
+    /// <summary>The button that switches between writing beside and over text, for the tour. The whole bar while it's shrunk.</summary>
+    public FrameworkElement WriteOverTextTarget => _modeButton ?? (FrameworkElement)this;
+
     // =====================================================================================  building
 
     private void Build(bool animate)
@@ -226,7 +229,7 @@ public sealed class InkToolbar : UserControl
                 var over = _state.WriteOverText;
                 _modePill.Opacity = over ? 1 : 0;
                 _modeIcon.SetData(over ? IconPaths.WriteOverText : IconPaths.DrawingArea);
-                _modeIcon.Tint = over ? accent : null;
+                _modeIcon.Tint = over ? Res("WriteOverTextIcon") : null;
                 ToolTipService.SetToolTip(_modeButton, ToolShortcuts.Tip(over
                     ? "Writing on top of text (tap to write only in drawing areas)"
                     : "Writing only in drawing areas (tap to write on top of text)", ToolShortcuts.WriteOverText));
@@ -706,7 +709,7 @@ public sealed class InkToolbar : UserControl
         _modePill = new Border
         {
             CornerRadius = new CornerRadius(10),
-            Background = Res("ToolSelectedFill"),
+            Background = Res("WriteOverTextFill"),
             Opacity = 0,
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
         };

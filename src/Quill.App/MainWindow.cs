@@ -13,6 +13,7 @@ using Quill.App.Controls;
 using Quill.App.Editor;
 using Quill.App.Home;
 using Quill.App.Ink;
+using Quill.App.Onboarding;
 using Quill.App.Services;
 using Quill.Core;
 using Quill.Core.Backup;
@@ -45,6 +46,7 @@ public sealed class MainWindow : Window
     private const string EdgePickerSetting = "ui.edgePicker";
     private const string ThemeSetting = "app.theme";
     private const string CrashLogSeenSetting = "crashlog.seen";
+    private const string TourSeenSetting = "tour.seen";
 
     private const double SidebarWidth = 310, SidebarGap = 10;
     /// <summary>Width of the strip at the window's left edge where scrolling flips pages while the sidebar is hidden.</summary>
@@ -100,7 +102,7 @@ public sealed class MainWindow : Window
     private readonly DispatcherQueueTimer _backupTimer;
     private readonly DispatcherQueueTimer _infoTimer;
     private long _lastNewClick = long.MinValue / 2;
-    private readonly Button _newButton;
+    private readonly Button _newButton, _newMenuButton;
     private string? _currentSectionId;
     private string? _currentNotebookId;
     private bool _backupRunning;
@@ -171,12 +173,15 @@ public sealed class MainWindow : Window
         _edgeStrip.PointerWheelChanged += OnEdgeWheel;
         _edgeStrip.PointerPressed += OnEdgePressed;
         _edgeStrip.PointerMoved += OnEdgeDragged;
-        _edgeStrip.PointerReleased += (_, _) => EndEdgeDrag();
+        _edgeStrip.PointerReleased += (sender, e) => { OnEdgeDragged(sender, e); EndEdgeDrag(); };
         _edgeStrip.PointerCaptureLost += (_, _) => EndEdgeDrag();
         _edgeStrip.PointerExited += (_, _) => _edgeHover.Stop();
         _edgeHover.Interval = TimeSpan.FromMilliseconds(200);
         _edgeHover.IsRepeating = false;
         _edgeHover.Tick += (_, _) => PeekPages();
+        _flipRest.Interval = TimeSpan.FromMilliseconds(FlipRestMs);
+        _flipRest.IsRepeating = false;
+        _flipRest.Tick += (_, _) => OpenFlipTarget();
         _peekEnd.IsRepeating = false;
         _peekEnd.Tick += (_, _) => EndSidebarPeek();
         _wheel.PointerWheelChanged += OnEdgeWheel;
@@ -217,16 +222,16 @@ public sealed class MainWindow : Window
         newMenu.Items.Add(new MenuFlyoutSeparator());
         AddItem(newMenu, "Import PDF…", "\uEA90", async () => await ImportPdfAsync());
         AddItem(newMenu, "Import Markdown…", "\uE8B5", async () => await ImportMarkdownAsync());
-        var newMenuButton = new Button
+        _newMenuButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE70D", FontSize = 10 },
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             CornerRadius = new CornerRadius(0, 4, 4, 0), Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(1, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Stretch, Flyout = newMenu,
         };
-        ToolTipService.SetToolTip(newMenuButton, "New notebook or folder, import");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(newMenuButton, "NewMenuButton");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(newMenuButton, "New notebook or folder, import");
+        ToolTipService.SetToolTip(_newMenuButton, "New notebook or folder, import");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_newMenuButton, "NewMenuButton");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_newMenuButton, "New notebook or folder, import");
 
         var settingsButton = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(settingsButton, "Settings");
@@ -240,7 +245,7 @@ public sealed class MainWindow : Window
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         newGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         newGroup.Children.Add(_newButton);
-        newGroup.Children.Add(newMenuButton); Grid.SetColumn(newMenuButton, 1);
+        newGroup.Children.Add(_newMenuButton); Grid.SetColumn(_newMenuButton, 1);
         commands.Children.Add(newGroup);
         commands.Children.Add(settingsButton); Grid.SetColumn(settingsButton, 1);
 
@@ -409,6 +414,7 @@ public sealed class MainWindow : Window
                 : $"Couldn't read {unreadable.Count} page file(s), e.g. {unreadable[0]}. They were left as they are.", InfoBarSeverity.Warning);
         }
         ShowCrashNotice();
+        _root.Loaded += OfferTour;
     }
 
     /// <summary>If Quill closed because of an error since the crash logs were last opened, say so once.</summary>
@@ -434,6 +440,7 @@ public sealed class MainWindow : Window
 
     private void ShowView(View view, bool animate = true)
     {
+        _flipTo = null;
         if (view != View.Editor)
         {
             _editor.Save();
@@ -463,10 +470,10 @@ public sealed class MainWindow : Window
         if (animate) Animate(shown, fromX: 0, fromY: 24);
     }
 
-    /// <summary>The open page's name beside "Quill". Only while the page is showing.</summary>
+    /// <summary>The open page's name beside "Quill". Only while the page is showing, and not when it's right below, at the top left.</summary>
     private void UpdateTitleBar()
     {
-        var page = _view == View.Editor ? _editor.Page : null;
+        var page = _view == View.Editor && !_editor.HeaderInCorner ? _editor.Page : null;
         var name = page?.DisplayTitle ?? "";
         if (name.Length > 60) name = name[..59].TrimEnd() + "…"; // leave room for the window buttons
         if (_titleBar.Subtitle != name) _titleBar.Subtitle = name;
@@ -619,10 +626,10 @@ public sealed class MainWindow : Window
     /// <summary>Shows the page wheel at rest, or the sidebar, as a hint that scrolling here goes through the pages.</summary>
     private void PeekPages()
     {
-        if (_edgeStrip.Visibility != Visibility.Visible || _editor.Page is not { } page) return;
+        if (_edgeStrip.Visibility != Visibility.Visible || FlipPageId is not { } page) return;
         _edgePeeked = true;
         if (EdgeShowsPanel) PeekSidebar();
-        else Wheel().Turn(PageFlip.Around(App.Library.Store, page.Id, PageWheel.Reach), 0);
+        else Wheel().Turn(PageFlip.Around(App.Library.Store, page, PageWheel.Reach), 0);
     }
 
     /// <summary>The page wheel, placed clear of the pen bar.</summary>
@@ -708,14 +715,14 @@ public sealed class MainWindow : Window
     /// <param name="delta">Movement in mouse wheel units, positive for the next page.</param>
     private void ScrollPages(int delta)
     {
-        if (delta == 0 || _editor.Page is not { } page) return;
+        if (delta == 0 || FlipPageId is not { } page) return;
         var forward = delta > 0;
         var store = App.Library.Store;
-        if (PageFlip.Neighbour(store, page.Id, forward) is not { } next)
+        if (PageFlip.Neighbour(store, page, forward) is not { } next)
         {
             _flip.Reset();
             if (EdgeShowsPanel) PeekSidebar();
-            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), forward ? 1 : -1);
+            else Wheel().Turn(PageFlip.Around(store, page, PageWheel.Reach), forward ? 1 : -1);
             return;
         }
         if (!_flip.Scroll(delta, next.OtherFolder, Environment.TickCount64))
@@ -725,26 +732,72 @@ public sealed class MainWindow : Window
                 PeekSidebar();
                 _tree.ShowProgress(next.Page.Id, Math.Abs(_flip.Progress));
             }
-            else Wheel().Turn(PageFlip.Around(store, page.Id, PageWheel.Reach), _flip.Progress);
+            else Wheel().Turn(PageFlip.Around(store, page, PageWheel.Reach), _flip.Progress);
             return;
         }
         FlipTo(next.Page.Id, forward ? 1 : -1);
     }
 
+    /// <summary>
+    /// The page the wheel was turned to, until it is opened: how many flips from the open one it is, and which that was.
+    /// </summary>
+    private (string PageId, int Offset, string? From)? _flipTo;
+    private long _lastFlip = long.MinValue / 2;
+    /// <summary>Flips closer together than this are on the way to a page further on, so only the last one is opened.</summary>
+    private const int FlipRestMs = 300;
+    /// <summary>Runs from a quick flip until the wheel has rested on its page.</summary>
+    private readonly DispatcherQueueTimer _flipRest = DispatcherQueue.GetForCurrentThread().CreateTimer();
+
+    /// <summary>The page that scrolling goes on from: the open one, or the one about to be.</summary>
+    private string? FlipPageId => _flipTo is { } to && to.From == _editor.Page?.Id ? to.PageId : _editor.Page?.Id;
+
     /// <summary>Opens a page on the page wheel, <paramref name="offset"/> flips from the open one, and turns the wheel to it.</summary>
     private void FlipTo(string pageId, int offset)
     {
         _flip.Reset();
-        OpenPage(pageId);
-        if (_editor.Page?.Id != pageId) return; // couldn't be opened; OpenPage said why
-        if (_view != View.Editor) ShowView(View.Editor, animate: false);
-        if (offset != 0) Animate(_editor.PageView, fromX: 0, fromY: offset > 0 ? 24 : -24);
         if (EdgeShowsPanel)
         {
+            if (!OpenFlipped(pageId, offset)) return;
             PeekSidebar();
             _tree.FinishProgress(pageId);
+            return;
         }
-        else Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+        // Opening a page keeps this thread busy for a moment. The wheel turns without it, but only once it has been set
+        // going, so that goes first and the page follows as soon as the frame with it is on its way to the screen.
+        var before = FlipPageId == _flipTo?.PageId ? _flipTo?.Offset ?? 0 : 0;
+        Wheel().Flip(PageFlip.Around(App.Library.Store, pageId, PageWheel.Reach), offset);
+        _flipTo = (pageId, before + offset, _editor.Page?.Id);
+        var quick = Environment.TickCount64 - _lastFlip < FlipRestMs;
+        _lastFlip = Environment.TickCount64;
+        _flipRest.Stop();
+        CompositionTarget.Rendering -= OnFlipFrame;
+        if (quick) _flipRest.Start();
+        else CompositionTarget.Rendering += OnFlipFrame;
+    }
+
+    private void OnFlipFrame(object? sender, object e)
+    {
+        CompositionTarget.Rendering -= OnFlipFrame;
+        DispatcherQueue.TryEnqueue(OpenFlipTarget);
+    }
+
+    private void OpenFlipTarget()
+    {
+        if (_flipTo is not { } to) return;
+        _flipTo = null;
+        if (to.From != _editor.Page?.Id) return; // another page was opened meanwhile
+        if (!OpenFlipped(to.PageId, to.Offset) && _editor.Page is { } still)
+            Wheel().Flip(PageFlip.Around(App.Library.Store, still.Id, PageWheel.Reach), -to.Offset);
+    }
+
+    /// <summary>Opens a page that was flipped to and slides it in. False if it couldn't be opened (OpenPage said why).</summary>
+    private bool OpenFlipped(string pageId, int offset)
+    {
+        OpenPage(pageId);
+        if (_editor.Page?.Id != pageId) return false;
+        if (_view != View.Editor) ShowView(View.Editor, animate: false);
+        if (offset != 0) Animate(_editor.PageView, fromX: 0, fromY: offset > 0 ? 24 : -24);
+        return true;
     }
 
     private AutoSuggestBox BuildSearchBox()
@@ -815,6 +868,93 @@ public sealed class MainWindow : Window
         tb.ButtonPressedBackgroundColor = dark ? Windows.UI.Color.FromArgb(0x0B, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0A, 0, 0, 0);
     }
 
+    // =====================================================================================  the tour
+
+    private TourOverlay? _tour;
+
+    /// <summary>Opens the tour the first time Quill starts with it. UI tests start it from Settings instead.</summary>
+    private void OfferTour(object sender, RoutedEventArgs e)
+    {
+        _root.Loaded -= OfferTour;
+        if (App.Library.Store.GetSetting(TourSeenSetting) is not null || Environment.GetEnvironmentVariable("QUILL_UI_TEST") == "1") return;
+        StartTour();
+    }
+
+    private void StartTour()
+    {
+        if (_tour is not null) return;
+        App.Library.Store.SetSetting(TourSeenSetting, "1");
+        var (view, sidebar) = (_view is View.Home or View.Editor ? _view : _backView, _sidebarOpen);
+        _tour = new TourOverlay(TourSteps());
+        _tour.Closed += () =>
+        {
+            _root.Children.Remove(_tour);
+            _tour = null;
+            _wheel.Dismiss();
+            SetSidebarOpen(sidebar, remember: false);
+            ShowView(view, animate: false);
+        };
+        Grid.SetRowSpan(_tour, 2);
+        _root.Children.Add(_tour);
+    }
+
+    private TourStep[] TourSteps()
+    {
+        void ShowPage()
+        {
+            if (_view != View.Editor) ShowView(View.Editor, animate: false);
+            if (_sidebarOpen && SidebarCoversPage) SetSidebarOpen(false, remember: false);
+        }
+        void ShowTop() { ShowPage(); _editor.ScrollToTop(); }
+        void ShowSidebar()
+        {
+            _wheel.Dismiss();
+            ShowPage();
+            SetSidebarOpen(true, remember: false);
+            if (_editor.Page is { } page) _tree.Reveal(page.Id);
+        }
+        return new TourStep[]
+        {
+            new("Type, or just write", "Keys type. Touch the page with your pen and a writing area opens right there. A one-minute look around?", TourScenes.TypeOrWrite)
+            {
+                Enter = ShowTop,
+            },
+            new("Next to text, or over it", "This button switches between writing in areas next to your text and writing right on top of it.", TourScenes.NextToOrOver)
+            {
+                Keys = new[] { (ToolShortcuts.WriteOverText, "Switch, when you're not typing") },
+                Enter = ShowTop, Target = to => TourOverlay.BoundsOf(_editor.PenBar.WriteOverTextTarget, to),
+            },
+            new("Drag ink with its text", "Writing over text sticks to it. Drag the blue grip that appears on the left and both move together. Every other block has a grip here too.", TourScenes.DragInk)
+            {
+                Enter = ShowTop, Target = _editor.GripsBounds,
+            },
+            new("Buttons in every writing area", "They're at its bottom right. Point at the area and a + shows up too, for more room.", TourScenes.AreaButtons)
+            {
+                Enter = () => { ShowPage(); _editor.ShowWritingArea(); }, Target = _editor.WritingAreaBounds,
+            },
+            new("Markdown and slash commands", "Type / on any line for every kind of block, like code or a LaTeX equation. Or start the line with:", TourScenes.MarkdownAndSlash)
+            {
+                Keys = new[] { ("#", "Heading"), ("-", "List"), ("[]", "Checklist"), ("```", "Code"), ("$$", "Math"), (">", "Quote") },
+                Enter = ShowTop, Target = _editor.FirstTextBounds,
+            },
+            new("Bring in a PDF", "The arrow beside New page imports a PDF or Markdown file. Write on the pages, resize them, or add blank ones in between.", TourScenes.ImportPdf)
+            {
+                Enter = ShowSidebar, Target = to => TourOverlay.BoundsOf(_newMenuButton, to),
+            },
+            new("Export it again", "The \u22EF beside a page, folder or notebook saves it as PDF or Markdown. The \u22EF on a PDF page saves only the pages you pick.", TourScenes.Export)
+            {
+                Enter = ShowSidebar, Target = to => _editor.Page is { } page ? TourOverlay.BoundsOf(_tree.MoreButton(page.Id), to) : null,
+            },
+            new("Flip through your notes", "Hide the sidebar, point at the left edge and scroll. With a finger, drag up or down the edge. You can replay this tour from Settings.", TourScenes.Flip)
+            {
+                Enter = () => { ShowPage(); SetSidebarOpen(false, remember: false); },
+                Hold = PeekPages, // the real wheel, or the sidebar if that's what shows there
+                Target = to => TourOverlay.BoundsOf(_edgeStrip, to),
+                Gap = 280, // clear of the page wheel
+            },
+        };
+    }
+
     // =====================================================================================  settings page
 
     private void RegisterSettings()
@@ -830,9 +970,15 @@ public sealed class MainWindow : Window
                 new[] { "Page wheel", "Sidebar panel" },
                 () => EdgeShowsPanel ? 1 : 0,
                 i => store.SetSetting(EdgePickerSetting, i == 1 ? "panel" : "wheel"), "\uE7C3"),
+            SettingsView.Choice("Page layout", null, new[] { "Pageless", "Page" },
+                () => PageEditor.DefaultPaged ? 1 : 0,
+                i => _editor.SetDefaultPaged(i == 1), "\uE8A5"),
+            SettingsView.Toggle("Show title and date on page", "Off shows them in the top left corner instead.",
+                () => !PageEditor.DefaultHeaderInCorner, v => _editor.SetDefaultHeaderInCorner(!v), "\uE8A1"),
             SettingsView.Choice("App theme", null, new[] { "Use Windows setting", "Light", "Dark" },
                 () => store.GetSetting(ThemeSetting) switch { "light" => 1, "dark" => 2, _ => 0 },
-                i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "")));
+                i => { var v = i switch { 1 => "light", 2 => "dark", _ => "system" }; store.SetSetting(ThemeSetting, v); ApplyTheme(v); }, "\uE790"),
+            SettingsView.ActionCard("Tour", "How writing, shortcuts, PDFs and page flipping work, in about a minute.", "Show", StartTour, "\uE7BE")));
 
         SettingsView.Register("Pen and ink", 20, () => SettingsView.Group(
             SettingsView.Toggle("Draw with mouse and touch", null,
@@ -1027,6 +1173,7 @@ public sealed class MainWindow : Window
 
     private void OpenPage(string id)
     {
+        _flipTo = null;
         if (_editor.Page?.Id == id) { _tree.Reveal(id); return; }
         _editor.Save();
         var page = App.Library.Store.LoadPage(id);
@@ -1103,6 +1250,11 @@ public sealed class MainWindow : Window
                 AddItem(menu, "Rename", "", async () => await RenameAsync(item));
                 AddItem(menu, "Open file location", "", () => OpenLocation(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
+                AddLayoutItem(menu, item);
+                var inCorner = _editor.IsHeaderInCorner(item.Id);
+                AddItem(menu, inCorner ? "Move title to the page (This document only)" : "Move title to the corner (This document only)", "\uE8A1",
+                    () => _editor.SetPageHeaderInCorner(item.Id, !inCorner));
+                menu.Items.Add(new MenuFlyoutSeparator());
                 AddItem(menu, "Export page as PDF…", "", async () => await ExportPdfAsync(item));
                 AddItem(menu, "Export page as Markdown…", "", async () => await ExportMarkdownAsync(item));
                 menu.Items.Add(new MenuFlyoutSeparator());
@@ -1111,6 +1263,27 @@ public sealed class MainWindow : Window
         }
         if (position is { } pt) menu.ShowAt(anchor, new FlyoutShowOptions { Position = pt });
         else menu.ShowAt(anchor);
+    }
+
+    /// <summary>
+    /// "Switch to paged / pageless (This document only)": this note's own layout, over the default in Settings, so it
+    /// stays as picked when the default changes. Saved in its file.
+    /// </summary>
+    private void AddLayoutItem(MenuFlyout menu, NavItem item)
+    {
+        var store = App.Library.Store;
+        var header = _editor.Page?.Id == item.Id ? _editor.Page : store.GetPageHeader(item.Id);
+        if (header is null) return;
+        var paged = header.Paged ?? PageEditor.DefaultPaged;
+        AddItem(menu, paged ? "Switch to pageless (This document only)" : "Switch to paged (This document only)",
+            paged ? "\uE8A4" : "\uE8A5", () =>
+            {
+                var choice = !paged;
+                if (_editor.Page?.Id == item.Id) { _editor.SetPagePaged(choice); return; }
+                if (store.LoadPage(item.Id) is not { } page) return;
+                page.Paged = choice;
+                store.SavePage(page, touch: false);
+            });
     }
 
     // =====================================================================================  create / rename / delete

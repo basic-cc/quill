@@ -113,6 +113,10 @@ public sealed class NavTree : StackPanel
             row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.4 });
     }
 
+    /// <summary>The ⋯ button on an item's row, for the tour. It shows while the item is selected.</summary>
+    public FrameworkElement? MoreButton(string id) =>
+        _rows.TryGetValue(id, out var row) ? row.Children.OfType<StackPanel>().FirstOrDefault()?.Children.LastOrDefault() as FrameworkElement : null;
+
     public void Toggle(string id)
     {
         if (!Collapsed.Remove(id)) Collapsed.Add(id);

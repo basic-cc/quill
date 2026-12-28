@@ -7,6 +7,7 @@ internal static partial class Native
 {
     // ------------------------------------------------------------------ synthetic pointer (pen) input, Windows 10 1809+
 
+    public const int PT_TOUCH = 2;
     public const int PT_PEN = 3;
     public const int POINTER_FEEDBACK_DEFAULT = 1;
 
@@ -137,6 +138,12 @@ internal static partial class Native
 
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+
+    /// <summary>Settings > Accessibility > Visual effects > Animation effects. Off on GitHub's machines.</summary>
+    public static void SetWindowsAnimations(bool on) => SystemParametersInfo(0x1043 /* SPI_SETCLIENTAREAANIMATION */, 0, on ? 1 : 0, 2 /* SPIF_SENDCHANGE */);
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
 
     public const int SW_MAXIMIZE = 3;
     public const int SW_RESTORE = 9;

@@ -173,6 +173,9 @@ public sealed class TextBlockView : Grid, IBlockView
         _box.Paste += OnPaste;
         _box.GotFocus += (_, _) =>
         {
+            RestoreHighlight();
+            _box.SelectionChanged -= OnSelectionChanged;
+            _box.SelectionChanged += OnSelectionChanged;
             _handle.SetFocused(true);
             _host.BlockFocused(this);
             _host.FormatChanged(this);
@@ -180,19 +183,10 @@ public sealed class TextBlockView : Grid, IBlockView
         };
         _box.LostFocus += (_, _) =>
         {
+            _box.SelectionChanged -= OnSelectionChanged;
             _handle.SetFocused(false);
             CloseSlashMenu();
             if (Block.Type == BlockType.Math) UpdateMathLayout();
-        };
-        _box.SelectionChanged += (_, _) =>
-        {
-            if (_updating) return;
-            // Selection changes arrive before the text change while typing, so look at the editor's own text.
-            var editorText = ReadDocumentText();
-            if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
-            // Moving the caret away (not typing) drops a size picked for the next text.
-            if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
-            _host.FormatChanged(this);
         };
         _box.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) => _host.TextPointerPressed(this, e)), true);
         // Ctrl+click opens a link.
@@ -203,6 +197,7 @@ public sealed class TextBlockView : Grid, IBlockView
         }), true);
         ActualThemeChanged += (_, _) =>
         {
+            RestoreHighlight();
             UpdateCaretColor();
             ApplyFormatting();
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
@@ -215,9 +210,26 @@ public sealed class TextBlockView : Grid, IBlockView
             if (Block.Type == BlockType.Math) QueueMathRender(immediate: true);
         };
 
-        // Style first: changing the control's font can reset the document's formatting, which Render then applies.
+        // Style first: changing the control's font can reset the document's formatting, which Render then applies (so
+        // the style needn't format the empty document as well).
+        _formatKey = (block.Type, ActualTheme);
         ApplyStyle();
         Render();
+    }
+
+    /// <summary>
+    /// Listened to only while the box has focus: selecting across blocks changes the selection in every block on the
+    /// page, and an event for each of them kept Quill busy long after the keys stopped.
+    /// </summary>
+    private void OnSelectionChanged(object sender, RoutedEventArgs e)
+    {
+        if (_updating) return;
+        // Selection changes arrive before the text change while typing, so look at the editor's own text.
+        var editorText = ReadDocumentText();
+        if (_slash?.IsOpen == true && SlashCommands.FindTrigger(editorText, Doc.Selection.StartPosition) != _slashIndex) CloseSlashMenu();
+        // Moving the caret away (not typing) drops a size picked for the next text.
+        if (_hasTypedSize && editorText == _lastText && (SelectionLength > 0 || SelectionStart != _typedSizeAt)) _hasTypedSize = false;
+        _host.FormatChanged(this);
     }
 
     // =====================================================================================  text access
@@ -243,6 +255,9 @@ public sealed class TextBlockView : Grid, IBlockView
         _updating = true;
         try
         {
+            // In one go: the editor queues an event for every change to its document, and a page being typed on very fast
+            // then spends most of its time on those.
+            Doc.BatchDisplayUpdates();
             // Line breaks inside a block are soft breaks, so the block stays one paragraph (alignment applies to all of it).
             Doc.SetText(TextSetOptions.None, Block.Text.Replace('\n', '\v'));
             _lastText = Block.Text;
@@ -257,7 +272,11 @@ public sealed class TextBlockView : Grid, IBlockView
                 Doc.Selection.SetRange(Math.Clamp(a, 0, len), Math.Clamp(selectionEnd ?? a, 0, len));
             }
         }
-        finally { _updating = false; }
+        finally
+        {
+            Doc.ApplyDisplayUpdates();
+            _updating = false;
+        }
     }
 
     /// <summary>Replaces the block's text (and formatting) from code.</summary>
@@ -321,11 +340,13 @@ public sealed class TextBlockView : Grid, IBlockView
             var all = Doc.GetRange(0, 0);
             all.Expand(TextRangeUnit.Story);
             var f = all.CharacterFormat;
-            f.Size = (float)size;
-            f.Weight = weight;
-            f.Italic = italic ? FormatEffect.On : FormatEffect.Off;
-            f.Underline = UnderlineType.None;
-            f.Strikethrough = FormatEffect.Off;
+            // Only what isn't like that already (mixed formatting never is): each of these is a change to the document.
+            if (Math.Abs(f.Size - (float)size) > 0.01f) f.Size = (float)size;
+            if (f.Weight != weight) f.Weight = weight;
+            var slant = italic ? FormatEffect.On : FormatEffect.Off;
+            if (f.Italic != slant) f.Italic = slant;
+            if (f.Underline != UnderlineType.None) f.Underline = UnderlineType.None;
+            if (f.Strikethrough != FormatEffect.Off) f.Strikethrough = FormatEffect.Off;
             f.ForegroundColor = ToColor(Block.Type == BlockType.Subtitle ? 0xFF80868Bu : DefaultTextColor);
             f.BackgroundColor = Microsoft.UI.Colors.Transparent;
 
@@ -440,7 +461,12 @@ public sealed class TextBlockView : Grid, IBlockView
                 // Show new text (typed or pasted) at the size it's stored with.
                 var wasUpdating = _updating;
                 _updating = true;
-                try { Doc.GetRange(ins.Start, ins.Start + ins.Length).CharacterFormat.Size = (float)(sizes[ins.Start] ?? BaseStyle.Size); }
+                try
+                {
+                    var format = Doc.GetRange(ins.Start, ins.Start + ins.Length).CharacterFormat;
+                    var want = (float)(sizes[ins.Start] ?? BaseStyle.Size);
+                    if (Math.Abs(format.Size - want) > 0.01f) format.Size = want;
+                }
                 catch (Exception ex) { App.Log("Sizing new text failed: " + ex.Message); }
                 finally { _updating = wasUpdating; }
                 _hasTypedSize = false;
@@ -875,6 +901,8 @@ public sealed class TextBlockView : Grid, IBlockView
 
     private SolidColorBrush? _unfocusedHighlight;
     private bool _showingSelection;
+    /// <summary>The box shows its selection as if it had focus.</summary>
+    private bool _highlightChanged;
 
     /// <summary>Focuses the block with [<paramref name="start"/>, <paramref name="end"/>) selected.</summary>
     public void SelectRange(int start, int end)
@@ -891,15 +919,16 @@ public sealed class TextBlockView : Grid, IBlockView
     /// </summary>
     public void ShowSelection(int start, int end, bool setRange = true)
     {
-        if (!_showingSelection)
+        _showingSelection = true;
+        if (!_highlightChanged)
         {
             _unfocusedHighlight = _box.SelectionHighlightColorWhenNotFocused;
             _box.SelectionHighlightColorWhenNotFocused = _box.SelectionHighlightColor
                 ?? Palette.Get("TextControlSelectionHighlightColor") as SolidColorBrush;
-            _showingSelection = true;
+            _highlightChanged = true;
         }
-        if (!setRange) return;
         var len = Block.Text.Length;
+        if (!setRange || len == 0) return;
         _updating = true;
         try { Doc.Selection.SetRange(Math.Clamp(start, 0, len), Math.Clamp(end, 0, len)); }
         finally { _updating = false; }
@@ -910,11 +939,22 @@ public sealed class TextBlockView : Grid, IBlockView
     {
         if (!_showingSelection) return;
         _showingSelection = false;
-        _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
-        if (_box.FocusState != FocusState.Unfocused) return;
+        if (_box.FocusState != FocusState.Unfocused) { RestoreHighlight(); return; }
+        // With nothing selected the highlight doesn't show, so its colour waits until the box has focus: a long page's
+        // worth of boxes made selecting everything slow.
+        if (Doc.Selection.Length == 0) return;
+        var start = SelectionStart;
         _updating = true;
-        try { Doc.Selection.SetRange(SelectionStart, SelectionStart); }
+        try { Doc.Selection.SetRange(start, start); }
         finally { _updating = false; }
+    }
+
+    /// <summary>Goes back to the box's own look for a selection without focus.</summary>
+    private void RestoreHighlight()
+    {
+        if (!_highlightChanged || _showingSelection) return;
+        _highlightChanged = false;
+        _box.SelectionHighlightColorWhenNotFocused = _unfocusedHighlight;
     }
 
     /// <summary>Deletes the selected text (Ctrl+X across blocks; the editor's own undo can bring it back).</summary>
@@ -1137,19 +1177,33 @@ public sealed class TextBlockView : Grid, IBlockView
         _mathPanel.PointerEntered += (_, _) => ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
         _mathPanel.PointerExited += (_, _) => ProtectedCursor = null;
         _content.Children.Add(_mathPanel);
-
-        _mathTimer = DispatcherQueue.CreateTimer();
-        _mathTimer.Interval = TimeSpan.FromMilliseconds(180);
-        _mathTimer.IsRepeating = false;
-        _mathTimer.Tick += (_, _) => _ = RenderMathAsync();
     }
 
     private void QueueMathRender(bool immediate = false)
     {
+        if (_mathPanel is null) return;
+        StopMathTimer();
+        if (immediate) { _ = RenderMathAsync(); return; }
+        _mathTimer = DispatcherQueue.CreateTimer();
+        _mathTimer.Interval = TimeSpan.FromMilliseconds(180);
+        _mathTimer.IsRepeating = false;
+        _mathTimer.Tick += OnMathTimer;
+        _mathTimer.Start();
+    }
+
+    private void OnMathTimer(DispatcherQueueTimer sender, object e)
+    {
+        StopMathTimer();
+        _ = RenderMathAsync();
+    }
+
+    /// <summary>Lets go of the timer too: the block and a timer holding each other would stay in memory for good.</summary>
+    private void StopMathTimer()
+    {
         if (_mathTimer is null) return;
         _mathTimer.Stop();
-        if (immediate) _ = RenderMathAsync();
-        else _mathTimer.Start();
+        _mathTimer.Tick -= OnMathTimer;
+        _mathTimer = null;
     }
 
     private bool IsEditingMath => _box.FocusState != FocusState.Unfocused;

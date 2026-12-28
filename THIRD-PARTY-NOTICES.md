@@ -16,7 +16,7 @@ runtime components are covered by the additional permission in the README's Lice
 | Latin Modern Math and other math fonts embedded in CSharpMath | Typesetting equations | GUST Font License and SIL Open Font License |
 | Lucide icons | Toolbar icons (details below) | ISC (some icons MIT, from Feather) |
 
-Fonts on the website are loaded from Google Fonts (SIL Open Font License) and are not part of the app.
+Fonts on the website (`docs/assets/fonts`, SIL Open Font License) are not part of the app.
 
 ## Lucide icons
 

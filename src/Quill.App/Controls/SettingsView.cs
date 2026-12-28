@@ -109,6 +109,7 @@ public sealed class SettingsView : Grid
     public static FrameworkElement Toggle(string title, string? description, Func<bool> get, Action<bool> set, string? glyph = null)
     {
         var sw = new ToggleSwitch { IsOn = get(), OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sw, title);
         sw.Toggled += (_, _) => set(sw.IsOn);
         return Card(title, description, sw, glyph);
     }

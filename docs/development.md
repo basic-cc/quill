@@ -9,6 +9,7 @@ src/Quill.App      WinUI 3 app. UI written in C# (no .xaml pages).
   Home/            Home page: widget board (drag to reorder) and the statistics, recent notes, changelog and feedback widgets
   Editor/          PageEditor (block stream + pen routing), formatting bar, rich text, ink, image and divider blocks
   Ink/             Toolbar, tool state, Win2D renderer, undo stack, handwriting recognition
+  Onboarding/      The tour: overlay (dim, ring, card), one small time-driven animation per step. The steps are in MainWindow.TourSteps
   Services/        Dialogs and pickers, PDF import, update check, Explorer preview registration
 src/Quill.Shell    File Explorer thumbnail + preview pane handler for .quillnote files (native C++ DLL, see below)
 tests/             xUnit tests for Quill.Core
@@ -17,6 +18,13 @@ scripts/           Updater for CI builds (see below), Explorer extension build a
 ```
 
 `dotnet test tests/Quill.Core.Tests` runs on any OS. `dotnet build src/Quill.App` also compiles on Linux and macOS as a type check; the app only runs on Windows.
+
+Release build, same as CI:
+
+```powershell
+dotnet publish src/Quill.App -c Release -p:Platform=x64 -p:SelfContained=true -o out/x64
+iscc /DArch=x64 installer\quill.iss     # Inno Setup 6, writes dist\Quill-Setup-x64.exe
+```
 
 ## Crash logs
 
@@ -64,7 +72,7 @@ same name in CI) to point a build at a different form.
 It is embedded in `Quill.exe` (`ApplicationIcon`), set on the window at launch (title bar, taskbar, Alt+Tab), used by
 the installer (`SetupIconFile`) and by the Start menu shortcuts from the installer and the updater. To change it, edit
 `Quill.svg`, export the sizes and run `python scripts/build-icon.py <folder of Quill-<size>.png>`; that also refreshes
-`docs/assets/icon.png` for the README.
+`docs/assets/icon.png` for the README and `docs/assets/icon-96.png` for the website.
 
 The installer wizard shows the logo too: `installer/wizard-large-*.bmp` (Finished page panel) and
 `installer/wizard-small-*.bmp` (top-right on the other pages), one per DPI scale. After changing `Quill-512.png`, rerun
@@ -74,17 +82,26 @@ If Windows still shows an old or blank icon after an update, that's its icon cac
 
 ## Cutting a release
 
+1. Write `.github/release-notes/<tag>.md`. The website shows the first six `**Bold title**` lines under `## What's new`, each with
+   the first sentence of its first bullet. For a small release with fewer than three of those, it shows the notes' first sentence
+   instead, above what the last bigger release brought.
+2. Condense the entries since the last release in `CHANGELOG.md` into one `## date · v1.2.0` entry, and put new features in the README's
+   highlights.
+3. In `docs/index.html`, update the built-in release section and its `data-version`. It shows when GitHub can't be reached, and
+   while the new release is still being built.
+4. Merge that, then tag it straight away:
+
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
-The README download links point at `releases/latest/download/...`, so they always resolve to the newest release.
+The download links in the README and on the website point at `releases/latest/download/...`, so they always resolve to the
+newest release. The website also reads the version, date and highlights from GitHub each time it loads.
 
-The website (`docs/index.html`) follows the newest release by itself: its download buttons use the same links, and the release
-section reads the version, date and highlights from GitHub each time the page loads. The highlights come from the
-`## What's new` part of `.github/release-notes/<tag>.md`: the first four `**Bold title**` lines, each with the first sentence of
-its first bullet. The text written in the page is only a fallback for when GitHub can't be reached.
+The website's fonts are in `docs/assets/fonts`, cut down by `scripts/build-site-fonts.py` to the weights the page uses. To use
+another weight, change it in the script and in the `@font-face` rules. `docs/assets/social-card.jpg` (1200 × 630) is the picture
+shown when someone shares the site's link.
 
 ## Download counts
 

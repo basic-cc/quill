@@ -47,6 +47,8 @@ public sealed class FormatBar : UserControl
     private bool _syncing;
 
     private readonly Border _band;
+    private readonly StackPanel _row;
+    private double _leftInset, _reserved, _above;
 
     public FormatBar(PageEditor editor)
     {
@@ -72,6 +74,7 @@ public sealed class FormatBar : UserControl
             });
         }
         ToolTipService.SetToolTip(_style, "Paragraph style");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_style, "ParagraphStyle");
         _style.SelectionChanged += (_, _) =>
         {
             if (_syncing || _style.SelectedItem is not ComboBoxItem { Tag: BlockType type }) return;
@@ -103,7 +106,7 @@ public sealed class FormatBar : UserControl
                 e.Handled = true;
             }
         };
-        _size.LostFocus += (_, _) => Update(_state);
+        _size.LostFocus += (_, _) => Show(_state);
 
         _bold = Tool(IconPaths.Bold, "Bold (Ctrl+B)", () => WithRich(t => t.ToggleBold()));
         _italic = Tool(IconPaths.Italic, "Italic (Ctrl+I)", () => WithRich(t => t.ToggleItalic()));
@@ -170,7 +173,7 @@ public sealed class FormatBar : UserControl
         };
         _linkFlyout.Closed += (_, _) => { if (!_linkApplied) _editor.FocusedText?.Refocus(); };
 
-        var row = new StackPanel
+        _row = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -195,20 +198,57 @@ public sealed class FormatBar : UserControl
             BorderBrush = InkToolbar.Res("DividerStrokeColorDefaultBrush", "CardStrokeColorDefaultBrush"),
             Child = new ScrollViewer
             {
-                Content = row,
+                Content = _row,
                 HorizontalScrollMode = ScrollMode.Enabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalScrollMode = ScrollMode.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
         };
-        ActualThemeChanged += (_, _) => { Update(_state); UpdateColorBars(); };
+        _row.SizeChanged += (_, _) => ToolsWidthChanged?.Invoke();
+        _band.SizeChanged += (_, _) => Place();
+        ActualThemeChanged += (_, _) => { Show(_state); UpdateColorBars(); };
         OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) };
         Update(null);
     }
 
     /// <summary>Moves the buttons clear of whatever floats over the bar's left end.</summary>
-    public void SetLeftInset(double inset) => _band.Padding = new Thickness(8 + inset, 4, 8, 4);
+    public void SetLeftInset(double inset)
+    {
+        _leftInset = inset;
+        Place();
+    }
+
+    /// <summary>No band behind the buttons, only the page's own background (with the title at the top left).</summary>
+    public void SetClear(bool clear)
+    {
+        _band.Background = clear ? new SolidColorBrush(Colors.Transparent) : Palette.ChromeBackground;
+        _band.BorderThickness = new Thickness(0, 0, 0, clear ? 0 : 1);
+    }
+
+    /// <summary>How wide the buttons are together.</summary>
+    public double ToolsWidth => _row.ActualWidth;
+    public event Action? ToolsWidthChanged;
+
+    /// <summary>
+    /// Keeps the buttons out of the first <paramref name="width"/> after the inset, and out of the top
+    /// <paramref name="above"/> of the bar (the page's title, see <see cref="CornerHeader"/>).
+    /// </summary>
+    public void SetReserved(double width, double above)
+    {
+        _reserved = width;
+        _above = above;
+        Place();
+    }
+
+    /// <summary>The buttons stay centred while that leaves the reserved part free, and move right only as far as they must.</summary>
+    private void Place()
+    {
+        var spare = _band.ActualWidth - _leftInset - _row.ActualWidth; // both sides of the buttons together
+        var shift = Math.Clamp(2 * _reserved - spare, 0, _reserved);
+        var padding = new Thickness(8 + _leftInset + shift, 4 + _above, 8, 4);
+        if (_band.Padding != padding) _band.Padding = padding;
+    }
 
     public bool IsHiddenForPen { get; private set; }
 
@@ -228,6 +268,12 @@ public sealed class FormatBar : UserControl
 
     /// <summary>Shows the formatting at the caret; null when no text block has the caret (most tools are then disabled).</summary>
     public void Update(FormatState? s)
+    {
+        if (s is not null && s == _state) return; // most keys change nothing here
+        Show(s);
+    }
+
+    private void Show(FormatState? s)
     {
         _state = s;
         var text = s is not null;
