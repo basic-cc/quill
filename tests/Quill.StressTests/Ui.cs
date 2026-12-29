@@ -62,6 +62,12 @@ public static class Ui
         Thread.Sleep(500);
         var titleBox = s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title");
         var shown = GetText(titleBox);
+        // Leaving a page whose file is locked takes a moment, and Quill can answer with the old title meanwhile.
+        for (var waited = 0; shown != title && waited < 5000; waited += 250)
+        {
+            Thread.Sleep(250);
+            shown = GetText(s.WaitFor(cf => cf.ByAutomationId("PageTitle"), Short, "the page title"));
+        }
         if (shown != title) throw new StressFailure($"Opened \"{title}\" but the page shows \"{shown}\".");
     }
 

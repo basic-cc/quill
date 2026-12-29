@@ -596,8 +596,7 @@ public sealed class NotebookStore : IDisposable
         lock (_lock)
         {
             PrepareSave(page, touch, preview);
-            string? conflictTitle = null;
-            CommitSave(page, PageFile.Serialize(page), ref conflictTitle, SwapAttempts);
+            CommitSave(page, PageFile.Serialize(page), SwapAttempts);
             if (WritePreviews && preview) PreviewChanged?.Invoke(page.Id);
         }
     }
@@ -617,7 +616,6 @@ public sealed class NotebookStore : IDisposable
             PrepareSave(copy, touch: true, preview: false);
         }
         var data = PageFile.Serialize(copy);
-        string? conflictTitle = null;
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -625,7 +623,7 @@ public sealed class NotebookStore : IDisposable
                 lock (_lock)
                 {
                     if (!_pages.ContainsKey(copy.Id)) return false;
-                    CommitSave(copy, data, ref conflictTitle, swapAttempts: 1);
+                    CommitSave(copy, data, swapAttempts: 1);
                     return true;
                 }
             }
@@ -661,9 +659,12 @@ public sealed class NotebookStore : IDisposable
         }
     }
 
+    // Another PC's version of these pages was kept as a page of its own (its title), but the page itself couldn't be saved
+    // yet. Saving it again mustn't keep that version twice, and says so once it works. Guarded by _lock.
+    private readonly Dictionary<string, string> _keptVersions = new();
+
     /// <summary>Writes a prepared page to its file and updates the index.</summary>
-    /// <param name="conflictTitle">Set once another PC's version has been kept, so that trying again doesn't keep it twice.</param>
-    private void CommitSave(Page page, byte[] data, ref string? conflictTitle, int swapAttempts)
+    private void CommitSave(Page page, byte[] data, int swapAttempts)
     {
         if (!_sections.TryGetValue(page.SectionId, out var sec))
             throw new InvalidOperationException("That section no longer exists.");
@@ -680,7 +681,7 @@ public sealed class NotebookStore : IDisposable
         // Keep that version as its own page rather than writing over it.
         if (oldFile is not null && _known.TryGetValue(page.Id, out var known) && StampOf(oldFile) is { } now && now != known)
         {
-            conflictTitle = KeepOtherVersion(oldFile, page.Title);
+            _keptVersions[page.Id] = KeepOtherVersion(oldFile, page.Title);
             _known[page.Id] = now;
         }
 
@@ -703,10 +704,10 @@ public sealed class NotebookStore : IDisposable
         tx.Commit();
         _pages[page.Id] = new PageEntry(header, file);
         if (StampOf(file) is { } saved) _known[page.Id] = saved;
-        if (conflictTitle is not null)
+        if (_keptVersions.Remove(page.Id, out var kept))
         {
             ScanLocked(); // list the kept copy right away
-            SaveConflict?.Invoke(header.Title, conflictTitle);
+            SaveConflict?.Invoke(header.Title, kept);
         }
     }
 
