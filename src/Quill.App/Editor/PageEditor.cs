@@ -161,6 +161,11 @@ public sealed class PageEditor : Grid, IBlockHost
 
     private Page? _page;
     private bool _dirty;
+    private int _edits; // counts changes, so a save knows whether there were more while it was writing
+    private PendingSave? _saving;
+
+    /// <summary>A save going on in the background. The page counts as unsaved (<see cref="_dirty"/>) until it's done.</summary>
+    private sealed record PendingSave(Page Page, Page Copy, int Edits, CancellationTokenSource Hurry, Task<bool> Work);
     private bool _loading;
     private IBlockView? _focused;
 
@@ -488,7 +493,7 @@ public sealed class PageEditor : Grid, IBlockHost
         _saveTimer = dq.CreateTimer();
         _saveTimer.Interval = TimeSpan.FromMilliseconds(700);
         _saveTimer.IsRepeating = false;
-        _saveTimer.Tick += (_, _) => Save();
+        _saveTimer.Tick += (_, _) => SaveInBackground();
 
         // The Explorer preview picture is drawn in the background once writing pauses, never during a save.
         _previewTimer = dq.CreateTimer();
@@ -1270,12 +1275,72 @@ public sealed class PageEditor : Grid, IBlockHost
         _areaVersion++;
         if (_loading || _batching || _page is null) return;
         _dirty = true;
+        _edits++;
         _saveTimer.Stop();
         _saveTimer.Start();
         if (_dividersShown && !_dividerTimer.IsRunning) _dividerTimer.Start();
     }
 
-    /// <summary>Writes pending changes to the database now.</summary>
+    /// <summary>
+    /// Writes a copy of the page on a background thread, so writing goes on while it's saved. For the saves nothing waits
+    /// for; everything else (switching pages, exporting, closing) uses <see cref="Save"/>.
+    /// </summary>
+    private void SaveInBackground()
+    {
+        _saveTimer.Stop();
+        if (!_dirty || _page is null) return;
+        if (_saving is not null) { _saveTimer.Start(); return; } // one at a time, so an older copy never lands last
+        try
+        {
+            SyncBlockOrder();
+            RecordInkLayout();
+            var store = App.Library.Store;
+            var copy = _page.Snapshot();
+            var hurry = new CancellationTokenSource();
+            var pending = _saving = new PendingSave(_page, copy, _edits, hurry, Task.Run(() => store.SaveSnapshot(copy, hurry.Token)));
+            _ = FinishLaterAsync(pending);
+        }
+        catch (Exception ex) { SaveFailed(ex); }
+    }
+
+    private async Task FinishLaterAsync(PendingSave pending)
+    {
+        try { await pending.Work; } catch { /* FinishSave reports it */ }
+        FinishSave(pending);
+    }
+
+    /// <summary>Takes in the result of a background save, once.</summary>
+    private void FinishSave(PendingSave pending)
+    {
+        if (!ReferenceEquals(_saving, pending)) return;
+        _saving = null;
+        pending.Page.UpdatedAt = pending.Copy.UpdatedAt;
+        pending.Page.Preview = pending.Copy.Preview;
+        if (pending.Work.Exception is { } error)
+        {
+            if (!pending.Hurry.IsCancellationRequested) SaveFailed(error.InnerException ?? error); // else Save tries again now
+            return;
+        }
+        if (!pending.Work.Result) return; // the page is gone from the library: the next look at the folder deals with it
+        if (_edits == pending.Edits) _dirty = false;
+        _previewTimer.Stop();
+        _previewTimer.Start();
+    }
+
+    /// <summary>Like <see cref="Save"/>, without holding up the window. Changes made meanwhile are saved a moment later.</summary>
+    public async Task SaveAsync()
+    {
+        SaveInBackground();
+        if (_saving is { } pending) await FinishLaterAsync(pending);
+    }
+
+    private void SaveFailed(Exception ex)
+    {
+        App.Log("Save failed: " + ex);
+        Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
+    }
+
+    /// <summary>Writes pending changes to the database now, after any save still going on in the background.</summary>
     /// <remarks>
     /// Saves skip drawing the Explorer preview picture (a Skia render and PNG encode that used to run on the UI thread
     /// every time you paused writing); it is drawn in the background a few seconds later instead.
@@ -1283,6 +1348,12 @@ public sealed class PageEditor : Grid, IBlockHost
     public void Save()
     {
         _saveTimer.Stop();
+        if (_saving is { } pending)
+        {
+            pending.Hurry.Cancel(); // no waiting for a locked file twice
+            try { pending.Work.Wait(); } catch (AggregateException) { /* saved again below */ }
+            FinishSave(pending);
+        }
         if (!_dirty || _page is null) return;
         try
         {
@@ -1293,11 +1364,7 @@ public sealed class PageEditor : Grid, IBlockHost
             _previewTimer.Stop();
             _previewTimer.Start();
         }
-        catch (Exception ex)
-        {
-            App.Log("Save failed: " + ex);
-            Message?.Invoke("Couldn't save: " + ex.Message, InfoBarSeverity.Error);
-        }
+        catch (Exception ex) { SaveFailed(ex); }
     }
 
     /// <summary>

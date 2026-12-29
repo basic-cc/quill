@@ -1420,7 +1420,7 @@ public sealed class MainWindow : Window
         _rescanTimer = dq.CreateTimer();
         _rescanTimer.Interval = TimeSpan.FromMilliseconds(700);
         _rescanTimer.IsRepeating = false;
-        _rescanTimer.Tick += (_, _) => RescanLibrary();
+        _rescanTimer.Tick += (_, _) => _ = RescanLibraryAsync();
         try
         {
             _watcher = new FileSystemWatcher(App.Library.RootPath)
@@ -1449,16 +1449,30 @@ public sealed class MainWindow : Window
         _pollTimer = dq.CreateTimer();
         _pollTimer.Interval = TimeSpan.FromSeconds(30);
         _pollTimer.IsRepeating = true;
-        _pollTimer.Tick += (_, _) => RescanLibrary();
+        _pollTimer.Tick += (_, _) => _ = RescanLibraryAsync();
         _pollTimer.Start();
     }
 
-    private void RescanLibrary()
+    private bool _rescanning;
+
+    private async Task RescanLibraryAsync()
     {
-        bool changed;
-        _editor.Save(); // so the files on disk match what's on screen before we compare
-        try { changed = App.Library.Store.Rescan(); }
-        catch (Exception ex) { App.Log("Rescan failed: " + ex); return; }
+        if (_rescanning) { _rescanTimer?.Start(); return; } // look again after this one
+        _rescanning = true;
+        try
+        {
+            await _editor.SaveAsync(); // so the files on disk match what's on screen before we compare
+            var store = App.Library.Store;
+            TakeInRescan(await Task.Run(store.Rescan));
+        }
+        catch (Exception ex) { App.Log("Rescan failed: " + ex); }
+        finally { _rescanning = false; }
+    }
+
+    private void TakeInRescan(bool changed)
+    {
+        // Something was typed while the folder was being read, perhaps a new title: it counts, not the file's older one.
+        if (changed && _editor.IsDirty) _editor.Save();
 
         // The open page was changed outside Quill (a sync app brought in an edit from another PC) and has no unsaved
         // edits here: show the new version. (With unsaved edits, the save above kept the other version as its own page.)
