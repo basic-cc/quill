@@ -472,6 +472,12 @@ public sealed class PdfExporter
         private const double IntoMargin = 30;
 
         /// <summary>
+        /// The same for a drawing that ends there, so three lines of text may differ. Its last bit of empty room, up to
+        /// <see cref="EndRoom"/> (DIPs), doesn't count. That still leaves 14 points of paper below the writing.
+        /// </summary>
+        private const double EndIntoMargin = 40, EndRoom = 12;
+
+        /// <summary>
         /// How much of a drawing goes on this page in page view: up to the page's end, a little more if the writing
         /// there ends just past it, or less if that would cut through writing with clear space not too far above.
         /// Heights are in points from the top of the drawing.
@@ -479,7 +485,7 @@ public sealed class PdfExporter
         private static double CutBetweenStrokes(Block b, double from, double to, double scale)
         {
             // A drawing that all but fits isn't cut at all, nor is it for the empty room at its end.
-            if (PageLayout.InkHeight(b) * scale <= to + IntoMargin) return PageLayout.InkHeight(b) * scale;
+            if ((PageLayout.InkHeight(b) - EndRoom) * scale <= to + EndIntoMargin && InkBottom(b) * scale <= to + EndIntoMargin) return PageLayout.InkHeight(b) * scale;
             // A stroke that only just touches the page's end (the pen stops there in page view) stays on this page.
             const double touch = 3;
             var spans = b.Strokes.Where(s => s.Points.Count > 0)
@@ -635,6 +641,10 @@ public sealed class PdfExporter
             }
         }
 
+        /// <summary>How far down a drawing area its writing goes (DIPs).</summary>
+        private static double InkBottom(Block b) =>
+            b.Strokes.Where(s => s.Points.Count > 0).Select(s => s.Points.Max(p => p.Y) + s.Width).DefaultIfEmpty(0).Max();
+
         private void WriteInk(Block b)
         {
             var bgH = PdfPageSize.Width(b) * _source.Aspect(b);
@@ -658,8 +668,8 @@ public sealed class PdfExporter
             // Page view: a drawing area that starts at the very end of a page would move to the next one whole. If its
             // writing still fits (into the margin a little, as on screen, where the text above can come out a line
             // shorter), it stays, without the empty room under the writing.
-            var inkBottom = b.Strokes.Where(s => s.Points.Count > 0).Select(s => s.Points.Max(p => p.Y) + s.Width).DefaultIfEmpty(0).Max() * scale;
-            var stay = _paged && bgH <= 0 && _y >= Bottom - 20 && _y > Margin + 1 && _y + inkBottom <= Bottom + IntoMargin;
+            var inkBottom = InkBottom(b) * scale;
+            var stay = _paged && bgH <= 0 && _y >= Bottom - 20 && _y > Margin + 1 && _y + inkBottom <= Bottom + EndIntoMargin;
             if (stay) totalPt = Math.Max(0, Math.Min(totalPt, Math.Max(inkBottom, Bottom - _y)));
 
             double offsetPt = 0;
