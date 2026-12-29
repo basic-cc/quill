@@ -182,4 +182,112 @@ public class DataSafetyTests
         }
         Assert.True(refused > 20);
     }
+
+    // ------------------------------------------------------------------ saving in the background
+
+    /// <summary>Makes every write of the page fail, as when a sync app has its file locked, until it's disposed.</summary>
+    private sealed class Blocked : IDisposable
+    {
+        private readonly string _path;
+        public Blocked(Library lib, string pageId) => Directory.CreateDirectory(_path = lib.Store.GetPath(pageId)! + ".tmp");
+        public void Dispose() => Directory.Delete(_path);
+    }
+
+    [Fact]
+    public void ASnapshotIsSavedAsItWasWhenTaken()
+    {
+        using var t = new TempLibrary();
+        var page = Sample(t.Library);
+        page.Blocks[0].Text = "first";
+        var copy = page.Snapshot();
+        page.Blocks[0].Text = "second";
+        page.Blocks[1].Strokes[0].Points.Add(new(9, 9, 0.5f));
+        page.Blocks.Add(new Block { Text = "later" });
+
+        Assert.True(t.Library.Store.SaveSnapshot(copy));
+
+        var saved = t.Library.Store.LoadPage(page.Id)!;
+        Assert.Equal(new[] { "first", "" }, saved.Blocks.Select(b => b.Text));
+        Assert.Equal(page.Blocks.Take(2).Select(b => b.Id), saved.Blocks.Select(b => b.Id));
+        Assert.Equal(2, saved.Blocks[1].Strokes[0].Points.Count);
+    }
+
+    [Fact]
+    public void ASnapshotOfADeletedPageDoesNotBringItBack()
+    {
+        using var t = new TempLibrary();
+        var page = Sample(t.Library);
+        t.Library.Store.DeletePage(page.Id);
+        Assert.False(t.Library.Store.SaveSnapshot(page.Snapshot()));
+        t.Library.Store.Rescan();
+        Assert.Null(t.Library.Store.LoadPage(page.Id));
+    }
+
+    [Fact]
+    public async Task ALockedPageIsTriedAgainWithoutHoldingUpTheRest()
+    {
+        using var t = new TempLibrary();
+        var store = t.Library.Store;
+        var page = Sample(t.Library);
+        page.Blocks[0].Text = "newer";
+        Task<bool> saving;
+        using (new Blocked(t.Library, page.Id))
+        {
+            saving = Task.Run(() => store.SaveSnapshot(page.Snapshot()));
+            // It waits 750 ms in all between its tries. Meanwhile everything else can use the library.
+            var slowest = TimeSpan.Zero;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 300)
+            {
+                var before = clock.Elapsed;
+                store.GetSetting("anything");
+                if (clock.Elapsed - before > slowest) slowest = clock.Elapsed - before;
+                await Task.Delay(5);
+            }
+            Assert.False(saving.IsCompleted);
+            Assert.True(slowest < TimeSpan.FromMilliseconds(200), $"The library was held up for {slowest.TotalMilliseconds:0} ms.");
+        }
+        Assert.True(await saving);
+        Assert.Equal("newer", store.LoadPage(page.Id)!.Blocks[0].Text);
+    }
+
+    [Fact]
+    public void APageThatStaysLockedIsReported()
+    {
+        using var t = new TempLibrary();
+        var page = Sample(t.Library);
+        page.Blocks[0].Text = "newer";
+        using (new Blocked(t.Library, page.Id))
+            Assert.ThrowsAny<Exception>(() => t.Library.Store.SaveSnapshot(page.Snapshot()));
+        Assert.Equal("hello", t.Library.Store.LoadPage(page.Id)!.Blocks[0].Text);
+        Assert.True(t.Library.Store.SaveSnapshot(page.Snapshot()));
+        Assert.Equal("newer", t.Library.Store.LoadPage(page.Id)!.Blocks[0].Text);
+    }
+
+    [Fact]
+    public async Task AnotherPcsVersionIsKeptOnceHoweverOftenTheSaveIsTried()
+    {
+        using var t = new TempLibrary();
+        var store = t.Library.Store;
+        var page = Sample(t.Library);
+        var other = page.Snapshot();
+        other.Blocks[0].Text = "from another PC";
+        var file = store.GetPath(page.Id)!;
+        File.WriteAllBytes(file, PageFile.Serialize(other));
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
+        page.Blocks[0].Text = "mine";
+
+        Task<bool> saving;
+        using (new Blocked(t.Library, page.Id))
+        {
+            saving = Task.Run(() => store.SaveSnapshot(page.Snapshot()));
+            await Task.Delay(350);
+            Assert.False(saving.IsCompleted);
+        }
+        Assert.True(await saving);
+
+        Assert.Equal("mine", store.LoadPage(page.Id)!.Blocks[0].Text);
+        var kept = Assert.Single(store.GetPages(page.SectionId), p => p.Id != page.Id);
+        Assert.Equal("from another PC", store.LoadPage(kept.Id)!.Blocks[0].Text);
+    }
 }
