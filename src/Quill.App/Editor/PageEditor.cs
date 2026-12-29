@@ -165,7 +165,7 @@ public sealed class PageEditor : Grid, IBlockHost
     private PendingSave? _saving;
 
     /// <summary>A save going on in the background. The page counts as unsaved (<see cref="_dirty"/>) until it's done.</summary>
-    private sealed record PendingSave(Page Page, Page Copy, int Edits, Task<bool> Work);
+    private sealed record PendingSave(Page Page, Page Copy, int Edits, CancellationTokenSource Hurry, Task<bool> Work);
     private bool _loading;
     private IBlockView? _focused;
 
@@ -1296,7 +1296,8 @@ public sealed class PageEditor : Grid, IBlockHost
             RecordInkLayout();
             var store = App.Library.Store;
             var copy = _page.Snapshot();
-            var pending = _saving = new PendingSave(_page, copy, _edits, Task.Run(() => store.SaveSnapshot(copy)));
+            var hurry = new CancellationTokenSource();
+            var pending = _saving = new PendingSave(_page, copy, _edits, hurry, Task.Run(() => store.SaveSnapshot(copy, hurry.Token)));
             _ = FinishLaterAsync(pending);
         }
         catch (Exception ex) { SaveFailed(ex); }
@@ -1315,7 +1316,11 @@ public sealed class PageEditor : Grid, IBlockHost
         _saving = null;
         pending.Page.UpdatedAt = pending.Copy.UpdatedAt;
         pending.Page.Preview = pending.Copy.Preview;
-        if (pending.Work.Exception is { } error) { SaveFailed(error.InnerException ?? error); return; }
+        if (pending.Work.Exception is { } error)
+        {
+            if (!pending.Hurry.IsCancellationRequested) SaveFailed(error.InnerException ?? error); // else Save tries again now
+            return;
+        }
         if (!pending.Work.Result) return; // the page is gone from the library: the next look at the folder deals with it
         if (_edits == pending.Edits) _dirty = false;
         _previewTimer.Stop();
@@ -1345,7 +1350,8 @@ public sealed class PageEditor : Grid, IBlockHost
         _saveTimer.Stop();
         if (_saving is { } pending)
         {
-            try { pending.Work.Wait(); } catch (AggregateException) { /* FinishSave reports it */ }
+            pending.Hurry.Cancel(); // no waiting for a locked file twice
+            try { pending.Work.Wait(); } catch (AggregateException) { /* saved again below */ }
             FinishSave(pending);
         }
         if (!_dirty || _page is null) return;

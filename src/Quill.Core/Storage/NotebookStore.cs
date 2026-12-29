@@ -607,8 +607,9 @@ public sealed class NotebookStore : IDisposable
     /// locked: the slow parts, turning the page into a file and waiting to try again, happen outside the store's lock.
     /// </summary>
     /// <param name="copy">A <see cref="Page.Snapshot"/> nothing else touches. Gets the new modified time and the latest preview picture.</param>
+    /// <param name="hurry">Cancelled when something waits for this save: it then tries at most once more, without waiting.</param>
     /// <returns>False, with nothing written, if the page isn't in the library any more: saving it would bring it back.</returns>
-    public bool SaveSnapshot(Page copy)
+    public bool SaveSnapshot(Page copy, CancellationToken hurry = default)
     {
         lock (_lock)
         {
@@ -628,8 +629,9 @@ public sealed class NotebookStore : IDisposable
                     return true;
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < SwapAttempts) { }
-            Thread.Sleep(50 * attempt);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       && attempt < SwapAttempts && !hurry.IsCancellationRequested) { }
+            hurry.WaitHandle.WaitOne(50 * attempt);
         }
     }
 

@@ -265,6 +265,21 @@ public class DataSafetyTests
     }
 
     [Fact]
+    public async Task ASaveSomethingWaitsForStopsTryingRightAway()
+    {
+        using var t = new TempLibrary();
+        var page = Sample(t.Library);
+        using var blocked = new Blocked(t.Library, page.Id);
+        using var hurry = new CancellationTokenSource();
+        var saving = Task.Run(() => t.Library.Store.SaveSnapshot(page.Snapshot(), hurry.Token));
+        await Task.Delay(320); // now in its fourth wait, of 200 ms, or just before it
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        hurry.Cancel();
+        await Assert.ThrowsAnyAsync<Exception>(() => saving);
+        Assert.True(clock.ElapsedMilliseconds < 300, $"It went on for {clock.ElapsedMilliseconds} ms.");
+    }
+
+    [Fact]
     public async Task AnotherPcsVersionIsKeptOnceHoweverOftenTheSaveIsTried()
     {
         using var t = new TempLibrary();
