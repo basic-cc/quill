@@ -18,6 +18,7 @@ public sealed class DataSafety(StressRun run)
         run.Step("kill-while-saving", KillWhileSaving);
         run.Step("two-windows", TwoWindows);
         run.Step("locked-page", LockedPage);
+        run.Step("save-pauses", SavePauses);
         run.Step("damaged-pages", DamagedPages);
     }
 
@@ -134,6 +135,53 @@ public sealed class DataSafety(StressRun run)
             }
         }
         run.Launch();
+    }
+
+    /// <summary>
+    /// Typing with stops long enough for Quill to save, first normally and then with the page's file locked: its window
+    /// has to go on answering while it saves, and what was typed has to be saved once the file is free.
+    /// </summary>
+    private void SavePauses()
+    {
+        var title = NewPage("Pauses");
+        QuillSession.TypeText("before ");
+        WaitUntilSaved(title, "before");
+        var file = LibraryProbe.Pages(Data).First(p => p.Page.Title == title).Path;
+        long Worst(string word)
+        {
+            var hwnd = run.Session.Hwnd;
+            var going = true;
+            var worst = 0L;
+            var probe = new Thread(() =>
+            {
+                while (Volatile.Read(ref going))
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    Native.Responds(hwnd, 15_000);
+                    worst = Math.Max(worst, sw.ElapsedMilliseconds);
+                    Thread.Sleep(10);
+                }
+            }) { IsBackground = true };
+            probe.Start();
+            for (var i = 0; i < 6; i++)
+            {
+                QuillSession.TypeText($"{word}{i}x ");
+                Thread.Sleep(1500);
+            }
+            Volatile.Write(ref going, false);
+            probe.Join();
+            return worst;
+        }
+        var free = Worst("free");
+        long locked;
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) locked = Worst("locked");
+        Console.WriteLine($"  save-pauses: the window took {free} ms at worst to answer while saving, {locked} ms with the page's file locked");
+        QuillSession.TypeText("after ");
+        WaitUntilSaved(title, "after");
+        var text = LibraryProbe.AllText(LibraryProbe.FindPage(Data, title)!);
+        var lost = Enumerable.Range(0, 6).SelectMany(i => new[] { $"free{i}x", $"locked{i}x" }).Where(w => !text.Contains(w)).ToList();
+        if (lost.Count > 0) throw new StressFailure($"Typed while saving, and not in the page now: {string.Join(", ", lost)}.");
+        if (locked > 500) throw new StressFailure($"Quill stood still for {locked} ms while its page file was locked.");
     }
 
     private void DamagedPages()

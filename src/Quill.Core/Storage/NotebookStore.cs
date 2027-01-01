@@ -595,70 +595,119 @@ public sealed class NotebookStore : IDisposable
     {
         lock (_lock)
         {
-            if (!_sections.TryGetValue(page.SectionId, out var sec))
-                throw new InvalidOperationException("That section no longer exists.");
-            if (touch) page.UpdatedAt = DateTimeOffset.UtcNow;
-            for (int i = 0; i < page.Blocks.Count; i++)
-            {
-                page.Blocks[i].PageId = page.Id;
-                page.Blocks[i].SortOrder = i;
-            }
-
-            _pages.TryGetValue(page.Id, out var existing);
-            var oldFile = existing?.File;
-            string file;
-            if (oldFile is not null && string.Equals(Path.GetDirectoryName(oldFile), sec.Dir, StringComparison.OrdinalIgnoreCase)
-                && TitleMatchesName(page.Title, Path.GetFileNameWithoutExtension(oldFile), "Untitled page"))
-                file = oldFile;
-            else
-                file = UniquePath(sec.Dir, SafeName(page.Title, "Untitled page"), PageFile.Extension, oldFile);
-
-            if (WritePreviews && preview)
-            {
-                page.Preview = RenderPreview(page) ?? page.Preview;
-                _freshPreviews.Remove(page.Id);
-                _stalePreviews.Remove(page.Id);
-            }
-            else
-            {
-                // A picture drawn in the background since this page object was loaded is newer than the one it holds.
-                if (_freshPreviews.Remove(page.Id, out var fresh)) page.Preview = fresh;
-                if (WritePreviews) _stalePreviews.Add(page.Id);
-            }
-            var data = PageFile.Serialize(page);
-
-            // Changed outside Quill since we last read or wrote it (a sync app brought in an edit made on another PC)?
-            // Keep that version as its own page rather than writing over it.
-            string? conflictTitle = null;
-            if (oldFile is not null && _known.TryGetValue(page.Id, out var known) && StampOf(oldFile) is { } now && now != known)
-                conflictTitle = KeepOtherVersion(oldFile, page.Title);
-
-            if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
-            {
-                // Rename/move the file, then write to it. The page is in one file or the other at every moment, so
-                // Quill being closed in between (a crash, the power going) can't make it disappear.
-                File.Move(oldFile, file);
-                try { WriteAtomic(file, data); }
-                catch { File.Move(file, oldFile); throw; }
-                Exec("DELETE FROM page_cache WHERE path=$p", ("$p", oldFile));
-            }
-            else WriteAtomic(file, data);
-
-            var header = HeaderOf(page);
-            header.Title = TitleFor(page.Title, Path.GetFileNameWithoutExtension(file), "Untitled page");
-            using var tx = _db.BeginTransaction();
-            UpsertCache(file, header, new FileInfo(file));
-            UpsertFts(page);
-            tx.Commit();
-            _pages[page.Id] = new PageEntry(header, file);
-            if (StampOf(file) is { } saved) _known[page.Id] = saved;
+            PrepareSave(page, touch, preview);
+            CommitSave(page, PageFile.Serialize(page), SwapAttempts);
             if (WritePreviews && preview) PreviewChanged?.Invoke(page.Id);
+        }
+    }
 
-            if (conflictTitle is not null)
+    /// <summary>
+    /// Saves a page from a background thread, so the editor never waits for the disk or for a sync app that has the file
+    /// locked: the slow parts, turning the page into a file and waiting to try again, happen outside the store's lock.
+    /// </summary>
+    /// <param name="copy">A <see cref="Page.Snapshot"/> nothing else touches. Gets the new modified time and the latest preview picture.</param>
+    /// <param name="hurry">Cancelled when something waits for this save: it then tries at most once more, without waiting.</param>
+    /// <returns>False, with nothing written, if the page isn't in the library any more: saving it would bring it back.</returns>
+    public bool SaveSnapshot(Page copy, CancellationToken hurry = default)
+    {
+        lock (_lock)
+        {
+            if (!_pages.ContainsKey(copy.Id)) return false;
+            PrepareSave(copy, touch: true, preview: false);
+        }
+        var data = PageFile.Serialize(copy);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
             {
-                ScanLocked(); // list the kept copy right away
-                SaveConflict?.Invoke(header.Title, conflictTitle);
+                lock (_lock)
+                {
+                    if (!_pages.ContainsKey(copy.Id)) return false;
+                    CommitSave(copy, data, swapAttempts: 1);
+                    return true;
+                }
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       && attempt < SwapAttempts && !hurry.IsCancellationRequested) { }
+            hurry.WaitHandle.WaitOne(50 * attempt);
+        }
+    }
+
+    /// <summary>Brings the page's times, block order and preview picture up to date before it's turned into a file.</summary>
+    private void PrepareSave(Page page, bool touch, bool preview)
+    {
+        if (!_sections.ContainsKey(page.SectionId))
+            throw new InvalidOperationException("That section no longer exists.");
+        if (touch) page.UpdatedAt = DateTimeOffset.UtcNow;
+        for (int i = 0; i < page.Blocks.Count; i++)
+        {
+            page.Blocks[i].PageId = page.Id;
+            page.Blocks[i].SortOrder = i;
+        }
+
+        if (WritePreviews && preview)
+        {
+            page.Preview = RenderPreview(page) ?? page.Preview;
+            _freshPreviews.Remove(page.Id);
+            _stalePreviews.Remove(page.Id);
+        }
+        else
+        {
+            // A picture drawn in the background since this page object was loaded is newer than the one it holds.
+            if (_freshPreviews.Remove(page.Id, out var fresh)) page.Preview = fresh;
+            if (WritePreviews) _stalePreviews.Add(page.Id);
+        }
+    }
+
+    // Another PC's version of these pages was kept as a page of its own (its title), but the page itself couldn't be saved
+    // yet. Saving it again mustn't keep that version twice, and says so once it works. Guarded by _lock.
+    private readonly Dictionary<string, string> _keptVersions = new();
+
+    /// <summary>Writes a prepared page to its file and updates the index.</summary>
+    private void CommitSave(Page page, byte[] data, int swapAttempts)
+    {
+        if (!_sections.TryGetValue(page.SectionId, out var sec))
+            throw new InvalidOperationException("That section no longer exists.");
+        _pages.TryGetValue(page.Id, out var existing);
+        var oldFile = existing?.File;
+        string file;
+        if (oldFile is not null && string.Equals(Path.GetDirectoryName(oldFile), sec.Dir, StringComparison.OrdinalIgnoreCase)
+            && TitleMatchesName(page.Title, Path.GetFileNameWithoutExtension(oldFile), "Untitled page"))
+            file = oldFile;
+        else
+            file = UniquePath(sec.Dir, SafeName(page.Title, "Untitled page"), PageFile.Extension, oldFile);
+
+        // Changed outside Quill since we last read or wrote it (a sync app brought in an edit made on another PC)?
+        // Keep that version as its own page rather than writing over it.
+        if (oldFile is not null && _known.TryGetValue(page.Id, out var known) && StampOf(oldFile) is { } now && now != known)
+        {
+            _keptVersions[page.Id] = KeepOtherVersion(oldFile, page.Title);
+            _known[page.Id] = now;
+        }
+
+        if (oldFile is not null && !string.Equals(oldFile, file, StringComparison.Ordinal) && File.Exists(oldFile))
+        {
+            // Rename/move the file, then write to it. The page is in one file or the other at every moment, so
+            // Quill being closed in between (a crash, the power going) can't make it disappear.
+            File.Move(oldFile, file);
+            try { WriteAtomic(file, data, swapAttempts); }
+            catch { File.Move(file, oldFile); throw; }
+            Exec("DELETE FROM page_cache WHERE path=$p", ("$p", oldFile));
+        }
+        else WriteAtomic(file, data, swapAttempts);
+
+        var header = HeaderOf(page);
+        header.Title = TitleFor(page.Title, Path.GetFileNameWithoutExtension(file), "Untitled page");
+        using var tx = _db.BeginTransaction();
+        UpsertCache(file, header, new FileInfo(file));
+        UpsertFts(page);
+        tx.Commit();
+        _pages[page.Id] = new PageEntry(header, file);
+        if (StampOf(file) is { } saved) _known[page.Id] = saved;
+        if (_keptVersions.Remove(page.Id, out var kept))
+        {
+            ScanLocked(); // list the kept copy right away
+            SaveConflict?.Invoke(header.Title, kept);
         }
     }
 
@@ -1017,11 +1066,13 @@ public sealed class NotebookStore : IDisposable
         }
     }
 
+    private const int SwapAttempts = 6;
+
     /// <summary>
     /// Writes to a temp file and swaps it in, so a sync app never uploads half a page. Sync apps briefly lock files
     /// while they upload them, so the swap is retried for about a second before giving up.
     /// </summary>
-    internal static void WriteAtomic(string path, byte[] data)
+    internal static void WriteAtomic(string path, byte[] data, int attempts = SwapAttempts)
     {
         var tmp = path + ".tmp";
         using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -1040,7 +1091,7 @@ public sealed class NotebookStore : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (attempt >= 6)
+                if (attempt >= attempts)
                 {
                     try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                     throw;

@@ -58,6 +58,15 @@ public sealed class Page
     public byte[]? Preview { get; set; }
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? "Untitled page" : Title;
+
+    /// <summary>A copy with the same ids that shares nothing editable with this page, to save while this one is edited.</summary>
+    public Page Snapshot()
+    {
+        var p = (Page)MemberwiseClone();
+        p.Annotations = Annotations.Select(s => s.Clone()).ToList();
+        p.Blocks = Blocks.Select(b => b.Clone(newId: false)).ToList();
+        return p;
+    }
 }
 
 public enum BlockType
