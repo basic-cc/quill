@@ -1,0 +1,43 @@
+name: Winget live test
+# Temporary: installs Quill from the public winget source, then updates it with the new manifest.
+on:
+  push:
+    branches: [claude/project-thread-mbtrcs]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  live:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - name: winget install quillnote (public source, normal Windows prompts)
+        timeout-minutes: 3
+        run: |
+          winget source update --name winget --disable-interactivity
+          winget search quill --source winget --accept-source-agreements --disable-interactivity
+          winget install quillnote --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
+          Get-Content "$env:LOCALAPPDATA\Programs\Quill\release.txt"
+      - name: Validate and update to the new version
+        if: always()
+        timeout-minutes: 3
+        env:
+          SEE_MASK_NOZONECHECKS: 1
+        run: |
+          winget validate --manifest installer\winget --disable-interactivity
+          if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate failed ($LASTEXITCODE)" }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest installer\winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "update failed ($LASTEXITCODE)" }
+          "release.txt: $(Get-Content "$env:LOCALAPPDATA\Programs\Quill\release.txt")"
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Format-List PSChildName, DisplayName, DisplayVersion, Publisher
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Quill\Quill.exe" -PassThru
+          Start-Sleep 20
+          $p.Refresh(); if ($p.HasExited) { throw "Quill exited ($($p.ExitCode))" }
+          "Quill is running"; Stop-Process $p -Force; Start-Sleep 2
+          winget uninstall --manifest installer\winget --silent --disable-interactivity --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
