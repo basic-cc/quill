@@ -1,0 +1,24 @@
+name: Winget live test
+# Temporary: installs Quill from the public winget source with the command shown on the website.
+on:
+  push:
+    branches: [claude/project-thread-mbtrcs]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - shell: pwsh
+        run: |
+          winget source update --name winget --disable-interactivity
+          winget search quillnote --source winget --accept-source-agreements --disable-interactivity
+          winget install quillnote --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
+          $v = Get-Content "$env:LOCALAPPDATA\Programs\Quill\release.txt"; "Installed version: $v"
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Quill\Quill.exe" -PassThru
+          Start-Sleep 15
+          $p.Refresh(); if ($p.HasExited) { throw "Quill exited ($($p.ExitCode))" }
+          "Quill is running"; Stop-Process $p -Force
+          if ($v -ne '1.2.2') { throw "expected 1.2.2, got $v" }
