@@ -90,6 +90,10 @@ h1{font-size:clamp(32px,5vw,68px);font-weight:750;letter-spacing:-.045em;line-he
 .lede p{margin:0;font-size:clamp(17px,1.6vw,20px);color:var(--mute);max-width:34em}
 .lede p b{color:var(--ink);font-weight:600}
 .cta{display:flex;gap:12px;flex-wrap:wrap}
+.cmd code{font:500 16px "JetBrains Mono",monospace;white-space:nowrap}
+.cmd span{min-width:3.6em;padding-left:12px;border-left:1px solid color-mix(in srgb,currentColor 35%,transparent);font-size:14px;text-align:center}
+.hero .btn.ghost{background:var(--bg)}
+.lede small{display:block;margin-top:12px;color:var(--mute);font-size:14px}
 /* Quill can't be installed on a phone, so phones get a link to send to a computer instead of the download buttons */
 html:not(.phone) .onphone,.phone .onpc{display:none!important}
 button.btn{border:0;font-size:inherit;cursor:pointer}
@@ -302,6 +306,7 @@ button.btn{border:0;font-size:inherit;cursor:pointer}
 .dl .btn.ghost{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
 .dl small{display:block;max-width:36em;margin-top:18px;color:#cfd7ff;font-size:14px}
 .dl small a{color:#fff}
+.dl .or{margin:26px 0 10px;font-size:15px}
 footer{padding-block:36px;font-size:14px;color:var(--mute)}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
 footer .brand{color:var(--ink);font-size:17px}
@@ -570,9 +575,11 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
       <p>The best of Notion, OneNote and Apple Notes in one free Windows app. Type and draw together, any way you like.</p>
       <div class="cta">
         <a class="btn onpc" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Windows</a>
+        <button class="btn ghost onpc cmd" type="button" data-copy="winget install quillnote" aria-label="Copy the install command: winget install quillnote"><code>winget install quillnote</code><span aria-live="polite">Copy</span></button>
         <button class="btn onphone" type="button" data-send>Send to my computer</button>
         <a class="btn ghost" href="#features">See what it does</a>
       </div>
+      <small class="onpc">Download the installer, or paste the command into Terminal. Snapdragon PC? Use the command or the <a href="#download">ARM64 installer</a>.</small>
     </div>
 
     <div class="stage">
@@ -808,8 +815,12 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
           <a class="btn" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe">Download for Intel / AMD</a>
           <a class="btn ghost" href="https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe">ARM64 (Snapdragon)</a>
         </div>
+        <p class="or">Or install with a command. Paste it into Terminal, and it picks the right version for your PC.</p>
+        <div class="cta">
+          <button class="btn ghost cmd" type="button" data-copy="winget install quillnote" aria-label="Copy the install command: winget install quillnote"><code>winget install quillnote</code><span aria-live="polite">Copy</span></button>
+        </div>
         <small id="dlversion" hidden></small>
-        <small>Windows warns about unsigned apps the first time you run one. Choose More info, then Run anyway. Zip files and checksums are on the <a href="https://github.com/basic-cc/quill/releases/latest">release page</a>.</small>
+        <small>Windows warns about the downloaded installer because it's unsigned. Choose More info, then Run anyway. Zip files and checksums are on the <a href="https://github.com/basic-cc/quill/releases/latest">release page</a>.</small>
       </div>
       <div class="onphone">
         <h2>Download it on your computer.</h2>
@@ -863,6 +874,15 @@ html.js .anim:not(.in) *{animation-play-state:paused!important}
   document.querySelectorAll('[data-send]').forEach(button => button.addEventListener('click', () => {
     if (!navigator.share) return copy(button);
     navigator.share({ title: 'Quill for Windows', url: link }).catch(error => { if (error.name !== 'AbortError') copy(button); });   // AbortError: the share sheet was closed
+  }));
+
+  // the install command: click to copy, or select it where the clipboard isn't available
+  document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', () => {
+    const label = button.querySelector('span');
+    navigator.clipboard.writeText(button.dataset.copy).then(() => {
+      label.textContent = 'Copied';
+      setTimeout(() => { label.textContent = 'Copy'; }, 2000);
+    }, () => getSelection().selectAllChildren(button.querySelector('code')));
   }));
 
   // carousel: one card in focus. Each card stays for one round of its animation, then the next one slides in.

@@ -8,14 +8,24 @@ Type and handwrite conveniently. All local, finally on Windows.
 
 [Website](https://basic-cc.github.io/quill/) · [Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
 
-## Download
+## Install
+
+Open Terminal and run:
+
+```powershell
+winget install quillnote
+```
+
+[winget](https://learn.microsoft.com/windows/package-manager/winget/) comes with Windows 11 and current Windows 10, and picks the right version for your PC. Needs Windows 10 1809 or later.
+
+### Or download the installer
 
 | | |
 | --- | --- |
 | **[Quill-Setup-x64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-x64.exe)** | Intel / AMD. Most Surface Pro models. **Use this if unsure.** |
 | [Quill-Setup-ARM64.exe](https://github.com/basic-cc/quill/releases/latest/download/Quill-Setup-ARM64.exe) | Snapdragon. Surface Pro 11 and later, Surface Laptop 7. |
 
-Windows 10 1809 or later. Windows warns about unsigned apps the first time: **More info → Run anyway.**
+Windows warns about the downloaded installer because it's unsigned: **More info → Run anyway.**
 No installer wanted? Unzip [Quill-x64.zip](https://github.com/basic-cc/quill/releases/latest/download/Quill-x64.zip) or [Quill-ARM64.zip](https://github.com/basic-cc/quill/releases/latest/download/Quill-ARM64.zip) and run `Quill.exe`.
 
 <picture>
