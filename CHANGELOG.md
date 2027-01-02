@@ -3,6 +3,9 @@
 What's new in Quill, newest first. This file is built into the app and shown in the Changelog widget on the Home page,
 so write entries for people using Quill: one `## date · title` heading per change, then short bullets.
 
+## 2026-12-29 · Page view keeps writing on its sheet
+- In page view, writing at the bottom of a sheet no longer sometimes jumps to the top of the next one. In the PDF, it stays on the same page too.
+
 ## 2026-12-29 · Saving no longer interrupts writing
 - Quill saves your page in the background, so typing and drawing carry on without a pause. Before, it stood still for a moment each time another app, such as a sync app, had the page's file locked.
 

@@ -106,6 +106,25 @@ public class PageGapsTests
         Assert.Equal(2, ExportedPages(t, page));
     }
 
+    [Theory]
+    [InlineData(20, 44)] // up to three lines of text more in the PDF than on screen, and the pen at the sheet's end
+    [InlineData(17, 41)]
+    [InlineData(30, 58)]
+    [InlineData(-20, 58)]
+    public void WritingAtTheEndOfASheetStaysThereWhenThePdfsTextIsLonger(double top, double bottom)
+    {
+        using var t = new TempLibrary();
+        var exporter = new PdfExporter(t.Library);
+        var above = Enumerable.Range(0, 20).Select(i => Text("Line " + i)).ToArray();
+        // How much of a drawing below the text fits on page 1, then one that ends below that, as the editor makes it.
+        var fits = exporter.PageBreaks(Paged([.. above, new Block { Type = BlockType.Ink, Height = 2000 }]))[0].InkY;
+        Assert.True(fits > 60);
+        var ink = new Block { Type = BlockType.Ink, Height = fits + bottom + 8, Strokes = { Line((float)(fits + top), (float)(fits + bottom)) } };
+        var page = Paged([.. above, ink, Text("Starts page 2")]);
+        Assert.Equal([new PdfBreak(above.Length + 1, 0, 0)], exporter.PageBreaks(page));
+        Assert.Equal(2, ExportedPages(t, page));
+    }
+
     [Fact]
     public void ADrawingWithNoClearSpaceIsCutAtThePagesEnd()
     {
