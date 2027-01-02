@@ -1,0 +1,20 @@
+name: Winget icon check
+# Temporary: saves the published winget manifests, which include the icon if Microsoft added one.
+on:
+  push:
+    branches: [claude/project-thread-mbtrcs]
+permissions:
+  contents: read
+jobs:
+  icon:
+    runs-on: windows-2025
+    timeout-minutes: 4
+    steps:
+      - shell: pwsh
+        run: |
+          foreach ($id in 'basic-cc.Quill', 'shinycake.Quill', 'QuillNotes.Quill', 'Notepad++.Notepad++') {
+            winget download --id $id --exact --source winget --download-directory "$env:RUNNER_TEMP\$id" --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+            "### $id exit $LASTEXITCODE"
+            Get-ChildItem "$env:RUNNER_TEMP\$id" -Filter *.yaml -Recurse | ForEach-Object { $_.Name; Select-String -Path $_.FullName -Pattern 'PackageVersion|Icon' | ForEach-Object Line }
+          }
+          exit 0
